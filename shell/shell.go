@@ -1,0 +1,383 @@
+// Package shell runs POSIX shell scripts against a virtual filesystem.
+//
+// The shell never touches the host: files live in a vfs.FS, and a command is
+// either a shell builtin or a Go function registered with Register. Anything
+// else is refused with exit code 127.
+package shell
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"os"
+	"path"
+	"sort"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/bornholm/leash2/vfs"
+	"mvdan.cc/sh/v3/expand"
+	"mvdan.cc/sh/v3/interp"
+	"mvdan.cc/sh/v3/syntax"
+)
+
+// Defaults applied when the matching Options field is zero.
+const (
+	DefaultHome      = "/home/user"
+	DefaultTimeout   = 10 * time.Second
+	DefaultMaxOutput = 256 << 10
+)
+
+// Command is a program the shell can run. It returns its exit code.
+type Command func(ctx context.Context, c *Call) int
+
+// Call carries the arguments and streams of one command invocation.
+type Call struct {
+	// Args holds the command name followed by its arguments.
+	Args   []string
+	Stdin  io.Reader
+	Stdout io.Writer
+	Stderr io.Writer
+	// Dir is the working directory of the shell.
+	Dir string
+	FS  *vfs.FS
+	// Getenv returns the value of a shell variable.
+	Getenv func(name string) string
+}
+
+// Path resolves p against the working directory.
+func (c *Call) Path(p string) string {
+	if path.IsAbs(p) {
+		return vfs.Clean(p)
+	}
+	return vfs.Clean(path.Join(c.Dir, p))
+}
+
+// Errorf writes a "name: message" line to stderr.
+func (c *Call) Errorf(format string, args ...any) {
+	fmt.Fprintf(c.Stderr, "%s: %s\n", c.Args[0], fmt.Sprintf(format, args...))
+}
+
+// Options configures a shell.
+type Options struct {
+	// FS is the filesystem to work on. Nil creates an empty one.
+	FS *vfs.FS
+	// Home is the initial working directory and $HOME.
+	Home string
+	// Env lists extra NAME=value variables.
+	Env []string
+	// Timeout bounds one Run call.
+	Timeout time.Duration
+	// MaxOutput bounds the bytes kept for each of stdout and stderr.
+	MaxOutput int
+	// Allow decides whether a registered command may run. Nil allows all.
+	Allow func(name string) bool
+}
+
+// CommandRecord describes one command the shell was asked to run.
+type CommandRecord struct {
+	Args     []string `json:"args"`
+	ExitCode int      `json:"exit_code"`
+	// Blocked is true when the command was unknown or refused by the policy.
+	Blocked bool `json:"blocked"`
+}
+
+// Result is the outcome of one Run call.
+type Result struct {
+	Stdout    string          `json:"stdout"`
+	Stderr    string          `json:"stderr"`
+	ExitCode  int             `json:"exit_code"`
+	TimedOut  bool            `json:"timed_out"`
+	Truncated bool            `json:"truncated"`
+	Dir       string          `json:"cwd"`
+	Commands  []CommandRecord `json:"commands"`
+}
+
+// Shell is a persistent shell session: the working directory, variables and
+// functions survive from one Run call to the next.
+type Shell struct {
+	fs       *vfs.FS
+	opts     Options
+	commands map[string]Command
+	runner   *interp.Runner
+
+	mu      sync.Mutex // guards records and writeErr: pipeline stages run concurrently
+	records []CommandRecord
+	// writeErr is the first failed write to a redirection target. Shell
+	// builtins such as echo ignore write errors, so Run reports it itself.
+	writeErr error
+}
+
+// New creates a shell. Its home directory is created if missing.
+func New(opts Options) (*Shell, error) {
+	if opts.FS == nil {
+		opts.FS = vfs.New(vfs.Options{})
+	}
+	if opts.Home == "" {
+		opts.Home = DefaultHome
+	}
+	if opts.Timeout <= 0 {
+		opts.Timeout = DefaultTimeout
+	}
+	if opts.MaxOutput <= 0 {
+		opts.MaxOutput = DefaultMaxOutput
+	}
+	opts.Home = vfs.Clean(opts.Home)
+	if err := opts.FS.MkdirAll(opts.Home, 0o755); err != nil {
+		return nil, err
+	}
+	if err := opts.FS.MkdirAll("/tmp", 0o777); err != nil {
+		return nil, err
+	}
+	s := &Shell{fs: opts.FS, opts: opts, commands: map[string]Command{}}
+
+	env := append([]string{
+		"HOME=" + opts.Home,
+		"PWD=" + opts.Home,
+		"PATH=/bin",
+		"TMPDIR=/tmp",
+		"USER=user",
+	}, opts.Env...)
+	runner, err := interp.New(
+		interp.Env(expand.ListEnviron(env...)),
+		interp.Dir(opts.Home),
+		interp.ExecHandlers(s.execMiddleware),
+		interp.OpenHandler(s.open),
+		interp.ReadDirHandler2(s.readDir),
+		interp.StatHandler(s.stat),
+	)
+	if err != nil {
+		return nil, err
+	}
+	s.runner = runner
+	return s, nil
+}
+
+// FS returns the filesystem the shell works on.
+func (s *Shell) FS() *vfs.FS { return s.fs }
+
+// Dir returns the current working directory.
+func (s *Shell) Dir() string { return s.runner.Dir }
+
+// Register adds or replaces a command.
+func (s *Shell) Register(name string, cmd Command) {
+	s.commands[name] = cmd
+}
+
+// Commands returns the sorted names of the registered commands.
+func (s *Shell) Commands() []string {
+	names := make([]string, 0, len(s.commands))
+	for name := range s.commands {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	return names
+}
+
+// Run executes a script and returns what it printed and how it ended.
+// Errors of the script itself are reported in the Result, never as a Go error.
+func (s *Shell) Run(ctx context.Context, script string) Result {
+	stdout := &capWriter{max: s.opts.MaxOutput}
+	stderr := &capWriter{max: s.opts.MaxOutput}
+	s.records, s.writeErr = nil, nil
+	res := Result{}
+
+	file, err := syntax.NewParser().Parse(strings.NewReader(script), "")
+	if err != nil {
+		fmt.Fprintf(stderr, "syntax error: %v\n", err)
+		return s.finish(res, stdout, stderr, 2)
+	}
+	if bg := findBackground(file); bg {
+		fmt.Fprintln(stderr, "leash: background jobs (&) are not supported")
+		return s.finish(res, stdout, stderr, 2)
+	}
+
+	// The option only fails on invalid streams, and these are always valid.
+	_ = interp.StdIO(nil, stdout, stderr)(s.runner)
+
+	ctx = deadlineCtx{Context: ctx, deadline: time.Now().Add(s.opts.Timeout)}
+	code := 0
+	if err := s.runner.Run(ctx, file); err != nil {
+		var status interp.ExitStatus
+		switch {
+		case errors.Is(err, context.DeadlineExceeded):
+			res.TimedOut = true
+			code = 124
+			fmt.Fprintf(stderr, "leash: timed out after %s\n", s.opts.Timeout)
+		case errors.As(err, &status):
+			code = int(status)
+		default:
+			code = 1
+			fmt.Fprintf(stderr, "leash: %v\n", err)
+		}
+	}
+	s.mu.Lock()
+	writeErr := s.writeErr
+	s.mu.Unlock()
+	if writeErr != nil {
+		fmt.Fprintf(stderr, "leash: write error: %v\n", writeErr)
+		if code == 0 {
+			code = 1
+		}
+	}
+	return s.finish(res, stdout, stderr, code)
+}
+
+func (s *Shell) finish(res Result, stdout, stderr *capWriter, code int) Result {
+	res.Stdout = stdout.String()
+	res.Stderr = stderr.String()
+	res.Truncated = stdout.truncated || stderr.truncated
+	res.ExitCode = code
+	res.Dir = s.runner.Dir
+	res.Commands = s.records
+	if res.Commands == nil {
+		res.Commands = []CommandRecord{}
+	}
+	return res
+}
+
+func findBackground(file *syntax.File) bool {
+	found := false
+	syntax.Walk(file, func(n syntax.Node) bool {
+		if stmt, ok := n.(*syntax.Stmt); ok && (stmt.Background || stmt.Coprocess) {
+			found = true
+		}
+		return !found
+	})
+	return found
+}
+
+func (s *Shell) execMiddleware(next interp.ExecHandlerFunc) interp.ExecHandlerFunc {
+	return func(ctx context.Context, args []string) error {
+		hc := interp.HandlerCtx(ctx)
+		name := args[0]
+		record := CommandRecord{Args: append([]string(nil), args...)}
+
+		cmd, ok := s.commands[name]
+		switch {
+		case !ok:
+			fmt.Fprintf(hc.Stderr, "leash: %s: command not found\n", name)
+			record.Blocked, record.ExitCode = true, 127
+		case s.opts.Allow != nil && !s.opts.Allow(name):
+			fmt.Fprintf(hc.Stderr, "leash: %s: blocked by policy\n", name)
+			record.Blocked, record.ExitCode = true, 126
+		default:
+			stdin := hc.Stdin
+			if stdin == nil {
+				stdin = strings.NewReader("")
+			}
+			record.ExitCode = cmd(ctx, &Call{
+				Args:   args,
+				Stdin:  stdin,
+				Stdout: hc.Stdout,
+				Stderr: hc.Stderr,
+				Dir:    hc.Dir,
+				FS:     s.fs,
+				Getenv: func(name string) string { return hc.Env.Get(name).String() },
+			})
+		}
+		s.mu.Lock()
+		s.records = append(s.records, record)
+		s.mu.Unlock()
+		if record.ExitCode != 0 {
+			return interp.ExitStatus(record.ExitCode)
+		}
+		return nil
+	}
+}
+
+func (s *Shell) abs(ctx context.Context, p string) string {
+	if path.IsAbs(p) {
+		return vfs.Clean(p)
+	}
+	return vfs.Clean(path.Join(interp.HandlerCtx(ctx).Dir, p))
+}
+
+func (s *Shell) open(ctx context.Context, p string, flag int, perm os.FileMode) (io.ReadWriteCloser, error) {
+	p = s.abs(ctx, p)
+	if p == "/dev/null" {
+		return devNull{}, nil
+	}
+	f, err := s.fs.OpenFile(p, flag, perm)
+	if err != nil {
+		return nil, err
+	}
+	return &trackedFile{File: f, shell: s}, nil
+}
+
+// trackedFile remembers the first write error of a redirection target.
+type trackedFile struct {
+	*vfs.File
+	shell *Shell
+}
+
+func (f *trackedFile) Write(p []byte) (int, error) {
+	n, err := f.File.Write(p)
+	if err != nil {
+		f.shell.mu.Lock()
+		if f.shell.writeErr == nil {
+			f.shell.writeErr = err
+		}
+		f.shell.mu.Unlock()
+	}
+	return n, err
+}
+
+func (s *Shell) readDir(ctx context.Context, p string) ([]fs.DirEntry, error) {
+	return s.fs.ReadDir(s.abs(ctx, p))
+}
+
+func (s *Shell) stat(ctx context.Context, p string, followSymlinks bool) (fs.FileInfo, error) {
+	return s.fs.Stat(s.abs(ctx, p))
+}
+
+type devNull struct{}
+
+func (devNull) Read([]byte) (int, error)    { return 0, io.EOF }
+func (devNull) Write(p []byte) (int, error) { return len(p), nil }
+func (devNull) Close() error                { return nil }
+
+// capWriter keeps at most max bytes and remembers whether it dropped any.
+type capWriter struct {
+	mu        sync.Mutex
+	buf       bytes.Buffer
+	max       int
+	truncated bool
+}
+
+func (w *capWriter) Write(p []byte) (int, error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	room := w.max - w.buf.Len()
+	if room < len(p) {
+		w.truncated = true
+		if room > 0 {
+			w.buf.Write(p[:room])
+		}
+		return len(p), nil
+	}
+	return w.buf.Write(p)
+}
+
+func (w *capWriter) String() string { return w.buf.String() }
+
+// deadlineCtx reports a deadline by comparing clocks on each Err call. A
+// single-threaded WebAssembly guest cannot rely on a timer goroutine to fire
+// while a script loops, so the interpreter polls instead.
+type deadlineCtx struct {
+	context.Context
+	deadline time.Time
+}
+
+func (c deadlineCtx) Err() error {
+	if time.Now().After(c.deadline) {
+		return context.DeadlineExceeded
+	}
+	return c.Context.Err()
+}
+
+func (c deadlineCtx) Deadline() (time.Time, bool) { return c.deadline, true }

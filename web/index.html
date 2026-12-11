@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>leash2 demo</title>
+    <link rel="stylesheet" href="style.css" />
+  </head>
+  <body>
+    <header>
+      <h1>leash2</h1>
+      <p>A shell and a filesystem that run in this tab, handed to a model as tools.</p>
+      <span id="status" class="status">loading…</span>
+    </header>
+
+    <main>
+      <section class="chat" aria-label="Conversation">
+        <div id="messages" class="messages" aria-live="polite"></div>
+        <form id="chat-form" class="composer">
+          <textarea id="chat-input" rows="2" placeholder="Ask the model to do something with files…" required></textarea>
+          <button id="chat-send" type="submit">Send</button>
+        </form>
+      </section>
+
+      <section class="sandbox" aria-label="Sandbox">
+        <div class="panel files">
+          <h2>Files</h2>
+          <ul id="tree" class="tree"></ul>
+        </div>
+        <div class="panel viewer">
+          <h2 id="viewer-title">No file selected</h2>
+          <pre id="viewer"></pre>
+        </div>
+        <div class="panel terminal">
+          <h2>Shell <span id="cwd" class="cwd"></span></h2>
+          <pre id="term-output" class="term-output"></pre>
+          <form id="term-form" class="term-form">
+            <span aria-hidden="true">$</span>
+            <input id="term-input" autocomplete="off" spellcheck="false" aria-label="Shell command" />
+          </form>
+        </div>
+      </section>
+    </main>
+
+    <script type="module" src="app.js"></script>
+  </body>
+</html>

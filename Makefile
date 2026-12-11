@@ -1,0 +1,20 @@
+WASM := web/leash.wasm
+ADDR ?= 127.0.0.1:8787
+
+.PHONY: build test demo clean
+
+# Build the WebAssembly module with TinyGo.
+build:
+	tinygo build -target=wasip1 -buildmode=c-shared -no-debug -o $(WASM) ./cmd/leash-wasm
+
+# Go tests run natively, then the built module is tested under Node.
+test: build
+	go test ./...
+	node --test web/
+
+# Serve the demo. Needs a .env file, see .env.dist. Change the port with ADDR=host:port.
+demo: build
+	cd demo && go run . -addr $(ADDR) -web ../web -env-file ../.env
+
+clean:
+	rm -f $(WASM)
