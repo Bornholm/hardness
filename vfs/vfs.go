@@ -43,7 +43,9 @@ type FS struct {
 	root     *node
 	used     int64
 	maxBytes int64
-	now      func() time.Time
+	// generation counts the changes made to the tree and to file contents.
+	generation uint64
+	now        func() time.Time
 }
 
 type node struct {
@@ -74,6 +76,14 @@ func New(opts Options) *FS {
 // Clean returns the canonical absolute form of p.
 func Clean(p string) string {
 	return path.Clean("/" + p)
+}
+
+// Generation returns a counter that grows each time the filesystem changes.
+// Two equal values mean nothing was created, written, moved or removed.
+func (f *FS) Generation() uint64 {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.generation
 }
 
 // Used returns the number of content bytes stored.
@@ -176,6 +186,7 @@ func (f *FS) mkdir(p string, perm fs.FileMode) error {
 	now := f.now()
 	parent.children[base] = &node{name: base, mode: fs.ModeDir | perm.Perm(), mtime: now, children: map[string]*node{}}
 	parent.mtime = now
+	f.generation++
 	return nil
 }
 
@@ -231,6 +242,7 @@ func (f *FS) remove(p string, recursive bool) error {
 	f.used -= size(n)
 	delete(parent.children, base)
 	parent.mtime = f.now()
+	f.generation++
 	return nil
 }
 
@@ -276,6 +288,7 @@ func (f *FS) Rename(oldPath, newPath string) error {
 	newParent.children[newBase] = n
 	now := f.now()
 	oldParent.mtime, newParent.mtime = now, now
+	f.generation++
 	return nil
 }
 
@@ -313,6 +326,7 @@ func (f *FS) Touch(p string) error {
 	}
 	f.mu.Lock()
 	file.n.mtime = f.now()
+	f.generation++
 	f.mu.Unlock()
 	return file.Close()
 }
@@ -337,6 +351,7 @@ func (f *FS) OpenFile(p string, flag int, perm fs.FileMode) (*File, error) {
 		n = &node{name: base, mode: perm.Perm(), mtime: now}
 		parent.children[base] = n
 		parent.mtime = now
+		f.generation++
 	default:
 		return nil, pathErr("open", p, err)
 	}
@@ -349,6 +364,7 @@ func (f *FS) OpenFile(p string, flag int, perm fs.FileMode) (*File, error) {
 		f.used -= int64(len(n.data))
 		n.data = nil
 		n.mtime = f.now()
+		f.generation++
 	}
 	return &File{
 		fs:       f,
@@ -418,6 +434,7 @@ func (f *File) Write(p []byte) (int, error) {
 	copy(f.n.data[f.off:], p)
 	f.off = end
 	f.n.mtime = f.fs.now()
+	f.fs.generation++
 	return len(p), nil
 }
 

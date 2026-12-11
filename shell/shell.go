@@ -163,6 +163,18 @@ func (s *Shell) FS() *vfs.FS { return s.fs }
 // Dir returns the current working directory.
 func (s *Shell) Dir() string { return s.runner.Dir }
 
+// Chdir changes the working directory, as the cd builtin does.
+func (s *Shell) Chdir(ctx context.Context, dir string) error {
+	quoted, err := syntax.Quote(dir, syntax.LangBash)
+	if err != nil {
+		return err
+	}
+	if res := s.Run(ctx, "cd "+quoted); res.ExitCode != 0 {
+		return fmt.Errorf("chdir %s: %s", dir, strings.TrimSpace(res.Stderr))
+	}
+	return nil
+}
+
 // Register adds or replaces a command.
 func (s *Shell) Register(name string, cmd Command) {
 	s.commands[name] = cmd

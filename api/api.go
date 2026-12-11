@@ -18,7 +18,8 @@ import (
 
 // Request is one operation on the session. Op selects which fields are read.
 type Request struct {
-	// Op is one of: exec, read_file, write_file, list_dir, stat, mkdir, remove.
+	// Op is one of: exec, read_file, read_bytes, write_file, list_dir, stat,
+	// mkdir, remove, snapshot, restore.
 	Op string `json:"op"`
 	// Script is the shell script of an exec request.
 	Script string `json:"script,omitempty"`
@@ -27,6 +28,24 @@ type Request struct {
 	Content string `json:"content,omitempty"`
 	// Recursive lets remove delete a non-empty directory.
 	Recursive bool `json:"recursive,omitempty"`
+	// Snapshot is the state a restore request brings back.
+	Snapshot *Snapshot `json:"snapshot,omitempty"`
+}
+
+// Snapshot is a copy of the filesystem and of the shell working directory.
+// It does not hold shell variables or functions.
+type Snapshot struct {
+	Dir string `json:"cwd"`
+	// Entries lists every directory before the entries it contains.
+	Entries []SnapshotEntry `json:"entries"`
+}
+
+// SnapshotEntry is one file or directory of a Snapshot.
+type SnapshotEntry struct {
+	Path  string `json:"path"`
+	IsDir bool   `json:"is_dir,omitempty"`
+	// Data is the file content, base64-encoded in JSON.
+	Data []byte `json:"data,omitempty"`
 }
 
 // Entry describes a file or a directory.
@@ -44,8 +63,16 @@ type Response struct {
 	Error   string        `json:"error,omitempty"`
 	Result  *shell.Result `json:"result,omitempty"`
 	Content *string       `json:"content,omitempty"`
-	Entries []Entry       `json:"entries,omitempty"`
-	Entry   *Entry        `json:"entry,omitempty"`
+	// Data answers a read_bytes request, base64-encoded in JSON. It is a
+	// pointer so that an empty file still yields a "data" field.
+	Data    *[]byte `json:"data,omitempty"`
+	Entries []Entry `json:"entries,omitempty"`
+	Entry   *Entry  `json:"entry,omitempty"`
+	// Snapshot answers a snapshot request.
+	Snapshot *Snapshot `json:"snapshot,omitempty"`
+	// Generation changes whenever the filesystem does. A host compares it
+	// between two responses to know whether a new snapshot is worth taking.
+	Generation uint64 `json:"generation"`
 }
 
 // Options configures a session.
@@ -97,17 +124,28 @@ func (s *Session) HandleJSON(data []byte) []byte {
 func (s *Session) Handle(ctx context.Context, req Request) Response {
 	res, err := s.handle(ctx, req)
 	if err != nil {
-		return Response{Error: err.Error()}
+		res = Response{Error: err.Error()}
+	} else {
+		res.OK = true
 	}
-	res.OK = true
+	res.Generation = s.sh.FS().Generation()
 	return res
 }
 
 func (s *Session) handle(ctx context.Context, req Request) (Response, error) {
 	fsys := s.sh.FS()
-	if req.Op == "exec" {
+	switch req.Op {
+	case "exec":
 		result := s.sh.Run(ctx, req.Script)
 		return Response{Result: &result}, nil
+	case "snapshot":
+		snapshot, err := s.snapshot()
+		return Response{Snapshot: snapshot}, err
+	case "restore":
+		if req.Snapshot == nil {
+			return Response{}, fmt.Errorf("restore: snapshot is required")
+		}
+		return Response{}, s.restore(ctx, req.Snapshot)
 	}
 	if req.Path == "" {
 		return Response{}, fmt.Errorf("%s: path is required", req.Op)
@@ -125,6 +163,17 @@ func (s *Session) handle(ctx context.Context, req Request) (Response, error) {
 		}
 		content := string(data)
 		return Response{Content: &content}, nil
+
+	case "read_bytes":
+		data, err := fsys.ReadFile(p)
+		if err != nil {
+			return Response{}, err
+		}
+		if data == nil {
+			// A nil slice would be encoded as null instead of "".
+			data = []byte{}
+		}
+		return Response{Data: &data}, nil
 
 	case "write_file":
 		if err := fsys.MkdirAll(dirOf(p), 0o755); err != nil {
@@ -172,6 +221,62 @@ func (s *Session) handle(ctx context.Context, req Request) (Response, error) {
 		return Response{}, fsys.Remove(p)
 	}
 	return Response{}, fmt.Errorf("unknown op %q", req.Op)
+}
+
+// snapshot copies the whole filesystem.
+func (s *Session) snapshot() (*Snapshot, error) {
+	fsys := s.sh.FS()
+	snapshot := &Snapshot{Dir: s.sh.Dir(), Entries: []SnapshotEntry{}}
+	var walk func(dir string) error
+	walk = func(dir string) error {
+		entries, err := fsys.ReadDir(dir)
+		if err != nil {
+			return err
+		}
+		for _, entry := range entries {
+			p := vfs.Clean(dir + "/" + entry.Name())
+			if entry.IsDir() {
+				snapshot.Entries = append(snapshot.Entries, SnapshotEntry{Path: p, IsDir: true})
+				if err := walk(p); err != nil {
+					return err
+				}
+				continue
+			}
+			data, err := fsys.ReadFile(p)
+			if err != nil {
+				return err
+			}
+			snapshot.Entries = append(snapshot.Entries, SnapshotEntry{Path: p, Data: data})
+		}
+		return nil
+	}
+	return snapshot, walk("/")
+}
+
+// restore writes the entries of a snapshot over the current filesystem and
+// moves the shell to the working directory of the snapshot. It is meant for
+// a session that was just created.
+func (s *Session) restore(ctx context.Context, snapshot *Snapshot) error {
+	fsys := s.sh.FS()
+	for _, entry := range snapshot.Entries {
+		p := vfs.Clean(entry.Path)
+		if entry.IsDir {
+			if err := fsys.MkdirAll(p, 0o755); err != nil {
+				return err
+			}
+			continue
+		}
+		if err := fsys.MkdirAll(dirOf(p), 0o755); err != nil {
+			return err
+		}
+		if err := fsys.WriteFile(p, entry.Data, 0o644); err != nil {
+			return err
+		}
+	}
+	if snapshot.Dir == "" {
+		return nil
+	}
+	return s.sh.Chdir(ctx, snapshot.Dir)
 }
 
 func (s *Session) statResponse(p string) (Response, error) {

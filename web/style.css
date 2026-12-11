@@ -48,7 +48,8 @@ header {
 header h1 { margin: 0; font-size: 1.05rem; font-family: var(--mono); }
 header p { margin: 0; color: var(--muted); flex: 1; }
 .status { font: 12px var(--mono); color: var(--muted); }
-.status.error { color: var(--error); }
+.status.error, .status.warning { color: var(--error); }
+.stop { padding: 0.15rem 0.7rem; background: var(--error); font-size: 0.85rem; }
 
 main {
   flex: 1;
@@ -149,14 +150,29 @@ button:disabled { opacity: 0.5; cursor: default; }
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.panel h2 { display: flex; align-items: center; gap: 0.5rem; }
+.panel h2 > :first-child { overflow: hidden; text-overflow: ellipsis; }
+.actions { margin-left: auto; display: flex; gap: 0.3rem; flex: none; }
+.mini {
+  padding: 0 0.4rem;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  background: var(--panel);
+  color: var(--muted);
+  font: 11px var(--mono);
+  line-height: 1.5;
+}
+.mini:hover { color: var(--text); border-color: var(--muted); }
 .files { border-right: 1px solid var(--line); grid-row: 1 / span 2; }
 .terminal { border-top: 1px solid var(--line); }
 
 .tree, .tree ul { list-style: none; margin: 0; padding: 0; }
 .tree { flex: 1; overflow: auto; padding: 0.4rem 0; font: 13px var(--mono); }
 .tree ul { padding-left: 0.9rem; }
-.tree button, .tree .dir {
-  display: block;
+.tree .file, .tree .dir {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
   width: 100%;
   padding: 0.1rem 0.75rem;
   background: none;
@@ -167,7 +183,9 @@ button:disabled { opacity: 0.5; cursor: default; }
   white-space: nowrap;
 }
 .tree .dir { color: var(--muted); }
-.tree button:hover, .tree button[aria-current="true"] { background: var(--code-bg); }
+.tree .dir .mini { visibility: hidden; }
+.tree .dir:hover .mini, .tree .dir .mini:focus-visible { visibility: visible; }
+.tree .file:hover, .tree .file[aria-current="true"] { background: var(--code-bg); }
 .tree .empty { padding: 0.1rem 0.75rem; color: var(--muted); }
 
 .viewer pre, .term-output {

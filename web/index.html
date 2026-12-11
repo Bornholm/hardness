@@ -10,6 +10,7 @@
     <header>
       <h1>leash2</h1>
       <p>A shell and a filesystem that run in this tab, handed to a model as tools.</p>
+      <button id="stop" class="stop" type="button" hidden>Stop</button>
       <span id="status" class="status">loading…</span>
     </header>
 
@@ -24,11 +25,22 @@
 
       <section class="sandbox" aria-label="Sandbox">
         <div class="panel files">
-          <h2>Files</h2>
+          <h2>
+            Files
+            <span class="actions">
+              <button id="download-all" class="mini" type="button" title="Download /home/user as a zip archive">zip</button>
+              <button id="reset" class="mini" type="button" title="Delete every file and start again">reset</button>
+            </span>
+          </h2>
           <ul id="tree" class="tree"></ul>
         </div>
         <div class="panel viewer">
-          <h2 id="viewer-title">No file selected</h2>
+          <h2>
+            <span id="viewer-title">No file selected</span>
+            <span class="actions">
+              <button id="download-file" class="mini" type="button" hidden>download</button>
+            </span>
+          </h2>
           <pre id="viewer"></pre>
         </div>
         <div class="panel terminal">

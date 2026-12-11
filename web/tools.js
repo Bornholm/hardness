@@ -83,10 +83,10 @@ export function formatExec(result) {
   return parts.join("\n");
 }
 
-// runTool executes one tool call. It never throws: a failure is reported to
-// the model as an error result, so that it can react.
-// Returns { content, isError, result } where result is set for shell_exec.
-export function runTool(leash, name, argumentsJSON) {
+// runTool executes one tool call on a Leash or a LeashWorker. It never throws:
+// a failure is reported to the model as an error result, so that it can react.
+// Resolves to { content, isError, result } where result is set for shell_exec.
+export async function runTool(leash, name, argumentsJSON) {
   try {
     let args;
     try {
@@ -98,17 +98,17 @@ export function runTool(leash, name, argumentsJSON) {
 
     switch (name) {
       case "shell_exec": {
-        const result = leash.exec(requireString(args, "script"));
+        const result = await leash.exec(requireString(args, "script"));
         return { content: clip(formatExec(result)), isError: result.exit_code !== 0, result };
       }
       case "read_file":
-        return { content: clip(leash.readFile(requireString(args, "path"))), isError: false };
+        return { content: clip(await leash.readFile(requireString(args, "path"))), isError: false };
       case "write_file": {
-        const entry = leash.writeFile(requireString(args, "path"), requireString(args, "content"));
+        const entry = await leash.writeFile(requireString(args, "path"), requireString(args, "content"));
         return { content: `wrote ${entry.size} bytes to ${entry.path}`, isError: false };
       }
       case "list_dir": {
-        const entries = leash.listDir(requireString(args, "path"));
+        const entries = await leash.listDir(requireString(args, "path"));
         const lines = entries.map((e) => (e.is_dir ? `${e.name}/` : `${e.name}\t${e.size} bytes`));
         return { content: lines.join("\n") || "(empty directory)", isError: false };
       }

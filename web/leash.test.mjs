@@ -74,3 +74,50 @@ test("stops a script that never ends", async () => {
   assert.equal(result.exit_code, 124);
   assert.equal(leash.exec("echo alive").stdout, "alive\n");
 });
+
+test("reads binary files as bytes", async () => {
+  const leash = await load();
+  leash.exec("printf '\\x00\\xff\\x10' > bin");
+  assert.deepEqual([...leash.readBytes("bin")], [0, 255, 16]);
+  assert.throws(() => leash.readFile("bin"), LeashError);
+});
+
+test("zips a directory into an archive other tools can read", async () => {
+  const { zipDirectory } = await import("./zip.js");
+  const { execFileSync } = await import("node:child_process");
+  const { mkdtemp, writeFile, rm } = await import("node:fs/promises");
+  const { tmpdir } = await import("node:os");
+  const { join } = await import("node:path");
+
+  const leash = await load();
+  leash.exec("mkdir -p proj/src proj/empty && cd proj && seq 1 2000 > src/numbers.txt && printf '\\x00\\xff' > bin && echo 'héllo' > 'nom accentué.txt'");
+  const blob = await zipDirectory(leash, "/home/user/proj");
+  assert.equal(blob.type, "application/zip");
+
+  const dir = await mkdtemp(join(tmpdir(), "leash-zip-"));
+  try {
+    const archive = join(dir, "proj.zip");
+    await writeFile(archive, Buffer.from(await blob.arrayBuffer()));
+    // Python's zipfile checks every CRC and decodes the names.
+    const script = `
+import json, sys, zipfile
+z = zipfile.ZipFile(sys.argv[1])
+assert z.testzip() is None
+print(json.dumps({i.filename: [i.file_size, i.compress_type, z.read(i).hex() if i.file_size < 16 else ""] for i in z.infolist()}))`;
+    const listing = JSON.parse(execFileSync("python3", ["-c", script, archive], { encoding: "utf8" }));
+    assert.deepEqual(Object.keys(listing).sort(), [
+      "proj/",
+      "proj/bin",
+      "proj/empty/",
+      "proj/nom accentué.txt",
+      "proj/src/",
+      "proj/src/numbers.txt",
+    ]);
+    assert.deepEqual(listing["proj/bin"], [2, 0, "00ff"]);
+    assert.equal(listing["proj/nom accentué.txt"][2], Buffer.from("héllo\n").toString("hex"));
+    assert.deepEqual(listing["proj/src/numbers.txt"].slice(0, 2), [8893, 8], "the large text file is deflated");
+    assert.ok(blob.size < 8893, "the archive is smaller than its largest file");
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});

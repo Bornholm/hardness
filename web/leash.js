@@ -3,6 +3,10 @@
 //   const leash = await Leash.load(new URL("./leash.wasm", import.meta.url));
 //   const result = leash.exec("echo hello | tr a-z A-Z");
 //
+// Leash runs the module on the calling thread, so a long script blocks it. In a
+// page, use LeashWorker from leash-async.js instead: same methods, but they
+// return promises and the module runs in a Web Worker.
+//
 // The module keeps its filesystem in its own memory, so the WASI imports below
 // only provide a clock, randomness and a place to print runtime panics.
 
@@ -10,6 +14,17 @@ const ERRNO_BADF = 8;
 const ERRNO_NOSYS = 52;
 
 export class LeashError extends Error {}
+
+// LeashInterrupted is thrown by the calls that LeashWorker.interrupt cut short.
+export class LeashInterrupted extends LeashError {}
+
+// decodeBase64 turns the base64 text of a response into bytes.
+export function decodeBase64(text) {
+  const binary = atob(text ?? "");
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+  return bytes;
+}
 
 export class Leash {
   #exports;
@@ -114,8 +129,9 @@ export class Leash {
     return new Leash(instance.exports);
   }
 
-  // call sends one request object and returns the response object.
-  call(request) {
+  // callRaw sends one request object and returns the response object, whether
+  // the request succeeded (ok: true) or not (ok: false, error).
+  callRaw(request) {
     const { memory, leash_alloc, leash_free, leash_call } = this.#exports;
     const input = this.#encoder.encode(JSON.stringify(request));
     const ptr = leash_alloc(input.length);
@@ -129,7 +145,12 @@ export class Leash {
     const outPtr = Number(located >> 32n);
     const outLen = Number(located & 0xffffffffn);
     const output = new Uint8Array(memory.buffer, outPtr, outLen).slice();
-    const response = JSON.parse(this.#decoder.decode(output));
+    return JSON.parse(this.#decoder.decode(output));
+  }
+
+  // call is callRaw, except that a failed request throws a LeashError.
+  call(request) {
+    const response = this.callRaw(request);
     if (!response.ok) throw new LeashError(response.error);
     return response;
   }
@@ -142,6 +163,11 @@ export class Leash {
 
   readFile(path) {
     return this.call({ op: "read_file", path }).content ?? "";
+  }
+
+  // readBytes returns the content of any file, text or not, as a Uint8Array.
+  readBytes(path) {
+    return decodeBase64(this.call({ op: "read_bytes", path }).data);
   }
 
   writeFile(path, content) {

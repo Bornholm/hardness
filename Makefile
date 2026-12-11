@@ -1,7 +1,7 @@
 WASM := web/leash.wasm
 ADDR ?= 127.0.0.1:8787
 
-.PHONY: build test demo clean
+.PHONY: build test test-browser demo clean
 
 # Build the WebAssembly module with TinyGo.
 build:
@@ -11,6 +11,10 @@ build:
 test: build
 	go test ./...
 	node --test web/
+
+# Tests the Web Worker mode in a headless Chromium (CHROMIUM=path to override).
+test-browser: build
+	node scripts/browser-test.mjs
 
 # Serve the demo. Needs a .env file, see .env.dist. Change the port with ADDR=host:port.
 demo: build

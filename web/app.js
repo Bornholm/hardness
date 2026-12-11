@@ -1,5 +1,6 @@
-import { Leash } from "./leash.js";
+import { LeashInterrupted, LeashWorker } from "./leash-async.js";
 import { runTool, tools } from "./tools.js";
+import { zipDirectory } from "./zip.js";
 
 const SYSTEM_PROMPT =
   "You are a helpful assistant with access to a sandbox: a POSIX shell and an in-memory filesystem that " +
@@ -23,48 +24,160 @@ const conversation = [];
 let leash;
 let selectedPath = null;
 
-// --- Sandbox panels ---------------------------------------------------------
+// --- Activity and the Stop button -------------------------------------------
 
-function renderTree() {
-  const build = (path) => {
-    const list = el("ul");
-    const entries = leash.listDir(path);
-    if (entries.length === 0) list.append(el("li", "empty", "(empty)"));
-    for (const entry of entries) {
-      const item = el("li");
-      if (entry.is_dir) {
-        item.append(el("span", "dir", entry.name + "/"), build(entry.path));
-      } else {
-        const button = el("button", null, entry.name);
-        button.type = "button";
-        if (entry.path === selectedPath) button.setAttribute("aria-current", "true");
-        button.addEventListener("click", () => {
-          selectedPath = entry.path;
-          refreshSandbox();
-        });
-        item.append(button);
-      }
-      list.append(item);
-    }
-    return list;
-  };
-  $("tree").replaceChildren(...build("/home/user").children);
+// Number of things in progress: a model turn, a script typed in the terminal.
+let activity = 0;
+// Set by Stop, read by the model loop. Reset when a new turn starts.
+let stopRequested = false;
+let abortRequest = null;
+
+function setBusy(delta) {
+  activity += delta;
+  $("stop").hidden = activity === 0;
 }
 
-function renderViewer() {
-  if (selectedPath === null) return;
-  $("viewer-title").textContent = selectedPath;
+$("stop").addEventListener("click", async () => {
+  stopRequested = true;
+  abortRequest?.abort();
+  $("status").textContent = "restarting the sandbox…";
   try {
-    $("viewer").textContent = leash.readFile(selectedPath);
+    await leash.interrupt();
+    $("status").textContent = "sandbox ready";
   } catch (err) {
-    $("viewer").textContent = `(${err.message})`;
+    showFatal(err);
+  }
+  await refreshSandbox();
+});
+
+function showFatal(err) {
+  console.error(err);
+  $("status").textContent = `sandbox unavailable: ${err.message}`;
+  $("status").classList.add("error");
+}
+
+// --- Persistence and downloads ----------------------------------------------
+
+// The files are saved in localStorage after each change and loaded at startup.
+// localStorage holds about 5 MB per site, and a snapshot is base64 text, so
+// this fits a few megabytes of files. The conversation is not saved.
+const STORAGE_KEY = "leash2:workspace";
+const HOME = "/home/user";
+
+function loadWorkspace() {
+  try {
+    return JSON.parse(localStorage.getItem(STORAGE_KEY));
+  } catch {
+    return null;
   }
 }
 
-function refreshSandbox(cwd) {
-  renderTree();
-  renderViewer();
+function saveWorkspace(snapshot) {
+  const status = $("status");
+  try {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(snapshot));
+    if (status.classList.contains("warning")) {
+      status.classList.remove("warning");
+      status.textContent = "sandbox ready";
+    }
+  } catch (err) {
+    // Most likely the quota: the files stay usable, they just are not saved.
+    console.warn("could not save the workspace", err);
+    status.classList.add("warning");
+    status.textContent = "files too large to be saved in this browser";
+  }
+}
+
+function download(blob, filename) {
+  const link = el("a");
+  link.href = URL.createObjectURL(blob);
+  link.download = filename;
+  document.body.append(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(link.href), 10_000);
+}
+
+async function downloadDirectory(path) {
+  try {
+    download(await zipDirectory(leash, path), `${path.split("/").pop() || "root"}.zip`);
+  } catch (err) {
+    addMessage("error", `Could not download ${path}: ${err.message}`);
+  }
+}
+
+$("download-all").addEventListener("click", () => downloadDirectory(HOME));
+
+$("download-file").addEventListener("click", async () => {
+  if (selectedPath === null) return;
+  try {
+    download(new Blob([await leash.readBytes(selectedPath)]), selectedPath.split("/").pop());
+  } catch (err) {
+    addMessage("error", `Could not download ${selectedPath}: ${err.message}`);
+  }
+});
+
+$("reset").addEventListener("click", async () => {
+  if (!confirm("Delete every file of the sandbox?")) return;
+  localStorage.removeItem(STORAGE_KEY);
+  location.reload();
+});
+
+// --- Sandbox panels ---------------------------------------------------------
+
+// Refreshes overlap when calls complete close together: only the latest one
+// is drawn.
+let refreshToken = 0;
+
+async function buildTree(path) {
+  const list = el("ul");
+  const entries = await leash.listDir(path);
+  if (entries.length === 0) list.append(el("li", "empty", "(empty)"));
+  for (const entry of entries) {
+    const item = el("li");
+    if (entry.is_dir) {
+      const row = el("span", "dir", entry.name + "/");
+      const zip = el("button", "mini", "zip");
+      zip.type = "button";
+      zip.title = `Download ${entry.path} as a zip archive`;
+      zip.addEventListener("click", () => downloadDirectory(entry.path));
+      row.append(zip);
+      item.append(row, await buildTree(entry.path));
+    } else {
+      const button = el("button", "file", entry.name);
+      button.type = "button";
+      if (entry.path === selectedPath) button.setAttribute("aria-current", "true");
+      button.addEventListener("click", () => {
+        selectedPath = entry.path;
+        refreshSandbox();
+      });
+      item.append(button);
+    }
+    list.append(item);
+  }
+  return list;
+}
+
+async function refreshSandbox(cwd) {
+  const token = ++refreshToken;
   if (cwd) $("cwd").textContent = cwd;
+  try {
+    const tree = await buildTree(HOME);
+    let content = null;
+    if (selectedPath !== null) {
+      content = await leash.readFile(selectedPath).catch((err) => `(${err.message})`);
+    }
+    if (token !== refreshToken) return;
+    $("tree").replaceChildren(...tree.children);
+    if (selectedPath !== null) {
+      $("viewer-title").textContent = selectedPath;
+      $("viewer").textContent = content;
+      $("download-file").hidden = false;
+    }
+  } catch (err) {
+    // An interrupted refresh is redone by whoever interrupted it.
+    if (!(err instanceof LeashInterrupted)) console.error(err);
+  }
 }
 
 function printToTerminal(script, result) {
@@ -75,14 +188,21 @@ function printToTerminal(script, result) {
   output.scrollTop = output.scrollHeight;
 }
 
-$("term-form").addEventListener("submit", (event) => {
+$("term-form").addEventListener("submit", async (event) => {
   event.preventDefault();
   const script = $("term-input").value;
   if (script.trim() === "") return;
   $("term-input").value = "";
-  const result = leash.exec(script);
-  printToTerminal(script, result);
-  refreshSandbox(result.cwd);
+  setBusy(+1);
+  try {
+    const result = await leash.exec(script);
+    printToTerminal(script, result);
+    await refreshSandbox(result.cwd);
+  } catch (err) {
+    printToTerminal(script, { stderr: `${err.message}\n` });
+  } finally {
+    setBusy(-1);
+  }
 });
 
 // --- Conversation -----------------------------------------------------------
@@ -110,11 +230,12 @@ function addToolCall(call, outcome) {
   node.scrollIntoView({ block: "end" });
 }
 
-async function complete() {
+async function complete(signal) {
   const response = await fetch("/api/chat", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ session_id: sessionID, system: SYSTEM_PROMPT, messages: conversation, tools }),
+    signal,
   });
   const body = await response.json().catch(() => null);
   if (!response.ok) throw new Error(body?.error ?? `the server answered ${response.status}`);
@@ -123,14 +244,19 @@ async function complete() {
 
 // runTurn asks the model for messages until it stops calling tools.
 async function runTurn(userText) {
+  stopRequested = false;
   conversation.push({ role: "user", content: userText });
   addMessage("user", userText);
 
   for (let turn = 0; turn < MAX_TURNS; turn++) {
     const pending = addMessage("note", "thinking…");
+    abortRequest = new AbortController();
     let message;
     try {
-      message = await complete();
+      message = await complete(abortRequest.signal);
+    } catch (err) {
+      if (stopRequested) break;
+      throw err;
     } finally {
       pending.remove();
     }
@@ -140,19 +266,24 @@ async function runTurn(userText) {
     const calls = message.tool_calls ?? [];
     if (calls.length === 0) return;
 
+    // Every call gets a result, even after Stop: a conversation holding a
+    // tool call without its result is refused by the providers.
     for (const call of calls) {
-      const outcome = runTool(leash, call.name, call.arguments);
+      const outcome = stopRequested
+        ? { content: "error: interrupted by the user", isError: true }
+        : await runTool(leash, call.name, call.arguments);
       conversation.push({ role: "tool", tool_call_id: call.id, content: outcome.content });
       addToolCall(call, outcome);
       if (outcome.result) {
         printToTerminal(JSON.parse(call.arguments).script, outcome.result);
-        refreshSandbox(outcome.result.cwd);
-      } else {
-        refreshSandbox();
+        await refreshSandbox(outcome.result.cwd);
+      } else if (!stopRequested) {
+        await refreshSandbox();
       }
     }
+    if (stopRequested) break;
   }
-  addMessage("note", `Stopped after ${MAX_TURNS} model turns without a final answer.`);
+  addMessage("note", stopRequested ? "Stopped." : `Stopped after ${MAX_TURNS} model turns without a final answer.`);
 }
 
 $("chat-form").addEventListener("submit", async (event) => {
@@ -162,11 +293,13 @@ $("chat-form").addEventListener("submit", async (event) => {
   if (text === "") return;
   input.value = "";
   $("chat-send").disabled = true;
+  setBusy(+1);
   try {
     await runTurn(text);
   } catch (err) {
     addMessage("error", `The request failed: ${err.message}`);
   } finally {
+    setBusy(-1);
     $("chat-send").disabled = false;
     input.focus();
   }
@@ -182,21 +315,30 @@ $("chat-input").addEventListener("keydown", (event) => {
 // --- Startup ----------------------------------------------------------------
 
 try {
-  leash = await Leash.load(new URL("./leash.wasm", import.meta.url));
-  leash.writeFile(
-    "/home/user/README.md",
-    "# Sandbox\n\nThese files live in the memory of this tab.\nThe model and the shell on the right see the same ones.\n",
-  );
-  const result = leash.exec("help");
+  const saved = loadWorkspace();
+  try {
+    leash = await LeashWorker.start({ snapshot: saved, onSnapshot: saveWorkspace });
+  } catch (err) {
+    if (saved === null) throw err;
+    // The saved files could not be loaded: start empty rather than not at all.
+    console.error("could not restore the saved workspace", err);
+    localStorage.removeItem(STORAGE_KEY);
+    leash = await LeashWorker.start({ onSnapshot: saveWorkspace });
+  }
+  if (saved === null) {
+    await leash.writeFile(
+      `${HOME}/README.md`,
+      "# Sandbox\n\nThese files live in this browser: they are saved in its local storage\nand come back when the page is reopened.\nThe model and the shell on the right see the same ones.\n",
+    );
+  }
+  const result = await leash.exec("help");
   printToTerminal("help", result);
-  refreshSandbox(result.cwd);
+  await refreshSandbox(result.cwd);
   $("status").textContent = "sandbox ready";
 } catch (err) {
-  console.error(err);
-  $("status").textContent = `could not load the sandbox: ${err.message}`;
-  $("status").classList.add("error");
+  showFatal(err);
   $("chat-send").disabled = true;
 }
 
-// Kept for the console: window.leash.exec("ls")
+// Kept for the console: await leash.exec("ls")
 window.leash = leash;
