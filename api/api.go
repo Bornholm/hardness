@@ -136,6 +136,12 @@ type Options struct {
 	MaxBytes int64
 	// Timeout bounds one exec request. Zero means shell.DefaultTimeout.
 	Timeout time.Duration
+	// Shell holds the other limits of the shell: output size, size of a
+	// variable, depth of calls. Its FS and Timeout are replaced by the ones
+	// above.
+	Shell shell.Options
+	// Commands configures the standard commands.
+	Commands commands.Options
 	// Host runs the commands added by register_commands requests. Nil
 	// makes those requests fail.
 	Host hostcmd.Func
@@ -162,11 +168,12 @@ func NewSession(opts Options) (*Session, error) {
 	if opts.FS == nil {
 		opts.FS = vfs.NewMemory(vfs.MemoryOptions{MaxBytes: opts.MaxBytes})
 	}
-	sh, err := shell.New(shell.Options{FS: opts.FS, Timeout: opts.Timeout})
+	opts.Shell.FS, opts.Shell.Timeout = opts.FS, opts.Timeout
+	sh, err := shell.New(opts.Shell)
 	if err != nil {
 		return nil, err
 	}
-	commands.Register(sh)
+	commands.RegisterWith(sh, opts.Commands)
 	return &Session{sh: sh, host: opts.Host, hostCommands: map[string]bool{}}, nil
 }
 
@@ -354,8 +361,9 @@ func (s *Session) hostCommand(info hostcmd.Info) shell.Command {
 			call.Stdin = stdin
 		}
 		result := s.host(ctx, call)
-		c.Stdout.Write(result.Stdout)
-		c.Stderr.Write(result.Stderr)
+		// A reader that is gone does not change how the command ended.
+		_, _ = c.Stdout.Write(result.Stdout)
+		_, _ = c.Stderr.Write(result.Stderr)
 		if result.Error != "" {
 			c.Errorf("%s", result.Error)
 			if result.ExitCode == 0 {

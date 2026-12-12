@@ -129,7 +129,7 @@ export class HardnessWorker {
             }
             break;
           case "crashed":
-            this.#settle(data.id, (call) => call.reject(new HardnessError(`the hardness module crashed: ${data.error}`)));
+            this.#settle(data.id, (call) => call.reject(new HardnessError(data.error)));
             // A failed restart is reported by the next call, which awaits #ready.
             this.#restart(new HardnessError("the hardness module crashed during an earlier call")).catch(() => {});
             break;

@@ -49,6 +49,10 @@ type Config struct {
 	// UnexpectedCommandError.
 	CmdSubst func(io.Writer, *syntax.CmdSubst) error
 
+	// MaxBraceWords bounds the words one brace expansion yields. Zero means
+	// no bound. Added by hardness.
+	MaxBraceWords int
+
 	// ProcSubst expands a process substitution node.
 	ProcSubst func(*syntax.ProcSubst) (string, error)
 
@@ -464,6 +468,10 @@ func FieldsSeq(cfg *Config, words ...*syntax.Word) iter.Seq2[string, error] {
 			word := *word // make a copy, since SplitBraces replaces the Parts slice
 			afterBraces := []*syntax.Word{&word}
 			if syntax.SplitBraces(&word) {
+				if cfg.MaxBraceWords > 0 && braceWords(word.Parts, cfg.MaxBraceWords) > cfg.MaxBraceWords {
+					yield("", BraceLimitError{Limit: cfg.MaxBraceWords})
+					return
+				}
 				afterBraces = Braces(&word)
 			}
 			for _, word2 := range afterBraces {

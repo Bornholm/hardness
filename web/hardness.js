@@ -84,11 +84,15 @@ function runHostCommand(commands, call) {
 
 export class Hardness {
   #exports;
+  #runtime;
   #encoder = new TextEncoder();
   #decoder = new TextDecoder();
+  // Set once the module has trapped: its memory is no longer to be trusted.
+  #crashed = null;
 
-  constructor(exports) {
+  constructor(exports, runtime) {
     this.#exports = exports;
+    this.#runtime = runtime;
   }
 
   // source is a URL, a Response, or the bytes of hardness.wasm. commands maps
@@ -96,6 +100,8 @@ export class Hardness {
   // { description, stdin, run }, as described at the top of this file.
   static async load(source, { commands = {} } = {}) {
     let memory;
+    // The last thing the Go runtime printed: the reason of a crash.
+    const runtime = { said: "" };
     const view = () => new DataView(memory.buffer);
     const bytes = (ptr, len) => new Uint8Array(memory.buffer, ptr, len);
     const decoder = new TextDecoder();
@@ -111,7 +117,10 @@ export class Hardness {
           text += decoder.decode(bytes(ptr, len).slice());
           total += len;
         }
-        if (text.trim() !== "") console.error("[hardness.wasm]", text.trimEnd());
+        if (text.trim() !== "") {
+          console.error("[hardness.wasm]", text.trimEnd());
+          runtime.said = text.trim();
+        }
         view().setUint32(nwritten, total, true);
         return 0;
       },
@@ -203,7 +212,7 @@ export class Hardness {
         `hardness.wasm speaks version ${version} of the protocol and hardness.js version ${PROTOCOL_VERSION}: take both from the same release`,
       );
     }
-    const hardness = new Hardness(instance.exports);
+    const hardness = new Hardness(instance.exports, runtime);
     const infos = Object.entries(commands).map(([name, { description, stdin }]) => ({ name, description, stdin }));
     if (infos.length > 0) hardness.call({ op: "register_commands", commands: infos });
     return hardness;
@@ -211,16 +220,25 @@ export class Hardness {
 
   // callRaw sends one request object and returns the response object, whether
   // the request succeeded (ok: true) or not (ok: false, error).
+  //
+  // It throws a HardnessError when the module crashes, which is what happens
+  // when a script takes more memory than the module may have. The module is
+  // then unusable, with the files it held: load another one. HardnessWorker
+  // does it by itself and brings back the files of the last completed call.
   callRaw(request) {
+    if (this.#crashed) throw new HardnessError(`the hardness module crashed earlier: ${this.#crashed}`);
     const { memory, hardness_alloc, hardness_free, hardness_call } = this.#exports;
     const input = this.#encoder.encode(JSON.stringify({ v: PROTOCOL_VERSION, ...request }));
-    const ptr = hardness_alloc(input.length);
     let located;
     try {
+      const ptr = hardness_alloc(input.length);
       new Uint8Array(memory.buffer, ptr, input.length).set(input);
       located = hardness_call(ptr, input.length);
-    } finally {
       hardness_free(ptr);
+    } catch (err) {
+      if (!(err instanceof WebAssembly.RuntimeError)) throw err;
+      this.#crashed = this.#runtime.said.replace(/^(fatal error|panic): /, "") || err.message;
+      throw new HardnessError(`the hardness module crashed: ${this.#crashed}`);
     }
     const outPtr = Number(located >> 32n);
     const outLen = Number(located & 0xffffffffn);

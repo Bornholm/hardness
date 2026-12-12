@@ -7,7 +7,7 @@
 //               { type: "result", id, response, changes? }
 //               { type: "crashed", id, error }
 
-import { Hardness } from "./hardness.js";
+import { Hardness, HardnessError } from "./hardness.js";
 import { remoteCommands } from "./remote-commands.js";
 
 let hardness;
@@ -55,7 +55,8 @@ self.onmessage = async ({ data }) => {
     changes = changesSince(response);
   } catch (err) {
     // A trap inside the module leaves it unusable: the page starts a new worker.
-    self.postMessage({ type: "crashed", id: data.id, error: err.message });
+    const error = err instanceof HardnessError ? err.message : `the hardness module crashed: ${err.message}`;
+    self.postMessage({ type: "crashed", id: data.id, error });
     return;
   }
   self.postMessage({ type: "result", id: data.id, response, changes });

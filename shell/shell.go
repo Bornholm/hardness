@@ -20,10 +20,10 @@ import (
 	"sync"
 	"time"
 
-	"github.com/bornholm/hardness/vfs"
 	"github.com/bornholm/hardness/third_party/mvdan-sh/expand"
 	"github.com/bornholm/hardness/third_party/mvdan-sh/interp"
 	"github.com/bornholm/hardness/third_party/mvdan-sh/syntax"
+	"github.com/bornholm/hardness/vfs"
 )
 
 // Defaults applied when the matching Options field is zero.
@@ -31,6 +31,13 @@ const (
 	DefaultHome      = "/home/user"
 	DefaultTimeout   = 10 * time.Second
 	DefaultMaxOutput = 256 << 10
+	// A script can hold several values of that size, so this is not a bound
+	// on its memory: it stops the values that grow without end.
+	DefaultMaxValueBytes = 16 << 20
+	DefaultMaxWords      = 200_000
+	// The WebAssembly build has a fixed stack, see the Makefile: raise both
+	// together.
+	DefaultMaxDepth = 64
 )
 
 // Command is a program the shell can run. It returns its exit code.
@@ -75,6 +82,13 @@ type Options struct {
 	Timeout time.Duration
 	// MaxOutput bounds the bytes kept for each of stdout and stderr.
 	MaxOutput int
+	// MaxValueBytes bounds the size of one variable and the output of one
+	// command substitution. MaxWords bounds the words of one brace expansion
+	// and the length of one array. MaxDepth bounds how deep calls of
+	// functions, eval, source and scripts nest. A script that goes over one of them stops with an error.
+	MaxValueBytes int
+	MaxWords      int
+	MaxDepth      int
 	// Allow decides whether a registered command may run. Nil allows all.
 	Allow func(name string) bool
 }
@@ -131,6 +145,15 @@ func New(opts Options) (*Shell, error) {
 	if opts.MaxOutput <= 0 {
 		opts.MaxOutput = DefaultMaxOutput
 	}
+	if opts.MaxValueBytes <= 0 {
+		opts.MaxValueBytes = DefaultMaxValueBytes
+	}
+	if opts.MaxWords <= 0 {
+		opts.MaxWords = DefaultMaxWords
+	}
+	if opts.MaxDepth <= 0 {
+		opts.MaxDepth = DefaultMaxDepth
+	}
 	opts.Home = vfs.Clean(opts.Home)
 	if err := vfs.MkdirAll(opts.FS, opts.Home, 0o755); err != nil {
 		return nil, err
@@ -157,6 +180,7 @@ func New(opts Options) (*Shell, error) {
 		interp.OpenHandler(s.open),
 		interp.ReadDirHandler2(s.readDir),
 		interp.StatHandler(s.stat),
+		interp.Limits(opts.MaxValueBytes, opts.MaxWords, opts.MaxDepth),
 	)
 	if err != nil {
 		return nil, err
@@ -244,7 +268,7 @@ func (s *Shell) Run(ctx context.Context, script string) Result {
 
 	ctx = deadlineCtx{Context: ctx, deadline: time.Now().Add(s.opts.Timeout)}
 	code := 0
-	if err := s.runner.Run(ctx, file); err != nil {
+	if err := s.run(ctx, file); err != nil {
 		var status interp.ExitStatus
 		switch {
 		case errors.Is(err, context.DeadlineExceeded):
@@ -277,6 +301,21 @@ func (s *Shell) Run(ctx context.Context, script string) Result {
 		}
 	}
 	return s.finish(res, stdout, stderr, code)
+}
+
+// run runs a parsed script. A panic of the interpreter or of a command ends
+// the script with an error instead of the program: neither is supposed to
+// panic, but a script must not be able to take its host down by finding where
+// one does.
+func (s *Shell) run(ctx context.Context, file *syntax.File) (err error) {
+	defer func() {
+		if p := recover(); p != nil {
+			err = interp.PanicError{Value: p}
+		}
+		// The traps and the options a script sets are not for the next one.
+		s.runner.EndScript()
+	}()
+	return s.runner.Run(ctx, file)
 }
 
 func (s *Shell) finish(res Result, stdout, stderr *capWriter, code int) Result {

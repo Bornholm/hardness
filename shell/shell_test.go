@@ -184,7 +184,7 @@ func TestScriptFiles(t *testing.T) {
 func TestScriptCallingItselfEnds(t *testing.T) {
 	sh := newShell(t, shell.Options{})
 	res := sh.Run(context.Background(), `echo 'sh loop.sh' > loop.sh; sh loop.sh`)
-	if res.ExitCode != 126 || !strings.Contains(res.Stderr, "too many nested scripts") {
+	if res.ExitCode != 126 || !strings.Contains(res.Stderr, "calls nested over the limit of 64") {
 		t.Fatalf("stderr=%q code=%d", res.Stderr, res.ExitCode)
 	}
 }
@@ -237,5 +237,90 @@ func TestScriptsFollowThePolicyAndTheTimeout(t *testing.T) {
 	res = sh.Run(context.Background(), `echo 'while true; do :; done' > s.sh; bash s.sh`)
 	if !res.TimedOut {
 		t.Fatalf("a script that loops was not stopped: %+v", res)
+	}
+}
+
+// Each of these scripts would otherwise take memory until the timeout, or
+// until the process dies.
+func TestScriptsOverAMemoryLimitAreStopped(t *testing.T) {
+	for name, tc := range map[string]struct{ script, want string }{
+		"a variable that doubles":      {`x=aaaaaaaa; while :; do x="$x$x"; done`, "variable x over the limit of 4096 bytes"},
+		"a large command substitution": {`x=$(seq 1 100000); echo done`, "command substitution over the limit of 4096 bytes"},
+		"a file read into a variable":  {`seq 1 100000 > f; x=$(<f); echo done`, "command substitution over the limit of 4096 bytes"},
+		"a large brace expansion":      {`echo {1..1000000000}`, "brace expansion over the limit of 500 words"},
+		"brace expansions multiplied":  {`echo {1..100}{1..100}{a,b,c}`, "brace expansion over the limit of 500 words"},
+		"nested brace expansions":      {`echo {a,{1..300},{1..300}}`, "brace expansion over the limit of 500 words"},
+		"a sequence that overflows":    {`echo {-9223372036854775808..9223372036854775807}`, "brace expansion over the limit of 500 words"},
+		"an array index":               {`a[1000000000]=x; echo done`, "array a over the limit of 500 elements"},
+		"an array that grows":          {`while :; do a+=(xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx); done`, "variable a over the limit of 4096 bytes"},
+		"endless recursion":            {`f() { f; }; f`, "calls of f over the limit of 50 nested calls"},
+		"recursion through a pipe":     {`f() { f | cat; }; f`, "calls of f over the limit of 50 nested calls"},
+		"recursion in a subshell":      {`f() { (f); }; f`, "calls of f over the limit of 50 nested calls"},
+		"eval of itself":               {`x='eval "$x"'; eval "$x"`, "calls of eval over the limit of 50 nested calls"},
+		"a file that sources itself":   {`echo '. ./f' > f; . ./f`, "calls of source over the limit of 50 nested calls"},
+		"a function that runs sh":      {`f() { sh -c f; }; export -f f 2>/dev/null; echo 'sh s' > s; g() { sh s; }; echo g >> s; g`, "over the limit"},
+		"a script that runs itself":    {`echo 'sh s' > s; sh s`, "calls nested over the limit of 50"},
+	} {
+		sh := newShell(t, shell.Options{Timeout: 5 * time.Second, MaxValueBytes: 4096, MaxWords: 500, MaxDepth: 50})
+		start := time.Now()
+		res := sh.Run(context.Background(), tc.script)
+		if res.ExitCode == 0 || res.TimedOut || !strings.Contains(res.Stderr, tc.want) || strings.Contains(res.Stdout, "done") {
+			t.Errorf("%s: exit=%d timed_out=%v after %s stdout=%.80q stderr=%.200q", name, res.ExitCode, res.TimedOut, time.Since(start).Round(time.Millisecond), res.Stdout, res.Stderr)
+		}
+		// The shell is still usable, and what fits still works.
+		res = sh.Run(context.Background(), `x=$(seq 1 100); f() { [ $1 -gt 40 ] || f $(($1 + 1)); }; f 1; b[100]=x; echo {1..5}{a,b} ${#x} ${#b[@]}`)
+		if want := "1a 1b 2a 2b 3a 3b 4a 4b 5a 5b 291 101\n"; res.Stdout != want {
+			t.Errorf("%s: afterwards stdout=%q stderr=%q, want %q", name, res.Stdout, res.Stderr, want)
+		}
+	}
+}
+
+// Found by FuzzRun: these made the interpreter panic, on the goroutine of the
+// caller or on the one of a pipe.
+func TestUnsupportedRedirectionsAreErrors(t *testing.T) {
+	sh := newShell(t, shell.Options{})
+	for _, script := range []string{`echo a >&7`, `echo a | tr a b >&00000000`, `echo a >&7 | cat`, `cat <&5`, `echo a 5>f`} {
+		res := sh.Run(context.Background(), script+"; echo after")
+		if res.ExitCode == 0 && !strings.Contains(res.Stderr, "redirect") {
+			t.Errorf("%s: exit=%d stdout=%q stderr=%q", script, res.ExitCode, res.Stdout, res.Stderr)
+		}
+		if res := sh.Run(context.Background(), "echo ok"); res.Stdout != "ok\n" {
+			t.Errorf("%s: the shell is unusable afterwards: %+v", script, res)
+		}
+	}
+}
+
+func TestPanicOfACommandEndsTheScriptOnly(t *testing.T) {
+	sh := newShell(t, shell.Options{})
+	sh.Register("boom", func(ctx context.Context, c *shell.Call) int { panic("bug in a command") })
+	for _, script := range []string{`boom`, `boom | cat`, `echo a | boom`, `x=$(boom); echo $x`, `(boom)`} {
+		res := sh.Run(context.Background(), script)
+		if res.ExitCode == 0 || !strings.Contains(res.Stderr, "internal error: bug in a command") {
+			t.Errorf("%s: exit=%d stderr=%q", script, res.ExitCode, res.Stderr)
+		}
+		if res := sh.Run(context.Background(), "echo ok"); res.Stdout != "ok\n" {
+			t.Errorf("%s: the shell is unusable afterwards: %+v", script, res)
+		}
+	}
+}
+
+// Found by FuzzRun: the trap ran again at the end of every later script.
+func TestTrapsEndWithTheirScript(t *testing.T) {
+	sh := newShell(t, shell.Options{})
+	if res := sh.Run(context.Background(), `trap 'echo bye' EXIT; echo hi`); res.Stdout != "hi\nbye\n" {
+		t.Fatalf("stdout=%q", res.Stdout)
+	}
+	if res := sh.Run(context.Background(), `echo next; trap`); res.Stdout != "next\n" {
+		t.Fatalf("the trap outlived its script: stdout=%q", res.Stdout)
+	}
+}
+
+// Found by FuzzRun: after set -n, the shell ran nothing, set +n included.
+func TestOptionsEndWithTheirScript(t *testing.T) {
+	sh := newShell(t, shell.Options{})
+	sh.Run(context.Background(), `x=kept; set -n`)
+	sh.Run(context.Background(), `set -eu`)
+	if res := sh.Run(context.Background(), `false; echo "$x $unset."`); res.Stdout != "kept .\n" {
+		t.Fatalf("stdout=%q stderr=%q", res.Stdout, res.Stderr)
 	}
 }

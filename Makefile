@@ -3,15 +3,18 @@ ADDR ?= 127.0.0.1:8787
 # Host names the demo is reached by, besides localhost: HOSTS=my-tunnel.example
 HOSTS ?=
 
-.PHONY: build test test-browser check-types demo clean
+.PHONY: build test test-browser check-types check-size check-fork lint fuzz demo clean
 
-# Build the WebAssembly module with TinyGo.
+# Build the WebAssembly module with TinyGo. The target file caps the memory of
+# the module at 512 MiB. The stack of a goroutine has a fixed size and TinyGo
+# does not notice when it overflows, so it is sized for the deepest calls
+# shell.DefaultMaxDepth allows: raise both together.
 build:
-	tinygo build -target=wasip1 -buildmode=c-shared -no-debug -o $(WASM) ./cmd/hardness-wasm
+	tinygo build -target=./cmd/hardness-wasm/target.json -buildmode=c-shared -no-debug -stack-size=2MB -o $(WASM) ./cmd/hardness-wasm
 
 # Go tests run natively, then the built module is tested under Node.
 test: build
-	go test ./...
+	go test -race ./...
 	cd demo && go test ./...
 	node --test web/
 
@@ -24,6 +27,30 @@ test-browser: build
 TSC ?= tsc
 check-types:
 	cd scripts/types && $(TSC) -p .
+
+# Fails when the module is over its size budget, see the script.
+check-size: build
+	scripts/check-size.sh
+
+# Fails unless third_party/mvdan-sh is upstream with third_party/mvdan-sh.patch.
+check-fork:
+	scripts/fork-mvdan.sh check
+
+# Needs golangci-lint.
+lint:
+	go vet ./...
+	golangci-lint run ./...
+	cd demo && go vet ./... && golangci-lint run ./...
+
+# Runs each fuzzer for FUZZTIME. What one finds lands in the testdata/fuzz
+# directory of its package, and is then part of go test.
+FUZZTIME ?= 30s
+fuzz:
+	go test -run '^$$' -fuzz '^FuzzMemory$$' -fuzztime $(FUZZTIME) ./vfs
+	go test -run '^$$' -fuzz '^FuzzClean$$' -fuzztime $(FUZZTIME) ./vfs
+	go test -run '^$$' -fuzz '^FuzzCommands$$' -fuzztime $(FUZZTIME) ./commands
+	go test -run '^$$' -fuzz '^FuzzHandleJSON$$' -fuzztime $(FUZZTIME) ./api
+	go test -run '^$$' -fuzz '^FuzzRun$$' -fuzztime $(FUZZTIME) ./shell
 
 # Serve the demo. Needs a .env file, see .env.dist. Change the port with
 # ADDR=host:port. Behind a tunnel or a proxy, name its host with HOSTS=.

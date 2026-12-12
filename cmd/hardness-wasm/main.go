@@ -2,9 +2,8 @@
 // module: the host instantiates it, calls _initialize once, then calls the
 // exported functions below. See web/hardness.js for a host.
 //
-// Build it with:
-//
-//	tinygo build -target=wasip1 -buildmode=c-shared -no-debug -o web/hardness.wasm ./cmd/hardness-wasm
+// Build it with make build: the stack size and the memory cap it passes to
+// TinyGo are part of what bounds a script.
 package main
 
 import (

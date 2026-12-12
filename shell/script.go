@@ -10,29 +10,32 @@ import (
 	"path"
 	"strings"
 
-	"github.com/bornholm/hardness/vfs"
 	"github.com/bornholm/hardness/third_party/mvdan-sh/expand"
 	"github.com/bornholm/hardness/third_party/mvdan-sh/interp"
 	"github.com/bornholm/hardness/third_party/mvdan-sh/syntax"
+	"github.com/bornholm/hardness/vfs"
 )
 
-// maxScriptDepth bounds how deep scripts can run other scripts, so that one
-// calling itself ends with an error instead of exhausting the memory.
-const maxScriptDepth = 16
+// scriptDepthCost is what running a script takes from Options.MaxDepth, on
+// top of the calls it is nested in: a script has its own interpreter, whose
+// calls nest inside those of its parent on the same stack. It also makes a
+// script that runs itself end with an error.
+const scriptDepthCost = 4
 
-type depthKey struct{}
+type usedDepthKey struct{}
 
 // runScript runs a script the way a child shell would: it gets the exported
 // variables and the working directory of its parent, its own positional
 // parameters, and whatever it sets or defines is gone when it ends. options
 // are set-style options such as -e.
 func (s *Shell) runScript(ctx context.Context, c *Call, name string, src io.Reader, options, args []string) int {
-	depth, _ := ctx.Value(depthKey{}).(int)
-	if depth >= maxScriptDepth {
-		fmt.Fprintf(c.Stderr, "hardness: %s: too many nested scripts\n", name)
+	used, _ := ctx.Value(usedDepthKey{}).(int)
+	used += interp.HandlerCtx(ctx).FuncDepth() + scriptDepthCost
+	if used >= s.opts.MaxDepth {
+		fmt.Fprintf(c.Stderr, "hardness: %s: calls nested over the limit of %d\n", name, s.opts.MaxDepth)
 		return 126
 	}
-	ctx = context.WithValue(ctx, depthKey{}, depth+1)
+	ctx = context.WithValue(ctx, usedDepthKey{}, used)
 
 	file, err := syntax.NewParser().Parse(src, name)
 	if err != nil {
@@ -61,6 +64,7 @@ func (s *Shell) runScript(ctx context.Context, c *Call, name string, src io.Read
 		interp.OpenHandler(s.open),
 		interp.ReadDirHandler2(s.readDir),
 		interp.StatHandler(s.stat),
+		interp.Limits(s.opts.MaxValueBytes, s.opts.MaxWords, s.opts.MaxDepth-used),
 	)
 	if err != nil {
 		fmt.Fprintf(c.Stderr, "%s: %v\n", name, err)

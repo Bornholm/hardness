@@ -444,7 +444,12 @@ func (r *Runner) builtin(ctx context.Context, pos syntax.Pos, name string, args 
 		if err != nil {
 			return failf(1, "eval: %v\n", err)
 		}
+		if r.tooDeep("eval") { // added by hardness
+			return r.exit
+		}
+		r.funcDepth++
 		r.stmts(ctx, file.Stmts)
+		r.funcDepth--
 		exit = r.exit
 	case "source", ".":
 		if len(args) < 1 {
@@ -485,7 +490,13 @@ func (r *Runner) builtin(ctx context.Context, pos syntax.Pos, name string, args 
 		// parameters.
 		r.sourceSetParams = false
 		r.inSource = true // know that we're inside a sourced script.
+		// added by hardness
+		if r.tooDeep("source") {
+			return r.exit
+		}
+		r.funcDepth++
 		r.stmts(ctx, file.Stmts)
+		r.funcDepth--
 
 		// If we modified the parameters and the sourced file didn't
 		// explicitly set them, we restore the old ones.

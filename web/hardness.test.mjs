@@ -82,44 +82,68 @@ test("reads binary files as bytes", async () => {
   assert.throws(() => hardness.readFile("bin"), HardnessError);
 });
 
+// readZip reads an archive the way an unzip tool does: from the directory at
+// its end to each file, whose content it inflates and checks against its CRC.
+async function readZip(bytes) {
+  const { crc32, inflateRawSync } = await import("node:zlib");
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const decoder = new TextDecoder("utf-8", { fatal: true });
+  let end = bytes.length - 22;
+  while (end >= 0 && view.getUint32(end, true) !== 0x06054b50) end--;
+  assert.ok(end >= 0, "the archive has an end of central directory record");
+  const count = view.getUint16(end + 10, true);
+  const files = {};
+  let at = view.getUint32(end + 16, true);
+  for (let i = 0; i < count; i++) {
+    assert.equal(view.getUint32(at, true), 0x02014b50, "a central directory entry starts here");
+    const flags = view.getUint16(at + 8, true);
+    const method = view.getUint16(at + 10, true);
+    const crc = view.getUint32(at + 16, true);
+    const packed = view.getUint32(at + 20, true);
+    const size = view.getUint32(at + 24, true);
+    const nameLength = view.getUint16(at + 28, true);
+    const local = view.getUint32(at + 42, true);
+    assert.ok(flags & 0x800, "names are declared as UTF-8");
+    const name = decoder.decode(bytes.subarray(at + 46, at + 46 + nameLength));
+    at += 46 + nameLength + view.getUint16(at + 30, true) + view.getUint16(at + 32, true);
+
+    assert.equal(view.getUint32(local, true), 0x04034b50, "a local header starts here");
+    const start = local + 30 + view.getUint16(local + 26, true) + view.getUint16(local + 28, true);
+    assert.equal(decoder.decode(bytes.subarray(local + 30, local + 30 + view.getUint16(local + 26, true))), name);
+    const stored = bytes.subarray(start, start + packed);
+    const content = method === 8 ? inflateRawSync(stored) : stored;
+    assert.ok(method === 0 || method === 8, `${name}: stored or deflated`);
+    assert.equal(content.length, size, `${name}: size`);
+    assert.equal(crc32(content), crc, `${name}: CRC`);
+    files[name] = { size, method, content };
+  }
+  assert.equal(at, end, "the central directory ends where the archive says");
+  return files;
+}
+
 test("zips a directory into an archive other tools can read", async () => {
   const { zipDirectory } = await import("./zip.js");
-  const { execFileSync } = await import("node:child_process");
-  const { mkdtemp, writeFile, rm } = await import("node:fs/promises");
-  const { tmpdir } = await import("node:os");
-  const { join } = await import("node:path");
-
   const hardness = await load();
   hardness.exec("mkdir -p proj/src proj/empty && cd proj && seq 1 2000 > src/numbers.txt && printf '\\x00\\xff' > bin && echo 'héllo' > 'nom accentué.txt'");
   const blob = await zipDirectory(hardness, "/home/user/proj");
   assert.equal(blob.type, "application/zip");
 
-  const dir = await mkdtemp(join(tmpdir(), "hardness-zip-"));
-  try {
-    const archive = join(dir, "proj.zip");
-    await writeFile(archive, Buffer.from(await blob.arrayBuffer()));
-    // Python's zipfile checks every CRC and decodes the names.
-    const script = `
-import json, sys, zipfile
-z = zipfile.ZipFile(sys.argv[1])
-assert z.testzip() is None
-print(json.dumps({i.filename: [i.file_size, i.compress_type, z.read(i).hex() if i.file_size < 16 else ""] for i in z.infolist()}))`;
-    const listing = JSON.parse(execFileSync("python3", ["-c", script, archive], { encoding: "utf8" }));
-    assert.deepEqual(Object.keys(listing).sort(), [
-      "proj/",
-      "proj/bin",
-      "proj/empty/",
-      "proj/nom accentué.txt",
-      "proj/src/",
-      "proj/src/numbers.txt",
-    ]);
-    assert.deepEqual(listing["proj/bin"], [2, 0, "00ff"]);
-    assert.equal(listing["proj/nom accentué.txt"][2], Buffer.from("héllo\n").toString("hex"));
-    assert.deepEqual(listing["proj/src/numbers.txt"].slice(0, 2), [8893, 8], "the large text file is deflated");
-    assert.ok(blob.size < 8893, "the archive is smaller than its largest file");
-  } finally {
-    await rm(dir, { recursive: true, force: true });
-  }
+  const files = await readZip(new Uint8Array(await blob.arrayBuffer()));
+  assert.deepEqual(Object.keys(files).sort(), [
+    "proj/",
+    "proj/bin",
+    "proj/empty/",
+    "proj/nom accentué.txt",
+    "proj/src/",
+    "proj/src/numbers.txt",
+  ]);
+  assert.deepEqual([...files["proj/bin"].content], [0x00, 0xff]);
+  assert.equal(files["proj/bin"].method, 0);
+  assert.equal(Buffer.from(files["proj/nom accentué.txt"].content).toString(), "héllo\n");
+  assert.equal(files["proj/src/numbers.txt"].size, 8893);
+  assert.equal(files["proj/src/numbers.txt"].method, 8, "the large text file is deflated");
+  assert.equal(Buffer.from(files["proj/src/numbers.txt"].content).toString(), hardness.readFile("/home/user/proj/src/numbers.txt"));
+  assert.ok(blob.size < 8893, "the archive is smaller than its largest file");
 });
 
 test("runs commands provided by the host", async () => {
@@ -191,4 +215,37 @@ test("refuses a request of another protocol version", async () => {
   assert.match(refused.error, /protocol version 99/);
   assert.equal(refused.v, 1);
   assert.equal(hardness.exec("ls").stdout, "");
+});
+
+test("stops scripts that would take memory without end", async () => {
+  const hardness = await load();
+  for (const [script, message] of [
+    ['x=aaaaaaaa; while :; do x="$x$x"; done', /variable x over the limit/],
+    ["echo {1..1000000000}", /brace expansion over the limit/],
+    ["x=$(seq 1 100000000)", /command substitution over the limit/],
+    ["f() { f; }; f", /calls of f over the limit of 64 nested calls/],
+    [`x='eval "$x"'; eval "$x"`, /calls of eval over the limit/],
+    ["echo 'sh s' > s; sh s", /calls nested over the limit/],
+  ]) {
+    const result = hardness.exec(script);
+    assert.notEqual(result.exit_code, 0, script);
+    assert.equal(result.timed_out, false, script);
+    assert.match(result.stderr, message, script);
+  }
+  // The deepest calls allowed fit in the stack of the module, in the
+  // constructs that take the most of it.
+  const deep = hardness.exec(
+    "f() { if [ $1 -ge 60 ]; then echo bottom; else while true; do case x in x) ( for i in 1; do echo $(f $(($1 + 1))); done ); break;; esac; done; fi; }; f 1",
+  );
+  assert.equal(deep.stdout, "bottom\n", deep.stderr);
+});
+
+test("reports a module that ran out of memory", async () => {
+  const hardness = await load();
+  // Each variable fits its own limit; together they go over what the module
+  // may have.
+  const script =
+    'x=aaaaaaaa; while [ ${#x} -lt 8000000 ]; do x="$x$x"; done; x="$x${x:0:8000000}"; i=0; while [ $i -lt 200 ]; do declare "v$i=$x$i"; i=$((i+1)); done';
+  assert.throws(() => hardness.exec(script), (err) => err instanceof HardnessError && /crashed: out of memory/.test(err.message));
+  assert.throws(() => hardness.exec("echo alive"), (err) => err instanceof HardnessError && /crashed earlier/.test(err.message));
 });

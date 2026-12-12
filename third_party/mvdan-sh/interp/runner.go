@@ -44,8 +44,10 @@ const (
 func (r *Runner) fillExpandConfig(ctx context.Context) {
 	r.ectx = ctx
 	r.ecfg = &expand.Config{
-		Env: expandEnv{r},
-		CmdSubst: func(w io.Writer, cs *syntax.CmdSubst) error {
+		Env:           expandEnv{r},
+		MaxBraceWords: r.limits.words,
+		CmdSubst: func(out io.Writer, cs *syntax.CmdSubst) error {
+			w := r.limitSubst(out)
 			switch len(cs.Stmts) {
 			case 0: // nothing to do
 				return nil
@@ -70,6 +72,9 @@ func (r *Runner) fillExpandConfig(ctx context.Context) {
 			r.lastExpandExit = r2.exit
 			if r2.exit.fatalExit {
 				return r2.exit.err // surface fatal errors immediately
+			}
+			if w.over {
+				return w.err()
 			}
 			return nil
 		},
@@ -188,6 +193,10 @@ func (r *Runner) updateExpandOpts() {
 
 func (r *Runner) expandErr(err error) {
 	if err == nil {
+		return
+	}
+	if isLimitError(err) {
+		r.exit.fatal(err) // added by hardness: the script stops there
 		return
 	}
 	errMsg := err.Error()
@@ -490,9 +499,16 @@ func (r *Runner) cmd(ctx context.Context, cm syntax.Command) {
 			r.stdin = pr
 			var wg sync.WaitGroup
 			wg.Go(func() {
+				// hardness: a panic on this goroutine would end the
+				// process, out of reach of whoever called Run.
+				defer func() {
+					if p := recover(); p != nil {
+						r2.exit.fatal(PanicError{Value: p})
+					}
+					pw.Close()
+				}()
 				r2.stmt(ctx, cm.X)
 				r2.exit.exiting = false // subshells don't exit the parent shell
-				pw.Close()
 			})
 			r.stmt(ctx, cm.Y)
 			pr.Close()
@@ -957,7 +973,8 @@ func (r *Runner) redir(ctx context.Context, rd *syntax.Redirect) (io.Closer, err
 		case "2":
 			orig = &r.stderr
 		default:
-			panic(fmt.Sprintf("unsupported redirect fd: %v", rd.N.Value))
+			// hardness: an error, where upstream panics.
+			return nil, r.redirErr("unsupported redirect fd: %v", rd.N.Value)
 		}
 	}
 	arg := r.literal(rd.Word)
@@ -985,7 +1002,8 @@ func (r *Runner) redir(ctx context.Context, rd *syntax.Redirect) (io.Closer, err
 		case "-":
 			*orig = io.Discard // closing the output writer
 		default:
-			panic(fmt.Sprintf("unhandled %v arg: %q", rd.Op, arg))
+			// hardness: an error, where upstream panics.
+			return nil, r.redirErr("unsupported redirect %v%s", rd.Op, arg)
 		}
 		return nil, nil
 	case syntax.RdrIn, syntax.RdrOut, syntax.AppOut,
@@ -996,7 +1014,8 @@ func (r *Runner) redir(ctx context.Context, rd *syntax.Redirect) (io.Closer, err
 		case "-":
 			r.stdin = nil // closing the input file
 		default:
-			panic(fmt.Sprintf("unhandled %v arg: %q", rd.Op, arg))
+			// hardness: an error, where upstream panics.
+			return nil, r.redirErr("unsupported redirect %v%s", rd.Op, arg)
 		}
 		return nil, nil
 	default:
@@ -1064,6 +1083,11 @@ func (r *Runner) call(ctx context.Context, pos syntax.Pos, args []string) {
 	}
 	name := args[0]
 	if body := r.Funcs[name]; body != nil {
+		if r.tooDeep(name) {
+			return
+		}
+		r.funcDepth++
+		defer func() { r.funcDepth-- }()
 		// stack them to support nested func calls
 		oldParams := r.Params
 		r.Params = args[1:]

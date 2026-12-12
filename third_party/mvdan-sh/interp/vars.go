@@ -224,6 +224,9 @@ func (r *Runner) setVarString(name, value string) {
 }
 
 func (r *Runner) setVar(name string, vr expand.Variable) {
+	if r.valueTooLarge(name, vr) {
+		return
+	}
 	if r.opts[optAllExport] {
 		vr.Exported = true
 	}
@@ -290,6 +293,9 @@ func (r *Runner) setVarWithIndex(prev expand.Variable, name string, index syntax
 		return
 	}
 	k := r.arithm(index)
+	if r.indexTooLarge(name, k) {
+		return
+	}
 	for len(list) < k+1 {
 		list = append(list, "")
 	}

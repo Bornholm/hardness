@@ -418,6 +418,16 @@ try {
     equal(["failed", true]),
   );
 
+  await test(
+    "brings the files back after a script ran the module out of memory",
+    `const hardness = await HardnessWorker.start();
+     await hardness.exec("echo kept > f");
+     const script = 'echo lost > g; x=aaaaaaaa; while [ \${#x} -lt 8000000 ]; do x="$x$x"; done; x="$x\${x:0:8000000}"; i=0; while [ $i -lt 200 ]; do declare "v$i=$x$i"; i=$((i+1)); done';
+     const outcome = await ${within(20000, "hardness.exec(script).then(() => 'resolved', (err) => err.message)")};
+     return [outcome, (await ${within(10000, 'hardness.exec("cat f; ls")')}).stdout];`,
+    equal(["the hardness module crashed: out of memory", "kept\nf\n"]),
+  );
+
   ws.close();
 } finally {
   browser.kill();
