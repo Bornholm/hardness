@@ -216,7 +216,10 @@ Reste ouvert après cette phase :
   des utilisateurs qui ne doivent pas se voir, il faut un serveur par
   utilisateur ou un proxy qui authentifie.
 - Le module `mcp/` dépend de la bibliothèque par un `replace`, comme la démo.
-  Il faudra un tag de la bibliothèque pour qu'il s'installe avec `go install`.
+  `go install` ne peut pas le construire de toute façon : le binaire embarque
+  `hardness.wasm`, que seul TinyGo produit. Décidé le 12 décembre 2026 : il est
+  distribué par des releases GitHub construites par goreleaser, binaires et
+  image sur ghcr.io.
 - Un appel coûte environ 100 ms sous wazero pour un script trivial, à mesurer
   et à réduire si cela gêne.
 

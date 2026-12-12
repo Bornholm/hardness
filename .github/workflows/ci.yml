@@ -39,6 +39,12 @@ jobs:
         run: make test
       - name: MCP server builds
         run: make build-mcp
+      - name: Release configuration
+        uses: goreleaser/goreleaser-action@v7
+        with:
+          distribution: goreleaser
+          version: "~> v2"
+          args: check
       - name: Size of the module
         run: make check-size
       - name: TypeScript declarations

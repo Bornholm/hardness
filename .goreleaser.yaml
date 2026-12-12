@@ -1,0 +1,80 @@
+# Releases hardness-mcp: binaries, a container image on ghcr.io, and the
+# WebAssembly module itself for pages that load it without npm. Run by
+# .github/workflows/release.yml when a v* tag is pushed. Try it locally with
+#   goreleaser release --snapshot --clean
+version: 2
+project_name: hardness
+
+before:
+  hooks:
+    # Builds web/hardness.wasm with TinyGo and copies it where hardness-mcp
+    # embeds it from. Needs TinyGo.
+    - make build
+
+builds:
+  - id: hardness-mcp
+    dir: mcp
+    main: ./cmd/hardness-mcp
+    binary: hardness-mcp
+    env:
+      - CGO_ENABLED=0
+    goos: [linux, darwin, windows]
+    goarch: [amd64, arm64]
+    flags:
+      - -trimpath
+    ldflags:
+      - -s -w -X main.version={{ .Version }}
+    mod_timestamp: "{{ .CommitTimestamp }}"
+
+archives:
+  - id: hardness-mcp
+    ids: [hardness-mcp]
+    name_template: "hardness-mcp_{{ .Version }}_{{ .Os }}_{{ .Arch }}"
+    formats: [tar.gz]
+    format_overrides:
+      - goos: windows
+        formats: [zip]
+    files:
+      - LICENSE
+      - src: third_party/mvdan-sh/LICENSE
+        dst: LICENSE.mvdan-sh
+      - src: mcp/policies/*.json
+        dst: policies
+        strip_parent: true
+      - docs/threat-model.md
+
+checksum:
+  name_template: checksums.txt
+
+dockers_v2:
+  - id: hardness-mcp
+    ids: [hardness-mcp]
+    dockerfile: mcp/Dockerfile
+    images:
+      - ghcr.io/bornholm/hardness-mcp
+    tags:
+      - "v{{ .Version }}"
+      - "{{ if not .Prerelease }}latest{{ end }}"
+    extra_files:
+      - mcp/policies
+    platforms:
+      - linux/amd64
+      - linux/arm64
+    labels:
+      org.opencontainers.image.source: https://github.com/Bornholm/hardness
+      org.opencontainers.image.description: MCP server that gives each client a shell in a WebAssembly sandbox
+      org.opencontainers.image.licenses: MIT
+      org.opencontainers.image.version: "{{ .Version }}"
+      org.opencontainers.image.revision: "{{ .FullCommit }}"
+
+release:
+  extra_files:
+    - glob: web/hardness.wasm
+
+changelog:
+  sort: asc
+  filters:
+    exclude:
+      - "^docs"
+      - "^test"
+      - "^ci"

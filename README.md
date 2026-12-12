@@ -41,6 +41,7 @@ make lint           # go vet and golangci-lint
 make fuzz           # each fuzzer for 30 s, or FUZZTIME=5m make fuzz
 make check-size     # the module against its size budget
 make check-fork     # third_party/mvdan-sh against upstream and its patch
+goreleaser release --snapshot --clean   # what a release builds, in dist/
 make demo    # http://127.0.0.1:8787, or ADDR=127.0.0.1:9000 make demo
 ```
 
@@ -74,6 +75,19 @@ interrupted script are rolled back. Shell variables and functions are lost.
 same WebAssembly module as the browser, one instance per session, so a
 session has its own files, variables and memory, and a script that takes all
 that memory crashes its session only.
+
+Each release on GitHub has binaries for Linux, macOS and Windows, with the
+policies of `mcp/policies/`, and an image on ghcr.io:
+
+```bash
+docker run -i --rm ghcr.io/bornholm/hardness-mcp                 # one session on stdin and stdout
+docker run -i --rm ghcr.io/bornholm/hardness-mcp -policy /etc/hardness/restrictive.json
+docker run --rm -p 8080:8080 -e HARDNESS_MCP_TOKEN=... \
+  ghcr.io/bornholm/hardness-mcp -http 0.0.0.0:8080               # sessions over HTTP
+```
+
+An MCP client that starts its servers itself runs the first command. From
+the sources:
 
 ```bash
 make build-mcp                                  # → ./hardness-mcp, the module inside

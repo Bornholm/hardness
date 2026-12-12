@@ -3,3 +3,4 @@ web/hardness.wasm
 demo/demo
 mcp/cmd/hardness-mcp/hardness.wasm
 /hardness-mcp
+/dist/
