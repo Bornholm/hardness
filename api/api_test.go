@@ -483,10 +483,6 @@ func TestConfigSetsThePolicyAndTheLimits(t *testing.T) {
 		TimeoutMs: 200, MaxFileBytes: 100, MaxFiles: 4, MaxCommands: 3,
 		Allow: []string{"cat", "seq", "sh"}, Deny: []string{"cat"}, Blocked: []string{"secret"},
 	}
-	s, err := api.NewSession(config.Options())
-	if err != nil {
-		t.Fatal(err)
-	}
 	for name, c := range map[string]struct {
 		script string
 		code   int
@@ -500,10 +496,20 @@ func TestConfigSetsThePolicyAndTheLimits(t *testing.T) {
 		"too many files":             {": > a; : > b; : > c; : > d", 1, "too many files"},
 		"an endless loop":            {"while :; do :; done", 124, "timed out"},
 	} {
+		// A session each: the cases use up files and commands, and a map
+		// gives them in any order.
+		s, err := api.NewSession(config.Options())
+		if err != nil {
+			t.Fatal(err)
+		}
 		res := s.Handle(context.Background(), api.Request{Op: "exec", Script: c.script})
 		if !res.OK || res.Result.ExitCode != c.code || !strings.Contains(res.Result.Stderr, c.stderr) {
 			t.Errorf("%s: %+v", name, res.Result)
 		}
+	}
+	s, err := api.NewSession(config.Options())
+	if err != nil {
+		t.Fatal(err)
 	}
 	short, err := api.NewSession(api.Config{MaxOutputBytes: 10}.Options())
 	if err != nil {
