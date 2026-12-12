@@ -27,8 +27,9 @@ jobs:
           node-version: 26
       - name: Install TinyGo
         run: |
-          curl -fsSL -o tinygo.deb "https://github.com/tinygo-org/tinygo/releases/download/v${TINYGO_VERSION}/tinygo_${TINYGO_VERSION}_amd64.deb"
-          sudo dpkg -i tinygo.deb
+          # Outside the checkout: goreleaser refuses a tree with stray files.
+          curl -fsSL -o "$RUNNER_TEMP/tinygo.deb" "https://github.com/tinygo-org/tinygo/releases/download/v${TINYGO_VERSION}/tinygo_${TINYGO_VERSION}_amd64.deb"
+          sudo dpkg -i "$RUNNER_TEMP/tinygo.deb"
       - name: Fork of mvdan/sh is upstream plus the patch
         run: make check-fork
       - name: Lint
