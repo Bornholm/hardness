@@ -1,10 +1,10 @@
-// Host for the leash WebAssembly module. Works in browsers and in Node.
+// Host for the hardness WebAssembly module. Works in browsers and in Node.
 //
-//   const leash = await Leash.load(new URL("./leash.wasm", import.meta.url));
-//   const result = leash.exec("echo hello | tr a-z A-Z");
+//   const hardness = await Hardness.load(new URL("./hardness.wasm", import.meta.url));
+//   const result = hardness.exec("echo hello | tr a-z A-Z");
 //
-// Leash runs the module on the calling thread, so a long script blocks it. In a
-// page, use LeashWorker from leash-async.js instead: same methods, but they
+// Hardness runs the module on the calling thread, so a long script blocks it. In a
+// page, use HardnessWorker from hardness-async.js instead: same methods, but they
 // return promises and the module runs in a Web Worker.
 //
 // The module keeps its filesystem in its own memory, so the WASI imports below
@@ -13,7 +13,7 @@
 // The host can add commands to the shell. The shell calls them and waits for
 // their result, so run must be synchronous:
 //
-//   const leash = await Leash.load(source, {
+//   const hardness = await Hardness.load(source, {
 //     commands: {
 //       upper: {
 //         description: "Upper-case the input",
@@ -31,10 +31,10 @@
 const ERRNO_BADF = 8;
 const ERRNO_NOSYS = 52;
 
-export class LeashError extends Error {}
+export class HardnessError extends Error {}
 
-// LeashInterrupted is thrown by the calls that LeashWorker.interrupt cut short.
-export class LeashInterrupted extends LeashError {}
+// HardnessInterrupted is thrown by the calls that HardnessWorker.interrupt cut short.
+export class HardnessInterrupted extends HardnessError {}
 
 // decodeBase64 turns the base64 text of a response into bytes.
 export function decodeBase64(text) {
@@ -77,7 +77,7 @@ function runHostCommand(commands, call) {
   }
 }
 
-export class Leash {
+export class Hardness {
   #exports;
   #encoder = new TextEncoder();
   #decoder = new TextDecoder();
@@ -86,7 +86,7 @@ export class Leash {
     this.#exports = exports;
   }
 
-  // source is a URL, a Response, or the bytes of leash.wasm. commands maps
+  // source is a URL, a Response, or the bytes of hardness.wasm. commands maps
   // the names of the commands the host adds to the shell to
   // { description, stdin, run }, as described at the top of this file.
   static async load(source, { commands = {} } = {}) {
@@ -106,7 +106,7 @@ export class Leash {
           text += decoder.decode(bytes(ptr, len).slice());
           total += len;
         }
-        if (text.trim() !== "") console.error("[leash.wasm]", text.trimEnd());
+        if (text.trim() !== "") console.error("[hardness.wasm]", text.trimEnd());
         view().setUint32(nwritten, total, true);
         return 0;
       },
@@ -160,7 +160,7 @@ export class Leash {
       },
       environ_get: () => 0,
       proc_exit(code) {
-        throw new LeashError(`leash.wasm exited with code ${code}`);
+        throw new HardnessError(`hardness.wasm exited with code ${code}`);
       },
     };
     // The result of the host command being run, until the module has read it.
@@ -177,7 +177,7 @@ export class Leash {
     };
     // Anything else the runtime imports is reported as unsupported.
     const imports = {
-      leash: host,
+      hardness: host,
       wasi_snapshot_preview1: new Proxy(wasi, {
         get: (target, name) => target[name] ?? nosys,
       }),
@@ -192,24 +192,24 @@ export class Leash {
     }
     memory = instance.exports.memory;
     instance.exports._initialize();
-    const leash = new Leash(instance.exports);
+    const hardness = new Hardness(instance.exports);
     const infos = Object.entries(commands).map(([name, { description, stdin }]) => ({ name, description, stdin }));
-    if (infos.length > 0) leash.call({ op: "register_commands", commands: infos });
-    return leash;
+    if (infos.length > 0) hardness.call({ op: "register_commands", commands: infos });
+    return hardness;
   }
 
   // callRaw sends one request object and returns the response object, whether
   // the request succeeded (ok: true) or not (ok: false, error).
   callRaw(request) {
-    const { memory, leash_alloc, leash_free, leash_call } = this.#exports;
+    const { memory, hardness_alloc, hardness_free, hardness_call } = this.#exports;
     const input = this.#encoder.encode(JSON.stringify(request));
-    const ptr = leash_alloc(input.length);
+    const ptr = hardness_alloc(input.length);
     let located;
     try {
       new Uint8Array(memory.buffer, ptr, input.length).set(input);
-      located = leash_call(ptr, input.length);
+      located = hardness_call(ptr, input.length);
     } finally {
-      leash_free(ptr);
+      hardness_free(ptr);
     }
     const outPtr = Number(located >> 32n);
     const outLen = Number(located & 0xffffffffn);
@@ -217,10 +217,10 @@ export class Leash {
     return JSON.parse(this.#decoder.decode(output));
   }
 
-  // call is callRaw, except that a failed request throws a LeashError.
+  // call is callRaw, except that a failed request throws a HardnessError.
   call(request) {
     const response = this.callRaw(request);
-    if (!response.ok) throw new LeashError(response.error);
+    if (!response.ok) throw new HardnessError(response.error);
     return response;
   }
 

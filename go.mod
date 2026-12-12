@@ -1,4 +1,4 @@
-module github.com/bornholm/leash2
+module github.com/bornholm/hardness
 
 go 1.25.0
 

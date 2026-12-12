@@ -1,4 +1,4 @@
-// Tests LeashWorker in a real browser: node scripts/browser-test.mjs
+// Tests HardnessWorker in a real browser: node scripts/browser-test.mjs
 //
 // Node has no Web Worker, so this serves web/, starts a headless Chromium and
 // runs the checks inside a page through the DevTools protocol. Set CHROMIUM to
@@ -52,7 +52,7 @@ const server = http.createServer(async (req, res) => {
   const path = new URL(req.url, "http://localhost").pathname;
   if (path === "/blank") {
     res.setHeader("Content-Type", "text/html");
-    res.end("<!doctype html><title>leash test</title>");
+    res.end("<!doctype html><title>hardness test</title>");
     return;
   }
   if (path.startsWith("/api/commands/")) return remoteCommand(req, res, path.slice("/api/commands/".length));
@@ -68,7 +68,7 @@ const server = http.createServer(async (req, res) => {
 await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
 const origin = `http://127.0.0.1:${server.address().port}`;
 
-const profile = await mkdtemp(join(tmpdir(), "leash-browser-test-"));
+const profile = await mkdtemp(join(tmpdir(), "hardness-browser-test-"));
 const browser = spawn(
   process.env.CHROMIUM ?? "chromium",
   ["--headless", "--disable-gpu", "--no-sandbox", "--remote-debugging-port=0", `--user-data-dir=${profile}`, `${origin}/blank`],
@@ -121,7 +121,7 @@ try {
   // run evaluates the body of an async function in the page and returns its value.
   const run = (body) =>
     evaluate(`(async () => {
-      const { LeashWorker, LeashInterrupted, LeashError } = await import("${origin}/leash-async.js");
+      const { HardnessWorker, HardnessInterrupted, HardnessError } = await import("${origin}/hardness-async.js");
       const { IndexedDBStore, LocalStorageStore, MemoryStore } = await import("${origin}/stores.js");
       const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
       ${body}
@@ -151,97 +151,97 @@ try {
 
   await test(
     "runs scripts and file calls in a worker",
-    `const leash = await LeashWorker.start();
-     await leash.writeFile("data.txt", "b\\na\\n");
-     const result = await leash.exec("sort data.txt | head -n 1");
-     return [result.stdout, result.exit_code, await leash.readFile("data.txt")];`,
+    `const hardness = await HardnessWorker.start();
+     await hardness.writeFile("data.txt", "b\\na\\n");
+     const result = await hardness.exec("sort data.txt | head -n 1");
+     return [result.stdout, result.exit_code, await hardness.readFile("data.txt")];`,
     equal(["a\n", 0, "b\na\n"]),
   );
 
   await test(
     "answers concurrent calls in the order they were made",
-    `const leash = await LeashWorker.start();
-     const results = await Promise.all([1, 2, 3, 4, 5].map((n) => leash.exec("echo " + n + " >> log; cat log | wc -l")));
+    `const hardness = await HardnessWorker.start();
+     const results = await Promise.all([1, 2, 3, 4, 5].map((n) => hardness.exec("echo " + n + " >> log; cat log | wc -l")));
      return results.map((r) => r.stdout.trim());`,
     equal(["1", "2", "3", "4", "5"]),
   );
 
   await test(
-    "rejects failed calls with LeashError",
-    `const leash = await LeashWorker.start();
-     try { await leash.readFile("missing.txt"); return "no error"; }
-     catch (err) { return [err instanceof LeashError, err instanceof LeashInterrupted]; }`,
+    "rejects failed calls with HardnessError",
+    `const hardness = await HardnessWorker.start();
+     try { await hardness.readFile("missing.txt"); return "no error"; }
+     catch (err) { return [err instanceof HardnessError, err instanceof HardnessInterrupted]; }`,
     equal([true, false]),
   );
 
   await test(
     "keeps the page responsive while a script runs, and interrupts it",
-    `const leash = await LeashWorker.start();
+    `const hardness = await HardnessWorker.start();
      const started = performance.now();
-     const running = leash.exec("while true; do :; done").then(() => "completed", (err) => err instanceof LeashInterrupted);
+     const running = hardness.exec("while true; do :; done").then(() => "completed", (err) => err instanceof HardnessInterrupted);
      // The longest gap between two timers shows whether the page was blocked.
      let longest = 0, last = performance.now();
      for (let i = 0; i < 20; i++) { await sleep(10); longest = Math.max(longest, performance.now() - last); last = performance.now(); }
-     await leash.interrupt();
+     await hardness.interrupt();
      const outcome = await running;
-     const after = await leash.exec("echo alive");
+     const after = await hardness.exec("echo alive");
      return [outcome, longest < 200, performance.now() - started < 5000, after.stdout];`,
     equal([true, true, true, "alive\n"]),
   );
 
   await test(
     "restores the files and the directory after an interrupt, without the interrupted writes",
-    `const leash = await LeashWorker.start();
-     await leash.exec("mkdir -p work && cd work && echo kept > kept.txt && export NAME=gone");
-     const running = leash.exec("echo partial > partial.txt; while true; do :; done").catch(() => {});
+    `const hardness = await HardnessWorker.start();
+     await hardness.exec("mkdir -p work && cd work && echo kept > kept.txt && export NAME=gone");
+     const running = hardness.exec("echo partial > partial.txt; while true; do :; done").catch(() => {});
      await sleep(300);
-     await leash.interrupt();
+     await hardness.interrupt();
      await running;
-     const result = await leash.exec('pwd; ls; cat kept.txt; echo "name=$NAME"');
+     const result = await hardness.exec('pwd; ls; cat kept.txt; echo "name=$NAME"');
      return result.stdout;`,
     equal("/home/user/work\nkept.txt\nkept\nname=\n"),
   );
 
   await test(
     "fails the calls queued behind an interrupted one",
-    `const leash = await LeashWorker.start();
-     const calls = [leash.exec("while true; do :; done"), leash.exec("echo queued"), leash.readFile("x")];
-     const outcomes = Promise.all(calls.map((c) => c.then(() => "completed", (err) => err instanceof LeashInterrupted)));
+    `const hardness = await HardnessWorker.start();
+     const calls = [hardness.exec("while true; do :; done"), hardness.exec("echo queued"), hardness.readFile("x")];
+     const outcomes = Promise.all(calls.map((c) => c.then(() => "completed", (err) => err instanceof HardnessInterrupted)));
      await sleep(100);
-     await leash.interrupt();
-     return [await outcomes, leash.busy];`,
+     await hardness.interrupt();
+     return [await outcomes, hardness.busy];`,
     equal([[true, true, true], false]),
   );
 
   await test(
     "starts from a snapshot taken by another worker",
-    `const first = await LeashWorker.start();
+    `const first = await HardnessWorker.start();
      await first.exec("mkdir -p a/b && cd a && echo one > b/file.txt");
      const snapshot = first.snapshot();
      first.terminate();
-     const second = await LeashWorker.start({ snapshot });
+     const second = await HardnessWorker.start({ snapshot });
      return (await second.exec("pwd; cat b/file.txt")).stdout;`,
     equal("/home/user/a\none\n"),
   );
 
   await test(
     "starts empty after an interrupt when changes are not tracked",
-    `const leash = await LeashWorker.start({ trackChanges: false });
-     await leash.exec("echo x > f");
-     const before = leash.snapshot().entries.length;
-     await leash.interrupt();
-     return [before, (await leash.exec("ls")).stdout];`,
+    `const hardness = await HardnessWorker.start({ trackChanges: false });
+     await hardness.exec("echo x > f");
+     const before = hardness.snapshot().entries.length;
+     await hardness.interrupt();
+     return [before, (await hardness.exec("ls")).stdout];`,
     equal([0, ""]),
   );
 
   await test(
     "reports each set of changes, and only what changed",
     `const seen = [];
-     const leash = await LeashWorker.start({ onChanges: (c) => seen.push(c) });
-     await leash.exec("seq 1 50 > big.txt; echo a > small.txt");
-     await leash.exec("echo b > small.txt; rm big.txt");
-     await leash.exec("cd /tmp");
-     await leash.exec("echo nothing changes");
+     const hardness = await HardnessWorker.start({ onChanges: (c) => seen.push(c) });
+     await hardness.exec("seq 1 50 > big.txt; echo a > small.txt");
+     await hardness.exec("echo b > small.txt; rm big.txt");
+     await hardness.exec("cd /tmp");
+     await hardness.exec("echo nothing changes");
      return seen.slice(1).map((c) => [c.cwd, c.removed, c.upserts.map((e) => e.path)]);`,
     equal([
       // The directory is there for its date, which the removal changed.
@@ -257,12 +257,12 @@ try {
     await test(
       `${name}: brings the files back in a new worker`,
       `const store = ${create};
-       const first = await LeashWorker.start({ store });
+       const first = await HardnessWorker.start({ store });
        await first.exec("mkdir -p proj/lib && cd proj && echo one > lib/a.txt && printf '\\x00\\xff' > bin");
        await first.exec("echo two >> lib/a.txt; mv lib src; mkdir gone; echo x > gone/f; rm -r gone");
        await first.flush();
        first.terminate();
-       const second = await LeashWorker.start({ store });
+       const second = await HardnessWorker.start({ store });
        const result = await second.exec("pwd; find . | sort; cat src/a.txt; wc -c < bin");
        await store.clear();
        return [result.stdout, await store.load()];`,
@@ -273,14 +273,14 @@ try {
   await test(
     "does not save what an interrupted script wrote",
     `const store = new MemoryStore();
-     const leash = await LeashWorker.start({ store });
-     await leash.exec("echo kept > kept.txt");
-     const running = leash.exec("echo partial > partial.txt; while true; do :; done").catch(() => {});
+     const hardness = await HardnessWorker.start({ store });
+     await hardness.exec("echo kept > kept.txt");
+     const running = hardness.exec("echo partial > partial.txt; while true; do :; done").catch(() => {});
      await sleep(300);
-     await leash.interrupt();
+     await hardness.interrupt();
      await running;
-     await leash.exec("echo after > after.txt");
-     await leash.flush();
+     await hardness.exec("echo after > after.txt");
+     await hardness.flush();
      return (await store.load()).entries.map((e) => e.path).filter((p) => p.startsWith("/home/user/"));`,
     equal(["/home/user/after.txt", "/home/user/kept.txt"]),
   );
@@ -295,12 +295,12 @@ try {
        clear: () => inner.clear(),
        apply: async (changes) => { if (failures-- > 0) throw new Error("disk full"); return inner.apply(changes); },
      };
-     const leash = await LeashWorker.start({ store, onStoreError: (err) => errors.push(err.message) });
-     await leash.exec("echo lost-unless-rewritten > first.txt");
-     await leash.flush();
+     const hardness = await HardnessWorker.start({ store, onStoreError: (err) => errors.push(err.message) });
+     await hardness.exec("echo lost-unless-rewritten > first.txt");
+     await hardness.flush();
      const afterFailure = await inner.load();
-     await leash.exec("echo b > second.txt");
-     await leash.flush();
+     await hardness.exec("echo b > second.txt");
+     await hardness.flush();
      const paths = (await inner.load()).entries.map((e) => e.path).filter((p) => p.startsWith("/home/user/"));
      return [errors, afterFailure, paths];`,
     equal([["disk full"], null, ["/home/user/first.txt", "/home/user/second.txt"]]),
@@ -308,19 +308,19 @@ try {
 
   await test(
     "runs remote commands and lists them in help",
-    `const leash = await LeashWorker.start({ remoteCommands: "/api/commands" });
-     const piped = await leash.exec("echo héllo | upper | tr L l");
-     const help = await leash.exec("help | grep upper");
+    `const hardness = await HardnessWorker.start({ remoteCommands: "/api/commands" });
+     const piped = await hardness.exec("echo héllo | upper | tr L l");
+     const help = await hardness.exec("help | grep upper");
      return [piped.stdout, piped.exit_code, help.stdout];`,
     equal(["HÉllO\n", 0, "  upper: Upper-case the input\n"]),
   );
 
   await test(
     "keeps the page responsive while a remote command runs",
-    `const leash = await LeashWorker.start({ remoteCommands: "/api/commands" });
+    `const hardness = await HardnessWorker.start({ remoteCommands: "/api/commands" });
      let ticks = 0;
      const timer = setInterval(() => ticks++, 20);
-     const result = await leash.exec("slow 600");
+     const result = await hardness.exec("slow 600");
      clearInterval(timer);
      return [result.stdout, ticks > 15];`,
     equal(["done\n", true]),
@@ -328,32 +328,32 @@ try {
 
   await test(
     "gives up on a remote command after the timeout",
-    `const leash = await LeashWorker.start({ remoteCommands: { url: "/api/commands", timeout: 300 } });
+    `const hardness = await HardnessWorker.start({ remoteCommands: { url: "/api/commands", timeout: 300 } });
      const started = performance.now();
-     const result = await leash.exec("slow 5000; echo after");
+     const result = await hardness.exec("slow 5000; echo after");
      return [result.stderr, result.stdout, performance.now() - started < 2000];`,
     equal(["slow: no answer after 0.3 s\n", "after\n", true]),
   );
 
   await test(
     "interrupts a remote command, and the server sees the request end",
-    `const leash = await LeashWorker.start({ remoteCommands: "/api/commands" });
-     const before = Number((await leash.exec("aborted")).stdout);
-     const running = leash.exec("slow 8000").then(() => "finished", (err) => err.constructor.name);
+    `const hardness = await HardnessWorker.start({ remoteCommands: "/api/commands" });
+     const before = Number((await hardness.exec("aborted")).stdout);
+     const running = hardness.exec("slow 8000").then(() => "finished", (err) => err.constructor.name);
      await sleep(300);
      const started = performance.now();
-     await leash.interrupt();
+     await hardness.interrupt();
      const outcome = await running;
-     const usable = (await leash.exec("echo x | upper")).stdout;
+     const usable = (await hardness.exec("echo x | upper")).stdout;
      await sleep(200);
-     const after = Number((await leash.exec("aborted")).stdout);
+     const after = Number((await hardness.exec("aborted")).stdout);
      return [outcome, usable, performance.now() - started < 3000, after - before];`,
-    equal(["LeashInterrupted", "X\n", true, 1]),
+    equal(["HardnessInterrupted", "X\n", true, 1]),
   );
 
   await test(
     "fails to start when the server of remote commands is missing",
-    `return LeashWorker.start({ remoteCommands: "/nowhere" }).then(() => "started", (err) => err.message);`,
+    `return HardnessWorker.start({ remoteCommands: "/nowhere" }).then(() => "started", (err) => err.message);`,
     (value) => (/could not list the remote commands/.test(value) ? null : `got ${JSON.stringify(value)}`),
   );
 
@@ -361,59 +361,59 @@ try {
 
   await test(
     "resolves every interrupt when two overlap",
-    `const leash = await LeashWorker.start();
-     await leash.exec("echo kept > f");
-     leash.exec("while true; do :; done").catch(() => {});
+    `const hardness = await HardnessWorker.start();
+     await hardness.exec("echo kept > f");
+     hardness.exec("while true; do :; done").catch(() => {});
      await sleep(100);
-     const both = Promise.all([leash.interrupt(), leash.interrupt()]).then(() => "resolved");
+     const both = Promise.all([hardness.interrupt(), hardness.interrupt()]).then(() => "resolved");
      const outcome = await ${within(5000, "both")};
-     return [outcome, (await leash.exec("cat f")).stdout];`,
+     return [outcome, (await hardness.exec("cat f")).stdout];`,
     equal(["resolved", "kept\n"]),
   );
 
   await test(
     "fails the calls made after terminate, and those waiting for the start",
-    `const leash = await LeashWorker.start();
-     leash.terminate();
+    `const hardness = await HardnessWorker.start();
+     hardness.terminate();
      const name = (promise) => promise.then(() => "resolved", (err) => err.constructor.name);
-     const after = await ${within(2000, 'name(leash.exec("echo x"))')};
-     const interrupt = await ${within(2000, "name(leash.interrupt())")};
-     const starting = await LeashWorker.start();
+     const after = await ${within(2000, 'name(hardness.exec("echo x"))')};
+     const interrupt = await ${within(2000, "name(hardness.interrupt())")};
+     const starting = await HardnessWorker.start();
      starting.exec("while true; do :; done").catch(() => {});
      starting.interrupt().catch(() => {});
      const waiting = name(starting.exec("echo x"));
      starting.terminate();
      return [after, interrupt, await ${within(2000, "waiting")}];`,
-    equal(["LeashError", "LeashError", "LeashInterrupted"]),
+    equal(["HardnessError", "HardnessError", "HardnessInterrupted"]),
   );
 
   await test(
     "settles a call and saves its changes when onChanges throws",
     `const store = new MemoryStore();
-     const leash = await LeashWorker.start({ store, onChanges: () => { throw new Error("bad callback"); } });
-     const outcome = await ${within(2000, 'leash.exec("echo x > f").then((r) => r.exit_code)')};
-     await leash.flush();
+     const hardness = await HardnessWorker.start({ store, onChanges: () => { throw new Error("bad callback"); } });
+     const outcome = await ${within(2000, 'hardness.exec("echo x > f").then((r) => r.exit_code)')};
+     await hardness.flush();
      return [outcome, (await store.load()).entries.some((entry) => entry.path === "/home/user/f")];`,
     equal([0, true]),
   );
 
   await test(
     "restarts when the working directory was removed",
-    `const leash = await LeashWorker.start();
-     await leash.exec("echo kept > f; mkdir gone && cd gone && rm -r ../gone");
-     const outcome = await ${within(5000, 'leash.interrupt().then(() => "restarted", (err) => err.message)')};
-     return [outcome, (await leash.exec("pwd; cat f")).stdout];`,
+    `const hardness = await HardnessWorker.start();
+     await hardness.exec("echo kept > f; mkdir gone && cd gone && rm -r ../gone");
+     const outcome = await ${within(5000, 'hardness.interrupt().then(() => "restarted", (err) => err.message)')};
+     return [outcome, (await hardness.exec("pwd; cat f")).stdout];`,
     equal(["restarted", "/home/user\nkept\n"]),
   );
 
   await test(
     "leaves the store alone when the start fails",
     `const store = new MemoryStore();
-     const first = await LeashWorker.start({ store });
+     const first = await HardnessWorker.start({ store });
      await first.exec("echo precious > f");
      await first.flush();
      first.terminate();
-     const outcome = await LeashWorker.start({ store, remoteCommands: "/nowhere" }).then(() => "started", () => "failed");
+     const outcome = await HardnessWorker.start({ store, remoteCommands: "/nowhere" }).then(() => "started", () => "failed");
      return [outcome, (await store.load()).entries.some((entry) => entry.path === "/home/user/f")];`,
     equal(["failed", true]),
   );

@@ -3,10 +3,10 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { test } from "node:test";
 
-import { Leash } from "./leash.js";
+import { Hardness } from "./hardness.js";
 import { LocalStorageStore, MemoryStore, snapshotToChanges } from "./stores.js";
 
-const wasm = await readFile(new URL("./leash.wasm", import.meta.url));
+const wasm = await readFile(new URL("./hardness.wasm", import.meta.url));
 
 // FakeStorage is the part of the Web Storage API the store uses.
 class FakeStorage {
@@ -32,10 +32,10 @@ class FakeStorage {
 }
 
 // sync sends to the store what changed in the session since the last sync.
-function syncer(leash, store) {
+function syncer(hardness, store) {
   let since = 0;
   return async () => {
-    const { changes } = leash.call({ op: "changes", since });
+    const { changes } = hardness.call({ op: "changes", since });
     since = changes.generation;
     await store.apply(changes);
     return changes;
@@ -43,7 +43,7 @@ function syncer(leash, store) {
 }
 
 // listing describes every file of a session, to compare two of them.
-const listing = (leash) => leash.exec("cd / && find . | sort; find /home -type f | sort | while read f; do echo \"$f: $(cat $f)\"; done; cd - > /dev/null").stdout;
+const listing = (hardness) => hardness.exec("cd / && find . | sort; find /home -type f | sort | while read f; do echo \"$f: $(cat $f)\"; done; cd - > /dev/null").stdout;
 
 const stores = {
   MemoryStore: () => new MemoryStore(),
@@ -57,8 +57,8 @@ for (const [name, create] of Object.entries(stores)) {
 
   test(`${name}: follows the session and brings it back`, async () => {
     const store = create();
-    const leash = await Leash.load(wasm);
-    const sync = syncer(leash, store);
+    const hardness = await Hardness.load(wasm);
+    const sync = syncer(hardness, store);
     const scripts = [
       "mkdir -p proj/src proj/empty && echo one > proj/src/a.txt && printf '\\x00\\xff' > proj/bin",
       "echo two >> proj/src/a.txt && mv proj/src proj/lib",
@@ -66,23 +66,23 @@ for (const [name, create] of Object.entries(stores)) {
       "rm /home/user/copy/bin; echo 'accentué' > 'nom à espaces.txt'",
     ];
     for (const script of scripts) {
-      assert.equal(leash.exec(script).exit_code, 0, script);
+      assert.equal(hardness.exec(script).exit_code, 0, script);
       await sync();
 
-      const restored = await Leash.load(wasm);
+      const restored = await Hardness.load(wasm);
       restored.call({ op: "restore", snapshot: await store.load() });
-      assert.equal(listing(restored), listing(leash), `after: ${script}`);
-      assert.equal(restored.exec("pwd").stdout, leash.exec("pwd").stdout, `directory after: ${script}`);
+      assert.equal(listing(restored), listing(hardness), `after: ${script}`);
+      assert.equal(restored.exec("pwd").stdout, hardness.exec("pwd").stdout, `directory after: ${script}`);
     }
   });
 
   test(`${name}: writes only what changed`, async () => {
     const store = create();
-    const leash = await Leash.load(wasm);
-    const sync = syncer(leash, store);
-    leash.exec("seq 1 50 > big.txt; echo a > small.txt");
+    const hardness = await Hardness.load(wasm);
+    const sync = syncer(hardness, store);
+    hardness.exec("seq 1 50 > big.txt; echo a > small.txt");
     await sync();
-    leash.exec("echo b > small.txt");
+    hardness.exec("echo b > small.txt");
     const changes = await sync();
     assert.deepEqual(changes.upserts.map((e) => e.path), ["/home/user/small.txt"]);
     assert.deepEqual(changes.removed, []);
@@ -90,9 +90,9 @@ for (const [name, create] of Object.entries(stores)) {
 
   test(`${name}: clear forgets everything`, async () => {
     const store = create();
-    const leash = await Leash.load(wasm);
-    leash.exec("echo a > f");
-    await syncer(leash, store)();
+    const hardness = await Hardness.load(wasm);
+    hardness.exec("echo a > f");
+    await syncer(hardness, store)();
     assert.notEqual(await store.load(), null);
     await store.clear();
     assert.equal(await store.load(), null);

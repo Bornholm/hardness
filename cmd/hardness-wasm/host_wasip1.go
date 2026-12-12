@@ -7,17 +7,17 @@ import (
 	"encoding/json"
 	"unsafe"
 
-	"github.com/bornholm/leash2/hostcmd"
+	"github.com/bornholm/hardness/hostcmd"
 )
 
 // hostCall hands the JSON of a hostcmd.Call to the host, which runs the
 // command before returning. It returns the size of the JSON result, which
 // hostRead then copies into the module.
 //
-//go:wasmimport leash host_call
+//go:wasmimport hardness host_call
 func hostCall(ptr unsafe.Pointer, size uint32) uint32
 
-//go:wasmimport leash host_read
+//go:wasmimport hardness host_read
 func hostRead(ptr unsafe.Pointer)
 
 func host(ctx context.Context, call hostcmd.Call) hostcmd.Result {

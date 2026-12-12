@@ -1,6 +1,6 @@
-// Builds zip archives from the files of a Leash or a LeashWorker.
+// Builds zip archives from the files of a Hardness or a HardnessWorker.
 //
-//   const blob = await zipDirectory(leash, "/home/user/project");
+//   const blob = await zipDirectory(hardness, "/home/user/project");
 //
 // Entries are deflated when the runtime has CompressionStream, stored as they
 // are otherwise. There is no zip64: an archive is limited to 4 GiB and 65535
@@ -35,12 +35,12 @@ function dosDateTime(date) {
 }
 
 // collect lists the entries below dir, each directory before its content.
-async function collect(leash, dir, prefix, out) {
-  for (const entry of await leash.listDir(dir)) {
+async function collect(hardness, dir, prefix, out) {
+  for (const entry of await hardness.listDir(dir)) {
     const name = prefix + entry.name;
     if (entry.is_dir) {
       out.push({ name: name + "/", isDir: true, modTime: entry.mod_time });
-      await collect(leash, entry.path, name + "/", out);
+      await collect(hardness, entry.path, name + "/", out);
     } else {
       out.push({ name, isDir: false, modTime: entry.mod_time, path: entry.path });
     }
@@ -50,11 +50,11 @@ async function collect(leash, dir, prefix, out) {
 
 // zipDirectory resolves to a Blob holding dir as a zip archive. The archive
 // has one top-level folder, named after dir.
-export async function zipDirectory(leash, dir) {
-  const info = await leash.stat(dir);
+export async function zipDirectory(hardness, dir) {
+  const info = await hardness.stat(dir);
   if (!info.is_dir) throw new Error(`${dir} is not a directory`);
   const root = (info.name === "/" || info.name === "" ? "root" : info.name) + "/";
-  const entries = await collect(leash, info.path, root, [{ name: root, isDir: true, modTime: info.mod_time }]);
+  const entries = await collect(hardness, info.path, root, [{ name: root, isDir: true, modTime: info.mod_time }]);
 
   const encoder = new TextEncoder();
   const parts = [];
@@ -63,7 +63,7 @@ export async function zipDirectory(leash, dir) {
 
   for (const entry of entries) {
     const name = encoder.encode(entry.name);
-    const raw = entry.isDir ? new Uint8Array(0) : await leash.readBytes(entry.path);
+    const raw = entry.isDir ? new Uint8Array(0) : await hardness.readBytes(entry.path);
     const compressed = entry.isDir ? null : await deflate(raw);
     const body = compressed ?? raw;
     const method = compressed ? 8 : 0;

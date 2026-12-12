@@ -7,7 +7,7 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/bornholm/leash2/shell"
+	"github.com/bornholm/hardness/shell"
 )
 
 // All returns every command of the package, by name.

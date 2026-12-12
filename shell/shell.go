@@ -20,7 +20,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/bornholm/leash2/vfs"
+	"github.com/bornholm/hardness/vfs"
 	"mvdan.cc/sh/v3/expand"
 	"mvdan.cc/sh/v3/interp"
 	"mvdan.cc/sh/v3/syntax"
@@ -232,7 +232,7 @@ func (s *Shell) Run(ctx context.Context, script string) Result {
 		return s.finish(res, stdout, stderr, 2)
 	}
 	if reason := unsupported(file); reason != "" {
-		fmt.Fprintf(stderr, "leash: %s\n", reason)
+		fmt.Fprintf(stderr, "hardness: %s\n", reason)
 		return s.finish(res, stdout, stderr, 2)
 	}
 
@@ -250,7 +250,7 @@ func (s *Shell) Run(ctx context.Context, script string) Result {
 			code = int(status)
 		default:
 			code = 1
-			fmt.Fprintf(stderr, "leash: %v\n", err)
+			fmt.Fprintf(stderr, "hardness: %v\n", err)
 		}
 	}
 	s.mu.Lock()
@@ -265,10 +265,10 @@ func (s *Shell) Run(ctx context.Context, script string) Result {
 	}
 	if res.TimedOut {
 		code = 124
-		fmt.Fprintf(stderr, "leash: timed out after %s\n", s.opts.Timeout)
+		fmt.Fprintf(stderr, "hardness: timed out after %s\n", s.opts.Timeout)
 	}
 	if writeErr != nil {
-		fmt.Fprintf(stderr, "leash: write error: %v\n", writeErr)
+		fmt.Fprintf(stderr, "hardness: write error: %v\n", writeErr)
 		if code == 0 {
 			code = 1
 		}
@@ -326,10 +326,10 @@ func (s *Shell) execMiddleware(next interp.ExecHandlerFunc) interp.ExecHandlerFu
 		}
 		switch {
 		case !ok:
-			fmt.Fprintf(hc.Stderr, "leash: %s: command not found\n", name)
+			fmt.Fprintf(hc.Stderr, "hardness: %s: command not found\n", name)
 			record.Blocked, record.ExitCode = true, 127
 		case s.opts.Allow != nil && !s.opts.Allow(policyName):
-			fmt.Fprintf(hc.Stderr, "leash: %s: blocked by policy\n", name)
+			fmt.Fprintf(hc.Stderr, "hardness: %s: blocked by policy\n", name)
 			record.Blocked, record.ExitCode = true, 126
 		default:
 			stdin := hc.Stdin

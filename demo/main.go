@@ -27,7 +27,7 @@ import (
 	"github.com/bornholm/genai/llm/provider"
 	_ "github.com/bornholm/genai/llm/provider/all"
 	"github.com/bornholm/genai/llm/provider/env"
-	"github.com/bornholm/leash2/remote"
+	"github.com/bornholm/hardness/remote"
 	"github.com/joho/godotenv"
 )
 

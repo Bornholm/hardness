@@ -1,10 +1,10 @@
-// LeashWorker runs the leash module in a Web Worker. It has the methods of
-// Leash, each returning a promise, and the page stays responsive while a
+// HardnessWorker runs the hardness module in a Web Worker. It has the methods of
+// Hardness, each returning a promise, and the page stays responsive while a
 // script runs.
 //
-//   const leash = await LeashWorker.start({ store: new IndexedDBStore("demo") });
-//   const result = await leash.exec("seq 1 5 | sort -r");
-//   await leash.interrupt(); // stops whatever is running
+//   const hardness = await HardnessWorker.start({ store: new IndexedDBStore("demo") });
+//   const result = await hardness.exec("seq 1 5 | sort -r");
+//   await hardness.interrupt(); // stops whatever is running
 //
 // The page keeps a copy of the files, updated after each call with what that
 // call changed. The copy serves two purposes:
@@ -15,10 +15,10 @@
 //   variables and functions do not.
 // - a store (see stores.js) receives the same changes and persists them.
 
-import { decodeBase64, LeashError, LeashInterrupted } from "./leash.js";
+import { decodeBase64, HardnessError, HardnessInterrupted } from "./hardness.js";
 import { snapshotToChanges } from "./stores.js";
 
-export { LeashError, LeashInterrupted };
+export { HardnessError, HardnessInterrupted };
 
 // The worker resolves URLs against its own script: make this one absolute.
 function resolveRemote(remote) {
@@ -27,7 +27,7 @@ function resolveRemote(remote) {
   return { url: new URL(url, globalThis.location?.href).href, timeout };
 }
 
-export class LeashWorker {
+export class HardnessWorker {
   #options;
   #worker;
   // #ready settles when the current worker has started or failed to. When a
@@ -53,8 +53,8 @@ export class LeashWorker {
   }
 
   // Options:
-  //   wasmURL      URL of leash.wasm (default: next to this file)
-  //   workerURL    URL of leash-worker.js (default: next to this file)
+  //   wasmURL      URL of hardness.wasm (default: next to this file)
+  //   workerURL    URL of hardness-worker.js (default: next to this file)
   //   store        where to persist the files: an object with load(), apply()
   //                and clear(), see stores.js. The files it holds are loaded
   //                at start, unless snapshot is given.
@@ -81,10 +81,10 @@ export class LeashWorker {
     onChanges = null,
     onStoreError = null,
   } = {}) {
-    if (store && !trackChanges) throw new LeashError("a store needs trackChanges");
-    const leash = new LeashWorker({
-      wasmURL: String(wasmURL ?? new URL("./leash.wasm", import.meta.url)),
-      workerURL: workerURL ?? new URL("./leash-worker.js", import.meta.url),
+    if (store && !trackChanges) throw new HardnessError("a store needs trackChanges");
+    const hardness = new HardnessWorker({
+      wasmURL: String(wasmURL ?? new URL("./hardness.wasm", import.meta.url)),
+      workerURL: workerURL ?? new URL("./hardness-worker.js", import.meta.url),
       store,
       trackChanges,
       remoteCommands: resolveRemote(remoteCommands),
@@ -93,16 +93,16 @@ export class LeashWorker {
     });
     if (snapshot) {
       // The store may hold other files: it is rewritten at the first change.
-      leash.#storeStale = store !== null;
+      hardness.#storeStale = store !== null;
     } else if (store) {
       snapshot = await store.load();
     }
     if (snapshot) {
-      leash.#dir = snapshot.cwd ?? null;
-      for (const entry of snapshot.entries ?? []) leash.#entries.set(entry.path, entry);
+      hardness.#dir = snapshot.cwd ?? null;
+      for (const entry of snapshot.entries ?? []) hardness.#entries.set(entry.path, entry);
     }
-    await leash.#spawn();
-    return leash;
+    await hardness.#spawn();
+    return hardness;
   }
 
   #spawn() {
@@ -119,7 +119,7 @@ export class LeashWorker {
             resolve();
             break;
           case "failed":
-            reject(new LeashError(`could not start the leash worker: ${data.error}`));
+            reject(new HardnessError(`could not start the hardness worker: ${data.error}`));
             break;
           case "result":
             try {
@@ -129,14 +129,14 @@ export class LeashWorker {
             }
             break;
           case "crashed":
-            this.#settle(data.id, (call) => call.reject(new LeashError(`the leash module crashed: ${data.error}`)));
+            this.#settle(data.id, (call) => call.reject(new HardnessError(`the hardness module crashed: ${data.error}`)));
             // A failed restart is reported by the next call, which awaits #ready.
-            this.#restart(new LeashError("the leash module crashed during an earlier call")).catch(() => {});
+            this.#restart(new HardnessError("the hardness module crashed during an earlier call")).catch(() => {});
             break;
         }
       };
       worker.onerror = (event) => {
-        if (worker === this.#worker) reject(new LeashError(`could not start the leash worker: ${event.message}`));
+        if (worker === this.#worker) reject(new HardnessError(`could not start the hardness worker: ${event.message}`));
       };
       worker.postMessage({
         type: "init",
@@ -215,7 +215,7 @@ export class LeashWorker {
   // replaced while this waits, hence the loop.
   async #current() {
     for (;;) {
-      if (this.#terminated) throw new LeashError("the leash worker was terminated");
+      if (this.#terminated) throw new HardnessError("the hardness worker was terminated");
       const ready = this.#ready;
       await ready;
       if (ready === this.#ready) return;
@@ -223,10 +223,10 @@ export class LeashWorker {
   }
 
   // interrupt stops the running script, if any, and fails every pending call
-  // with LeashInterrupted. It resolves once the shell is usable again.
+  // with HardnessInterrupted. It resolves once the shell is usable again.
   async interrupt() {
-    if (this.#terminated) throw new LeashError("the leash worker was terminated");
-    this.#restart(new LeashInterrupted("interrupted")).catch(() => {});
+    if (this.#terminated) throw new HardnessError("the hardness worker was terminated");
+    this.#restart(new HardnessInterrupted("interrupted")).catch(() => {});
     await this.#current();
   }
 
@@ -234,11 +234,11 @@ export class LeashWorker {
   terminate() {
     if (this.#terminated) return;
     this.#terminated = true;
-    this.#failPending(new LeashInterrupted("terminated"));
+    this.#failPending(new HardnessInterrupted("terminated"));
     this.#worker.terminate();
     // Whoever waits for the worker to start learns that it will not.
     this.#ready.catch(() => {});
-    this.#settleReady.reject(new LeashInterrupted("terminated"));
+    this.#settleReady.reject(new HardnessInterrupted("terminated"));
   }
 
   // snapshot returns the files as the last completed call left them:
@@ -266,7 +266,7 @@ export class LeashWorker {
       this.#pending.set(id, { resolve, reject });
       this.#worker.postMessage({ type: "call", id, request });
     });
-    if (!response.ok) throw new LeashError(response.error);
+    if (!response.ok) throw new HardnessError(response.error);
     return response;
   }
 

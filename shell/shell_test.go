@@ -6,9 +6,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/bornholm/leash2/commands"
-	"github.com/bornholm/leash2/shell"
-	"github.com/bornholm/leash2/vfs"
+	"github.com/bornholm/hardness/commands"
+	"github.com/bornholm/hardness/shell"
+	"github.com/bornholm/hardness/vfs"
 )
 
 func newShell(t *testing.T, opts shell.Options) *shell.Shell {
@@ -78,9 +78,9 @@ func TestScripts(t *testing.T) {
 
 func TestSessionPersists(t *testing.T) {
 	s := newShell(t, shell.Options{})
-	s.Run(context.Background(), `mkdir work && cd work && export NAME=leash && greet() { echo "hi $1"; }`)
+	s.Run(context.Background(), `mkdir work && cd work && export NAME=hardness && greet() { echo "hi $1"; }`)
 	res := s.Run(context.Background(), `pwd; echo $NAME; greet you`)
-	if want := "/home/user/work\nleash\nhi you\n"; res.Stdout != want {
+	if want := "/home/user/work\nhardness\nhi you\n"; res.Stdout != want {
 		t.Fatalf("stdout=%q stderr=%q, want %q", res.Stdout, res.Stderr, want)
 	}
 	if res.Dir != "/home/user/work" {
@@ -161,9 +161,9 @@ func TestScriptFiles(t *testing.T) {
 		{"only exported variables are inherited", `echo 'echo "[$a][$b]"' > s.sh; a=1; export b=2; sh s.sh`, "[][2]\n", "", 0},
 		{"functions are not inherited", `f() { echo f; }; echo 'f' > s.sh; sh s.sh 2>/dev/null; echo "code=$?"`, "code=127\n", "", 0},
 		{"by path, once executable", `printf '#!/bin/bash\necho "ran $1"\n' > s.sh; chmod +x s.sh; ./s.sh x; /home/user/s.sh y`, "ran x\nran y\n", "", 0},
-		{"by path, not executable", `echo 'echo no' > s.sh; ./s.sh`, "", "leash: ./s.sh: permission denied (run chmod +x ./s.sh, or sh ./s.sh)\n", 126},
-		{"by path, missing", `./nope.sh`, "", "leash: ./nope.sh: no such file or directory\n", 127},
-		{"by path, other interpreter", `printf '#!/usr/bin/env python3\nprint(1)\n' > s.py; chmod 755 s.py; ./s.py`, "", "leash: ./s.py: there is no python3 here, only shell scripts can run\n", 126},
+		{"by path, not executable", `echo 'echo no' > s.sh; ./s.sh`, "", "hardness: ./s.sh: permission denied (run chmod +x ./s.sh, or sh ./s.sh)\n", 126},
+		{"by path, missing", `./nope.sh`, "", "hardness: ./nope.sh: no such file or directory\n", 127},
+		{"by path, other interpreter", `printf '#!/usr/bin/env python3\nprint(1)\n' > s.py; chmod 755 s.py; ./s.py`, "", "hardness: ./s.py: there is no python3 here, only shell scripts can run\n", 126},
 		{"in a pipeline", `printf 'while read l; do echo "<$l>"; done\n' > s.sh; seq 1 2 | sh s.sh | tr '<' '['`, "[1>\n[2>\n", "", 0},
 		{"a script runs another", `echo 'sh inner.sh' > outer.sh; echo 'echo inner' > inner.sh; sh outer.sh`, "inner\n", "", 0},
 		{"missing file", `sh nope.sh`, "", "sh: nope.sh: cannot open the script\n", 127},

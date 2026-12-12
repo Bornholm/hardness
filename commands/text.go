@@ -13,8 +13,8 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"github.com/bornholm/leash2/shell"
-	"github.com/bornholm/leash2/vfs"
+	"github.com/bornholm/hardness/shell"
+	"github.com/bornholm/hardness/vfs"
 )
 
 // eachLine calls fn for every line of r, without its line terminator.

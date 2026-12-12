@@ -1,6 +1,6 @@
-// Tools given to the model, and how each one maps to the leash module.
+// Tools given to the model, and how each one maps to the hardness module.
 
-import { LeashError } from "./leash.js";
+import { HardnessError } from "./hardness.js";
 
 const MAX_TOOL_OUTPUT = 20000;
 
@@ -70,7 +70,7 @@ function clip(text) {
 }
 
 function requireString(args, name) {
-  if (typeof args[name] !== "string") throw new LeashError(`missing string argument "${name}"`);
+  if (typeof args[name] !== "string") throw new HardnessError(`missing string argument "${name}"`);
   return args[name];
 }
 
@@ -84,40 +84,40 @@ export function formatExec(result) {
   return parts.join("\n");
 }
 
-// runTool executes one tool call on a Leash or a LeashWorker. It never throws:
+// runTool executes one tool call on a Hardness or a HardnessWorker. It never throws:
 // a failure is reported to the model as an error result, so that it can react.
 // Resolves to { content, isError, result } where result is set for shell_exec.
-export async function runTool(leash, name, argumentsJSON) {
+export async function runTool(hardness, name, argumentsJSON) {
   try {
     let args;
     try {
       args = JSON.parse(argumentsJSON || "{}");
     } catch {
-      throw new LeashError("the tool arguments are not valid JSON");
+      throw new HardnessError("the tool arguments are not valid JSON");
     }
-    if (args === null || typeof args !== "object") throw new LeashError("the tool arguments must be an object");
+    if (args === null || typeof args !== "object") throw new HardnessError("the tool arguments must be an object");
 
     switch (name) {
       case "shell_exec": {
-        const result = await leash.exec(requireString(args, "script"));
+        const result = await hardness.exec(requireString(args, "script"));
         return { content: clip(formatExec(result)), isError: result.exit_code !== 0, result };
       }
       case "read_file":
-        return { content: clip(await leash.readFile(requireString(args, "path"))), isError: false };
+        return { content: clip(await hardness.readFile(requireString(args, "path"))), isError: false };
       case "write_file": {
-        const entry = await leash.writeFile(requireString(args, "path"), requireString(args, "content"));
+        const entry = await hardness.writeFile(requireString(args, "path"), requireString(args, "content"));
         return { content: `wrote ${entry.size} bytes to ${entry.path}`, isError: false };
       }
       case "list_dir": {
-        const entries = await leash.listDir(requireString(args, "path"));
+        const entries = await hardness.listDir(requireString(args, "path"));
         const lines = entries.map((e) => (e.is_dir ? `${e.name}/` : `${e.name}\t${e.size} bytes`));
         return { content: lines.join("\n") || "(empty directory)", isError: false };
       }
       default:
-        throw new LeashError(`unknown tool "${name}"`);
+        throw new HardnessError(`unknown tool "${name}"`);
     }
   } catch (err) {
-    if (!(err instanceof LeashError)) console.error(err);
+    if (!(err instanceof HardnessError)) console.error(err);
     return { content: `error: ${err.message}`, isError: true };
   }
 }

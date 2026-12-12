@@ -11,10 +11,12 @@ Prises le 12 décembre 2026 :
 
 1. **Périmètre de la v1.** La bibliothèque navigateur et le serveur MCP. Le
    serveur MCP passe de la phase 5 à la phase 4.
-2. **Nom.** Le projet s'appelle `hardness`. Le renommage du module, des
-   exports du module wasm (`leash_call`), des classes JavaScript (`Leash`,
-   `LeashWorker`) et des messages (`leash: ...`) se fait en une fois, au début
-   de la phase 2, avant de figer le contrat.
+2. **Nom.** Le projet s'appelle `hardness`. Le renommage est fait : module
+   `github.com/bornholm/hardness`, exports `hardness_call`, `hardness_alloc`
+   et `hardness_free`, classes `Hardness` et `HardnessWorker`, fichiers
+   `web/hardness*.js`, messages `hardness: ...`. La démo reprend les fichiers
+   enregistrés sous les anciennes clés `leash2`. Les rapports de
+   `docs/reviews/` gardent les anciens noms, ceux des commits relus.
 
 Encore ouvertes :
 
@@ -105,14 +107,13 @@ Chaque correction a un test de régression, sauf mention contraire.
 
 ## Phase 2 : contrat de la bibliothèque
 
-- **Renommage en `hardness`**, en premier.
 - **Concurrence.** `shell.Shell` et `api.Session` ne sont pas sûrs en usage
   concurrent et ne le disent pas. Sérialiser dans `Session.Handle` et
   documenter `Shell`.
 - **Sémantique de `restore`.** Il fusionne avec l'existant au lieu de
   remplacer. Choisir, puis refuser ou vider.
 - **Protocole.** Versionner les requêtes JSON et l'interface du module wasm.
-  `leash_call` doit refuser un pointeur ou une taille invalides au lieu de
+  `hardness_call` doit refuser un pointeur ou une taille invalides au lieu de
   planter le module.
 - **API JavaScript.** Types TypeScript, paquet npm, liste des exports publics.
 - **API Go.** Passer en revue ce qui est exporté, puis étiqueter une version.

@@ -15,10 +15,10 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/bornholm/leash2/commands"
-	"github.com/bornholm/leash2/hostcmd"
-	"github.com/bornholm/leash2/shell"
-	"github.com/bornholm/leash2/vfs"
+	"github.com/bornholm/hardness/commands"
+	"github.com/bornholm/hardness/hostcmd"
+	"github.com/bornholm/hardness/shell"
+	"github.com/bornholm/hardness/vfs"
 )
 
 // Request is one operation on the session. Op selects which fields are read.

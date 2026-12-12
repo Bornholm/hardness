@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/bornholm/leash2/hostcmd"
+	"github.com/bornholm/hardness/hostcmd"
 )
 
 func TestSha256sum(t *testing.T) {
@@ -36,7 +36,7 @@ func TestFetch(t *testing.T) {
 	}
 	open := fetchCommand(nil).Run
 
-	if result := run(open, server.URL); string(result.Stdout) != "hello from leash-demo" || result.ExitCode != 0 {
+	if result := run(open, server.URL); string(result.Stdout) != "hello from hardness-demo" || result.ExitCode != 0 {
 		t.Errorf("fetch: %q %q code %d", result.Stdout, result.Stderr, result.ExitCode)
 	}
 	if result := run(open, server.URL+"/big"); len(result.Stdout) != maxFetchBytes || result.ExitCode != 1 {

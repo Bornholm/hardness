@@ -1,4 +1,4 @@
-// Stores persist the files of a LeashWorker. They all have the same three
+// Stores persist the files of a HardnessWorker. They all have the same three
 // methods, so one can replace another:
 //
 //   load()          resolves to { cwd, entries } or to null when nothing is saved
@@ -56,7 +56,7 @@ export class LocalStorageStore {
   #filePrefix;
 
   // prefix separates this store from other uses of localStorage on the site.
-  constructor(prefix = "leash", storage = globalThis.localStorage) {
+  constructor(prefix = "hardness", storage = globalThis.localStorage) {
     this.#storage = storage;
     this.#dirKey = `${prefix}:cwd`;
     this.#filePrefix = `${prefix}:f:`;
@@ -105,7 +105,7 @@ export class IndexedDBStore {
   #db = null;
 
   // name is the name of the database: one per workspace.
-  constructor(name = "leash") {
+  constructor(name = "hardness") {
     this.#name = name;
   }
 

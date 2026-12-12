@@ -1,4 +1,4 @@
-import { LeashInterrupted, LeashWorker } from "./leash-async.js";
+import { HardnessInterrupted, HardnessWorker } from "./hardness-async.js";
 import { runTool, tools } from "./tools.js";
 import { IndexedDBStore, LocalStorageStore, snapshotToChanges } from "./stores.js";
 import { zipDirectory } from "./zip.js";
@@ -23,7 +23,7 @@ const el = (tag, className, text) => {
 
 const sessionID = crypto.randomUUID();
 const conversation = [];
-let leash;
+let hardness;
 let selectedPath = null;
 
 // --- Activity and the Stop button -------------------------------------------
@@ -70,7 +70,7 @@ $("stop").addEventListener("click", async () => {
   abortRequest?.abort();
   $("status").textContent = "restarting the sandbox…";
   try {
-    await leash.interrupt();
+    await hardness.interrupt();
     $("status").textContent = "sandbox ready";
   } catch (err) {
     showFatal(err);
@@ -89,18 +89,25 @@ function showFatal(err) {
 // The files are saved in the browser after each change and loaded at startup.
 // The store is chosen in the page; the conversation is not saved.
 const HOME = "/home/user";
-const STORE_PREFERENCE = "leash2:store";
-// Where the first version of the demo kept the files, as one JSON document.
-const LEGACY_KEY = "leash2:workspace";
+const STORE_PREFERENCE = "hardness:store";
 
 const STORES = {
-  indexeddb: () => new IndexedDBStore("leash2-demo"),
-  localstorage: () => new LocalStorageStore("leash2:fs"),
+  indexeddb: () => new IndexedDBStore("hardness-demo"),
+  localstorage: () => new LocalStorageStore("hardness:fs"),
   none: () => null,
 };
 
+// The demo kept its files under the first name of the project, leash2, and
+// its first version kept them as one JSON document.
+const OLD_STORE_PREFERENCE = "leash2:store";
+const OLD_STORES = {
+  indexeddb: () => new IndexedDBStore("leash2-demo"),
+  localstorage: () => new LocalStorageStore("leash2:fs"),
+};
+const LEGACY_KEY = "leash2:workspace";
+
 function storeKind() {
-  const kind = localStorage.getItem(STORE_PREFERENCE);
+  const kind = localStorage.getItem(STORE_PREFERENCE) ?? localStorage.getItem(OLD_STORE_PREFERENCE);
   return kind in STORES ? kind : "indexeddb";
 }
 
@@ -120,7 +127,7 @@ function onChanges(changes) {
   storeError = null;
   // The write to the store is queued right after this callback.
   setTimeout(async () => {
-    await leash?.flush();
+    await hardness?.flush();
     if (storeError === null && $("status").classList.contains("warning")) {
       $("status").classList.remove("warning");
       $("status").textContent = "sandbox ready";
@@ -128,30 +135,38 @@ function onChanges(changes) {
   });
 }
 
-// moveLegacyFiles copies the files of the first version of the demo into the
-// current store, once.
-async function moveLegacyFiles() {
-  const saved = localStorage.getItem(LEGACY_KEY);
-  if (saved === null) return;
+// moveOldFiles copies the files of the earlier versions of the demo into the
+// current store, once. What could not be copied stays where it was, for the
+// next attempt.
+async function moveOldFiles() {
   // Without a store there is nowhere to move them: they wait for one.
   if (!store) return;
   try {
-    if ((await store.load()) === null) await store.apply(snapshotToChanges(JSON.parse(saved)));
+    const old = OLD_STORES[storeKind()]();
+    const files = await old.load();
+    if (files !== null) {
+      if ((await store.load()) === null) await store.apply(snapshotToChanges(files));
+      await old.clear();
+    }
+    const legacy = localStorage.getItem(LEGACY_KEY);
+    if (legacy !== null) {
+      if ((await store.load()) === null) await store.apply(snapshotToChanges(JSON.parse(legacy)));
+      localStorage.removeItem(LEGACY_KEY);
+    }
+    if (localStorage.getItem(STORE_PREFERENCE) === null) localStorage.setItem(STORE_PREFERENCE, storeKind());
+    localStorage.removeItem(OLD_STORE_PREFERENCE);
   } catch (err) {
-    // They stay where they are, for the next attempt.
     console.warn("could not move the files of the previous version", err);
-    return;
   }
-  localStorage.removeItem(LEGACY_KEY);
 }
 
 $("store").addEventListener("change", async (event) => {
   const next = STORES[event.target.value]();
   try {
-    await leash.flush();
+    await hardness.flush();
     if (next) {
       await next.clear();
-      await next.apply(snapshotToChanges(leash.snapshot()));
+      await next.apply(snapshotToChanges(hardness.snapshot()));
     }
     await store?.clear();
   } catch (err) {
@@ -175,7 +190,7 @@ function download(blob, filename) {
 
 async function downloadDirectory(path) {
   try {
-    download(await zipDirectory(leash, path), `${path.split("/").pop() || "root"}.zip`);
+    download(await zipDirectory(hardness, path), `${path.split("/").pop() || "root"}.zip`);
   } catch (err) {
     addMessage("error", `Could not download ${path}: ${err.message}`);
   }
@@ -186,7 +201,7 @@ $("download-all").addEventListener("click", () => downloadDirectory(HOME));
 $("download-file").addEventListener("click", async () => {
   if (selectedPath === null) return;
   try {
-    download(new Blob([await leash.readBytes(selectedPath)]), selectedPath.split("/").pop());
+    download(new Blob([await hardness.readBytes(selectedPath)]), selectedPath.split("/").pop());
   } catch (err) {
     addMessage("error", `Could not download ${selectedPath}: ${err.message}`);
   }
@@ -195,7 +210,7 @@ $("download-file").addEventListener("click", async () => {
 $("reset").addEventListener("click", async () => {
   if (!confirm("Delete every file of the sandbox?")) return;
   // After a failed start there is no worker, and reset is the way out.
-  leash?.terminate();
+  hardness?.terminate();
   await store?.clear();
   location.reload();
 });
@@ -208,7 +223,7 @@ let refreshToken = 0;
 
 async function buildTree(path) {
   const list = el("ul");
-  const entries = await leash.listDir(path);
+  const entries = await hardness.listDir(path);
   if (entries.length === 0) list.append(el("li", "empty", "(empty)"));
   for (const entry of entries) {
     const item = el("li");
@@ -242,7 +257,7 @@ async function refreshSandbox(cwd) {
     const tree = await buildTree(HOME);
     let content = null;
     if (selectedPath !== null) {
-      content = await leash.readFile(selectedPath).catch((err) => `(${err.message})`);
+      content = await hardness.readFile(selectedPath).catch((err) => `(${err.message})`);
     }
     if (token !== refreshToken) return;
     $("tree").replaceChildren(...tree.children);
@@ -253,7 +268,7 @@ async function refreshSandbox(cwd) {
     }
   } catch (err) {
     // An interrupted refresh is redone by whoever interrupted it.
-    if (!(err instanceof LeashInterrupted)) console.error(err);
+    if (!(err instanceof HardnessInterrupted)) console.error(err);
   }
 }
 
@@ -273,7 +288,7 @@ $("term-form").addEventListener("submit", async (event) => {
   $("term-input").value = "";
   setBusy(+1);
   try {
-    const result = await leash.exec(script);
+    const result = await hardness.exec(script);
     printToTerminal(script, result);
     await refreshSandbox(result.cwd);
   } catch (err) {
@@ -350,7 +365,7 @@ async function runTurn(userText) {
     for (const call of calls) {
       const outcome = stopRequested
         ? { content: "error: interrupted by the user", isError: true }
-        : await runTool(leash, call.name, call.arguments);
+        : await runTool(hardness, call.name, call.arguments);
       conversation.push({ role: "tool", tool_call_id: call.id, content: outcome.content });
       addToolCall(call, outcome);
       if (outcome.result) {
@@ -396,19 +411,19 @@ $("chat-input").addEventListener("keydown", (event) => {
 try {
   $("store").value = storeKind();
   store = STORES[storeKind()]();
-  await moveLegacyFiles();
+  await moveOldFiles();
   // The server adds its own commands to the shell, fetch for instance.
   const options = { store, onChanges, onStoreError, remoteCommands: "/api/commands" };
   // A failed start leaves the saved files alone: the cause may be a server
   // that does not answer, and they are still good. Only reset deletes them.
-  leash = await LeashWorker.start(options);
-  if (leash.snapshot().entries.every((entry) => !entry.path.startsWith(HOME + "/"))) {
-    await leash.writeFile(
+  hardness = await HardnessWorker.start(options);
+  if (hardness.snapshot().entries.every((entry) => !entry.path.startsWith(HOME + "/"))) {
+    await hardness.writeFile(
       `${HOME}/README.md`,
       "# Sandbox\n\nThese files live in this browser: they are saved after each change\nand come back when the page is reopened.\nThe model and the shell on the right see the same ones.\n",
     );
   }
-  const result = await leash.exec("help");
+  const result = await hardness.exec("help");
   printToTerminal("help", result);
   await refreshSandbox(result.cwd);
   $("status").textContent = "sandbox ready";
@@ -418,5 +433,5 @@ try {
   $("chat-send").disabled = true;
 }
 
-// Kept for the console: await leash.exec("ls")
-window.leash = leash;
+// Kept for the console: await hardness.exec("ls")
+window.hardness = hardness;

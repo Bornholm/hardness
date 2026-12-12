@@ -6,7 +6,7 @@ import (
 	"os"
 	"testing"
 
-	"github.com/bornholm/leash2/vfs"
+	"github.com/bornholm/hardness/vfs"
 )
 
 func TestWriteReadAndList(t *testing.T) {

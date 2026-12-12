@@ -8,8 +8,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/bornholm/leash2/api"
-	"github.com/bornholm/leash2/hostcmd"
+	"github.com/bornholm/hardness/api"
+	"github.com/bornholm/hardness/hostcmd"
 )
 
 func call(t *testing.T, s *api.Session, req api.Request) api.Response {

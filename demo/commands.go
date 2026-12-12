@@ -13,8 +13,8 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/bornholm/leash2/hostcmd"
-	"github.com/bornholm/leash2/remote"
+	"github.com/bornholm/hardness/hostcmd"
+	"github.com/bornholm/hardness/remote"
 )
 
 // maxFetchBytes bounds what fetch downloads.
@@ -70,7 +70,7 @@ func fetchCommand(control func(network, address string, c syscall.RawConn) error
 			if err != nil {
 				return hostcmd.Failed("fetch: " + err.Error())
 			}
-			req.Header.Set("User-Agent", "leash-demo")
+			req.Header.Set("User-Agent", "hardness-demo")
 			res, err := client.Do(req)
 			if err != nil {
 				return hostcmd.Failed("fetch: " + err.Error())

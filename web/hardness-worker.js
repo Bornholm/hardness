@@ -1,5 +1,5 @@
-// Web Worker that owns one leash module. Started by LeashWorker, see
-// leash-async.js. It must be loaded as a module worker.
+// Web Worker that owns one hardness module. Started by HardnessWorker, see
+// hardness-async.js. It must be loaded as a module worker.
 //
 // Messages in:  { type: "init", wasmURL, snapshot, trackChanges, remoteCommands }
 //               { type: "call", id, request }
@@ -7,10 +7,10 @@
 //               { type: "result", id, response, changes? }
 //               { type: "crashed", id, error }
 
-import { Leash } from "./leash.js";
+import { Hardness } from "./hardness.js";
 import { remoteCommands } from "./remote-commands.js";
 
-let leash;
+let hardness;
 let trackChanges = true;
 // State of the session when the page was last told about it.
 let syncedGeneration = 0;
@@ -21,7 +21,7 @@ let syncedDir = null;
 function changesSince(response) {
   if (!trackChanges) return undefined;
   if (response.generation === syncedGeneration && response.cwd === syncedDir) return undefined;
-  const answer = leash.callRaw({ op: "changes", since: syncedGeneration });
+  const answer = hardness.callRaw({ op: "changes", since: syncedGeneration });
   if (!answer.ok) return undefined;
   syncedGeneration = answer.changes.generation;
   syncedDir = answer.changes.cwd;
@@ -33,10 +33,10 @@ self.onmessage = async ({ data }) => {
     try {
       trackChanges = data.trackChanges;
       const commands = data.remoteCommands ? await remoteCommands(data.remoteCommands) : {};
-      leash = await Leash.load(data.wasmURL, { commands });
+      hardness = await Hardness.load(data.wasmURL, { commands });
       if (data.snapshot) {
         // The page already holds these files: they are not changes to report.
-        const restored = leash.call({ op: "restore", snapshot: data.snapshot });
+        const restored = hardness.call({ op: "restore", snapshot: data.snapshot });
         syncedGeneration = restored.generation;
         syncedDir = restored.cwd;
       }
@@ -49,7 +49,7 @@ self.onmessage = async ({ data }) => {
 
   let response, changes;
   try {
-    response = leash.callRaw(data.request);
+    response = hardness.callRaw(data.request);
     // The changes travel with the result: once a call has resolved, the page
     // knows the files that call left behind.
     changes = changesSince(response);

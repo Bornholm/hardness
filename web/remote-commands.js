@@ -1,9 +1,9 @@
 // Commands of the shell that run on a server.
 //
 //   const commands = await remoteCommands("/api/commands");
-//   const leash = await Leash.load(wasmURL, { commands });
+//   const hardness = await Hardness.load(wasmURL, { commands });
 //
-// LeashWorker does this itself when given the remoteCommands option.
+// HardnessWorker does this itself when given the remoteCommands option.
 //
 // The server lists its commands at GET {url}/ and runs one at POST
 // {url}/{name}: package remote of this repository is such a server. It gets
@@ -15,13 +15,13 @@
 // page it freezes the page for the length of the request, and outside a
 // browser there is no synchronous request at all, so the commands fail.
 
-import { decodeBase64, encodeBase64, LeashError } from "./leash.js";
+import { decodeBase64, encodeBase64, HardnessError } from "./hardness.js";
 
 const DEFAULT_TIMEOUT = 30000;
 const inWorker = typeof WorkerGlobalScope !== "undefined" && globalThis instanceof WorkerGlobalScope;
 
 // remoteCommands asks the server for its commands and resolves to the
-// commands option of Leash.load. remote is a URL or { url, timeout }.
+// commands option of Hardness.load. remote is a URL or { url, timeout }.
 export async function remoteCommands(remote) {
   const { url, timeout = DEFAULT_TIMEOUT } = typeof remote === "string" || remote instanceof URL ? { url: remote } : remote;
   const base = String(url).replace(/\/+$/, "");
@@ -31,7 +31,7 @@ export async function remoteCommands(remote) {
     if (!response.ok) throw new Error(`HTTP ${response.status}`);
     infos = await response.json();
   } catch (err) {
-    throw new LeashError(`could not list the remote commands of ${base}: ${err.message}`);
+    throw new HardnessError(`could not list the remote commands of ${base}: ${err.message}`);
   }
   const commands = {};
   for (const { name, description, stdin } of infos) {

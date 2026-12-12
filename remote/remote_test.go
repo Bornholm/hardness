@@ -9,8 +9,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/bornholm/leash2/hostcmd"
-	"github.com/bornholm/leash2/remote"
+	"github.com/bornholm/hardness/hostcmd"
+	"github.com/bornholm/hardness/remote"
 )
 
 func newServer(t *testing.T) *httptest.Server {

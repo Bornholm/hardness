@@ -10,7 +10,7 @@ import (
 	"path"
 	"strings"
 
-	"github.com/bornholm/leash2/vfs"
+	"github.com/bornholm/hardness/vfs"
 	"mvdan.cc/sh/v3/expand"
 	"mvdan.cc/sh/v3/interp"
 	"mvdan.cc/sh/v3/syntax"
@@ -29,7 +29,7 @@ type depthKey struct{}
 func (s *Shell) runScript(ctx context.Context, c *Call, name string, src io.Reader, options, args []string) int {
 	depth, _ := ctx.Value(depthKey{}).(int)
 	if depth >= maxScriptDepth {
-		fmt.Fprintf(c.Stderr, "leash: %s: too many nested scripts\n", name)
+		fmt.Fprintf(c.Stderr, "hardness: %s: too many nested scripts\n", name)
 		return 126
 	}
 	ctx = context.WithValue(ctx, depthKey{}, depth+1)
@@ -40,7 +40,7 @@ func (s *Shell) runScript(ctx context.Context, c *Call, name string, src io.Read
 		return 2
 	}
 	if reason := unsupported(file); reason != "" {
-		fmt.Fprintf(c.Stderr, "leash: %s: %s\n", name, reason)
+		fmt.Fprintf(c.Stderr, "hardness: %s: %s\n", name, reason)
 		return 2
 	}
 
@@ -138,22 +138,22 @@ func (s *Shell) runFile(ctx context.Context, c *Call) int {
 	info, err := c.FS.Stat(p)
 	switch {
 	case err != nil:
-		fmt.Fprintf(c.Stderr, "leash: %s: no such file or directory\n", name)
+		fmt.Fprintf(c.Stderr, "hardness: %s: no such file or directory\n", name)
 		return 127
 	case info.IsDir():
-		fmt.Fprintf(c.Stderr, "leash: %s: is a directory\n", name)
+		fmt.Fprintf(c.Stderr, "hardness: %s: is a directory\n", name)
 		return 126
 	case info.Mode()&0o111 == 0:
-		fmt.Fprintf(c.Stderr, "leash: %s: permission denied (run chmod +x %s, or sh %s)\n", name, name, name)
+		fmt.Fprintf(c.Stderr, "hardness: %s: permission denied (run chmod +x %s, or sh %s)\n", name, name, name)
 		return 126
 	}
 	data, err := vfs.ReadFile(c.FS, p)
 	if err != nil {
-		fmt.Fprintf(c.Stderr, "leash: %s: %v\n", name, err)
+		fmt.Fprintf(c.Stderr, "hardness: %s: %v\n", name, err)
 		return 126
 	}
 	if interpreter := shebang(data); interpreter != "" && !isShell(interpreter) {
-		fmt.Fprintf(c.Stderr, "leash: %s: there is no %s here, only shell scripts can run\n", name, interpreter)
+		fmt.Fprintf(c.Stderr, "hardness: %s: there is no %s here, only shell scripts can run\n", name, interpreter)
 		return 126
 	}
 	return s.runScript(ctx, c, name, bytes.NewReader(data), nil, c.Args[1:])

@@ -11,8 +11,8 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/bornholm/leash2/shell"
-	"github.com/bornholm/leash2/vfs"
+	"github.com/bornholm/hardness/shell"
+	"github.com/bornholm/hardness/vfs"
 )
 
 // errText strips the "op path:" prefix of a path error, since commands print

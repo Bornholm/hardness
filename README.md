@@ -1,4 +1,4 @@
-# leash2
+# hardness
 
 A shell and a virtual filesystem for LLM agents, small enough to run in a
 browser tab. Prototype.
@@ -15,10 +15,10 @@ or a Go function registered by the embedder. Anything else is refused.
 | `shell/` | Shell session: runs scripts, routes commands, records what ran |
 | `commands/` | `cat`, `ls`, `grep`, `sed`, `find`… written in Go on top of `vfs` |
 | `api/` | JSON requests and responses around a session |
-| `cmd/leash-wasm/` | The WebAssembly module (TinyGo, `wasip1` reactor) |
-| `web/leash.js` | JavaScript host for the module, on the calling thread (browsers and Node) |
-| `web/leash-async.js` | `LeashWorker`: the same API with promises, the module in a Web Worker |
-| `web/leash-worker.js` | The worker script started by `LeashWorker` |
+| `cmd/hardness-wasm/` | The WebAssembly module (TinyGo, `wasip1` reactor) |
+| `web/hardness.js` | JavaScript host for the module, on the calling thread (browsers and Node) |
+| `web/hardness-async.js` | `HardnessWorker`: the same API with promises, the module in a Web Worker |
+| `web/hardness-worker.js` | The worker script started by `HardnessWorker` |
 | `hostcmd/` | Types of the commands the shell hands to its host |
 | `remote/` | HTTP handler that serves such commands from a server |
 | `web/remote-commands.js` | Their client, for the browser |
@@ -32,7 +32,7 @@ or a Go function registered by the embedder. Anything else is refused.
 ## Usage
 
 ```sh
-make build   # needs TinyGo, writes web/leash.wasm
+make build   # needs TinyGo, writes web/hardness.wasm
 make test    # Go tests, then the module under Node
 make test-browser   # the Web Worker mode, in a headless Chromium
 make demo    # http://127.0.0.1:8787, or ADDR=127.0.0.1:9000 make demo
@@ -49,14 +49,14 @@ still works, minus the chat.
 From a page, with the module in a Web Worker:
 
 ```js
-import { LeashWorker } from "./leash-async.js";
+import { HardnessWorker } from "./hardness-async.js";
 
-const leash = await LeashWorker.start();
-await leash.writeFile("data.txt", "b\na\n");
-const result = await leash.exec("sort data.txt | head -n 1");
+const hardness = await HardnessWorker.start();
+await hardness.writeFile("data.txt", "b\na\n");
+const result = await hardness.exec("sort data.txt | head -n 1");
 // { stdout: "a\n", stderr: "", exit_code: 0, cwd: "/home/user", commands: [...] }
 
-await leash.interrupt(); // stops a running script
+await hardness.interrupt(); // stops a running script
 ```
 
 `interrupt()` kills the worker and starts a new one. The files and the working
@@ -66,14 +66,14 @@ interrupted script are rolled back. Shell variables and functions are lost.
 ### Keeping the files
 
 The in-memory filesystem records which paths change. After each call, the
-worker hands the page what that call changed, and `LeashWorker` forwards it to
+worker hands the page what that call changed, and `HardnessWorker` forwards it to
 a store:
 
 ```js
-import { LeashWorker } from "./leash-async.js";
+import { HardnessWorker } from "./hardness-async.js";
 import { IndexedDBStore } from "./stores.js";
 
-const leash = await LeashWorker.start({ store: new IndexedDBStore("my-workspace") });
+const hardness = await HardnessWorker.start({ store: new IndexedDBStore("my-workspace") });
 ```
 
 The files of the store are loaded at start, and each change is written as it
@@ -102,9 +102,9 @@ filesystem in memory stays the reference and the store follows it: a change is
 saved after the call that made it returns, not before. When a write fails,
 `onStoreError` is called and the store is rewritten in full at the next change.
 
-`LeashWorker` also keeps its own copy of the files, which is what `interrupt()`
-restarts from. `leash.snapshot()` returns it and
-`LeashWorker.start({ snapshot })` starts from one. `trackChanges: false` turns
+`HardnessWorker` also keeps its own copy of the files, which is what `interrupt()`
+restarts from. `hardness.snapshot()` returns it and
+`HardnessWorker.start({ snapshot })` starts from one. `trackChanges: false` turns
 all of this off: no store, and an interrupt starts from an empty filesystem.
 
 ### Adding commands
@@ -114,10 +114,10 @@ others: the shell calls the host and waits for the result. A host command gets
 its arguments and its standard input and returns what it printed. It does not
 see the files, so `cat data.csv | tool` works and `tool data.csv` does not.
 
-In JavaScript, with `Leash`:
+In JavaScript, with `Hardness`:
 
 ```js
-const leash = await Leash.load(wasmURL, {
+const hardness = await Hardness.load(wasmURL, {
   commands: {
     upper: {
       description: "Upper-case the input", // shown by help
@@ -144,10 +144,10 @@ handler := remote.NewHandler(remote.Options{Commands: []remote.Command{{
 mux.Handle("/api/commands/", http.StripPrefix("/api/commands", handler))
 ```
 
-and `LeashWorker` adds them to the shell:
+and `HardnessWorker` adds them to the shell:
 
 ```js
-const leash = await LeashWorker.start({ remoteCommands: "/api/commands" });
+const hardness = await HardnessWorker.start({ remoteCommands: "/api/commands" });
 ```
 
 The worker sends a synchronous request and waits, so the page stays responsive
@@ -168,17 +168,17 @@ A host command cannot take the name of a compiled-in command. It goes through
 the same `Allow` policy and shows up in the command records like any other.
 
 To hand files to the user, `readBytes(path)` returns the content of any file as
-a `Uint8Array`, and `zipDirectory(leash, path)` from `zip.js` resolves to a
+a `Uint8Array`, and `zipDirectory(hardness, path)` from `zip.js` resolves to a
 `Blob` holding a folder as a zip archive.
 
-`Leash` in `leash.js` has the same methods without promises and runs the
+`Hardness` in `hardness.js` has the same methods without promises and runs the
 module on the calling thread. It also works in Node:
 
 ```js
-import { Leash } from "./leash.js";
+import { Hardness } from "./hardness.js";
 
-const leash = await Leash.load(new URL("./leash.wasm", import.meta.url));
-const result = leash.exec("echo hello | tr a-z A-Z");
+const hardness = await Hardness.load(new URL("./hardness.wasm", import.meta.url));
+const result = hardness.exec("echo hello | tr a-z A-Z");
 ```
 
 From Go:

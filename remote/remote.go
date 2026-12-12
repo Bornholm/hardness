@@ -18,7 +18,7 @@ import (
 	"sort"
 	"time"
 
-	"github.com/bornholm/leash2/hostcmd"
+	"github.com/bornholm/hardness/hostcmd"
 )
 
 // Command is a command the server runs on behalf of a shell.

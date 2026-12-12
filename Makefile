@@ -1,4 +1,4 @@
-WASM := web/leash.wasm
+WASM := web/hardness.wasm
 ADDR ?= 127.0.0.1:8787
 # Host names the demo is reached by, besides localhost: HOSTS=my-tunnel.example
 HOSTS ?=
@@ -7,7 +7,7 @@ HOSTS ?=
 
 # Build the WebAssembly module with TinyGo.
 build:
-	tinygo build -target=wasip1 -buildmode=c-shared -no-debug -o $(WASM) ./cmd/leash-wasm
+	tinygo build -target=wasip1 -buildmode=c-shared -no-debug -o $(WASM) ./cmd/hardness-wasm
 
 # Go tests run natively, then the built module is tested under Node.
 test: build
