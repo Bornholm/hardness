@@ -1,9 +1,11 @@
 WASM := web/hardness.wasm
+# The MCP server embeds the module: go:embed only reaches its own directory.
+MCP_WASM := mcp/cmd/hardness-mcp/hardness.wasm
 ADDR ?= 127.0.0.1:8787
 # Host names the demo is reached by, besides localhost: HOSTS=my-tunnel.example
 HOSTS ?=
 
-.PHONY: build test test-browser check-types check-size check-fork lint fuzz demo clean
+.PHONY: build build-mcp test test-browser check-types check-size check-fork lint fuzz demo clean
 
 # Build the WebAssembly module with TinyGo. The target file caps the memory of
 # the module at 512 MiB. The stack of a goroutine has a fixed size and TinyGo
@@ -11,11 +13,17 @@ HOSTS ?=
 # shell.DefaultMaxDepth allows: raise both together.
 build:
 	tinygo build -target=./cmd/hardness-wasm/target.json -buildmode=c-shared -no-debug -stack-size=2MB -o $(WASM) ./cmd/hardness-wasm
+	cp -f $(WASM) $(MCP_WASM)
+
+# Build the MCP server → ./hardness-mcp, with the module inside.
+build-mcp: build
+	cd mcp && go build -trimpath -o ../hardness-mcp ./cmd/hardness-mcp
 
 # Go tests run natively, then the built module is tested under Node.
 test: build
 	go test -race ./...
 	cd demo && go test ./...
+	cd mcp && go test -race ./...
 	node --test web/
 
 # Tests the Web Worker mode in a headless Chromium (CHROMIUM=path to override).
@@ -36,11 +44,12 @@ check-size: build
 check-fork:
 	scripts/fork-mvdan.sh check
 
-# Needs golangci-lint.
-lint:
+# Needs golangci-lint. The MCP server only compiles with the module built.
+lint: build
 	go vet ./...
 	golangci-lint run ./...
 	cd demo && go vet ./... && golangci-lint run ./...
+	cd mcp && go vet ./... && golangci-lint run ./...
 
 # Runs each fuzzer for FUZZTIME. What one finds lands in the testdata/fuzz
 # directory of its package, and is then part of go test.
@@ -58,4 +67,4 @@ demo: build
 	cd demo && go run . -addr $(ADDR) -hosts "$(HOSTS)" -web ../web -env-file ../.env
 
 clean:
-	rm -f $(WASM)
+	rm -f $(WASM) $(MCP_WASM) hardness-mcp

@@ -1,0 +1,26 @@
+version: "2"
+linters:
+  settings:
+    errcheck:
+      # What a command prints goes to the pipe or the buffer the shell gave
+      # it: a failed write there means the reader is gone, and the commands
+      # that must stop then check the writes of their own loop.
+      exclude-functions:
+        - fmt.Fprint
+        - fmt.Fprintf
+        - fmt.Fprintln
+  exclusions:
+    paths:
+      # A copy of mvdan.cc/sh, kept close to upstream.
+      - third_party
+    rules:
+      # Tests set files up and tear them down without looking at each error:
+      # what they assert afterwards fails if one mattered.
+      - path: _test\.go
+        linters: [errcheck]
+      # Called by the host through go:wasmexport, which the linter does not see.
+      - path: cmd/hardness-wasm/main\.go
+        linters: [unused]
+issues:
+  max-issues-per-linter: 0
+  max-same-issues: 0

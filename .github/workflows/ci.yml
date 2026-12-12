@@ -35,6 +35,8 @@ jobs:
           make lint
       - name: Go tests with the race detector, then the module under Node
         run: make test
+      - name: MCP server builds
+        run: make build-mcp
       - name: Size of the module
         run: make check-size
       - name: TypeScript declarations

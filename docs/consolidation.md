@@ -179,36 +179,46 @@ Chaque correction a un test de régression, sauf mention contraire.
 Reste ouvert après cette phase :
 
 - Un programme Go qui embarque le shell n'a pas de plafond global de mémoire,
-  seulement les limites par valeur. Le serveur MCP devrait donc faire tourner
-  le module wasm dans un runtime qui plafonne sa mémoire, plutôt qu'une
-  `Session` native. À trancher en phase 4.
-- Le nombre de fichiers et de répertoires n'est pas borné, seule la taille des
-  contenus l'est.
+  seulement les limites par valeur. Décidé le 12 décembre 2026 : le serveur
+  MCP fait tourner le module wasm dans un runtime qui plafonne sa mémoire.
+- Le nombre de fichiers et de répertoires n'était pas borné : fait en phase 4.
 
-## Phase 4 : contrôle, sécurité et serveur MCP
+## Phase 4 : contrôle, sécurité et serveur MCP (faite)
 
-Le contrôle est la raison d'être du projet, et le prototype en a moins que
-`leash`. Le serveur MCP vient dans la même phase, parce qu'il expose le shell
-hors du navigateur et dépend de la politique.
+- **Serveur MCP.** `mcp/` est un module Go à part, pour que wazero et le SDK
+  MCP ne deviennent pas des dépendances de la bibliothèque. `wasmhost` fait
+  tourner `hardness.wasm` sous wazero, une instance par session, avec un
+  plafond de mémoire réglable. `server` expose les outils `exec` et
+  `list_commands`, en stdio et en HTTP. Une session qui épuise sa mémoire
+  repart avec ses fichiers, grâce à une copie tenue hors du module, et les
+  autres sessions ne voient rien.
+- **Configuration par le protocole.** L'opération `configure`, première
+  requête d'un module, règle délai, limites et politique. Avant, un hôte qui
+  ne parlait que le protocole, navigateur compris, n'avait que les défauts.
+- **Politique.** Listes `allow` et `deny`, nombre de commandes par script,
+  taille du script, textes refusés. `help` n'annonce que ce qui est permis.
+  Limite de débit par session dans le serveur.
+- **Limites de ressources.** Le nombre de fichiers est borné. Le pic de
+  `restore` n'est plus un sujet côté serveur : chaque session a sa mémoire
+  plafonnée.
+- **Audit.** Le serveur écrit une ligne JSON par script : session, script,
+  commandes avec arguments et refus, durée, code de retour.
+- **Commandes distantes.** Jeton porteur et limite de débit par client en
+  option, et la règle d'écriture d'une commande en tête de `remote/remote.go`.
+- **Modèle de menace.** `docs/threat-model.md`.
 
-- **Serveur MCP** en Go natif sur la même `Session` : un outil pour exécuter
-  un script, un pour lister les commandes, des sessions isolées par client,
-  les transports stdio et HTTP. Il suppose une `Session` sûre en usage
-  concurrent (phase 2).
+Reste ouvert après cette phase :
 
-- **Politique.** Aujourd'hui une seule fonction `Allow` par nom. Reprendre de
-  `leash` les limites sur le nombre de commandes et la profondeur, les motifs
-  refusés, la confirmation, les limites de débit.
-- **Limites de ressources.** Mémoire des commandes, taille des entrées, nombre
-  de fichiers. Mesurer aussi le pic de `restore` avec plusieurs sessions dans
-  un même processus : s'il gêne, valider le snapshot avant de l'appliquer
-  (quota, conflits de chemins) au lieu de copier les fichiers.
-- **Audit.** Les enregistrements de commandes existent mais ne sortent que dans
-  le résultat d'un appel. Prévoir un journal exportable.
-- **Commandes distantes.** Authentification, limite de débit, et une règle
-  écrite sur ce qu'une commande peut faire des arguments d'un modèle.
-- **Modèle de menace.** Un document qui dit ce que le sandbox garantit et ce
-  qu'il ne garantit pas, en particulier `fetch` comme sortie de données.
+- La confirmation d'une commande par un humain. La version de `leash`, une
+  variable d'environnement que le script pose lui-même, ne protège de rien.
+  La bonne version passe par l'élicitation MCP et reste à écrire.
+- Le serveur HTTP a un jeton unique pour tous les clients et pas de TLS. Pour
+  des utilisateurs qui ne doivent pas se voir, il faut un serveur par
+  utilisateur ou un proxy qui authentifie.
+- Le module `mcp/` dépend de la bibliothèque par un `replace`, comme la démo.
+  Il faudra un tag de la bibliothèque pour qu'il s'installe avec `go install`.
+- Un appel coûte environ 100 ms sous wazero pour un script trivial, à mesurer
+  et à réduire si cela gêne.
 
 ## Phase 5 : après la v1
 

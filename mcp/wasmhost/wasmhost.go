@@ -1,0 +1,458 @@
+// Package wasmhost runs hardness.wasm, the WebAssembly build of the shell,
+// inside a Go program. Each Instance is one module with a memory of its own:
+// a script that takes all of it crashes that instance and no other, which a
+// session of package api, sharing the memory of its process, cannot promise.
+//
+// An Instance speaks the JSON protocol of package api, as web/hardness.js
+// does in a browser.
+package wasmhost
+
+import (
+	"bytes"
+	"context"
+	"crypto/rand"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"sort"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/bornholm/hardness/api"
+	"github.com/bornholm/hardness/hostcmd"
+	"github.com/tetratelabs/wazero"
+	wasm "github.com/tetratelabs/wazero/api"
+	"github.com/tetratelabs/wazero/imports/wasi_snapshot_preview1"
+)
+
+// DefaultMemoryBytes is the memory an instance may have when
+// EngineOptions.MemoryBytes is zero. The module itself is built with a cap of
+// 512 MiB, which a larger value does not raise.
+const DefaultMemoryBytes = 256 << 20
+
+// deadlineGrace is how long after its own timeout a script is given before
+// the instance is closed under it.
+const deadlineGrace = 5 * time.Second
+
+const pageSize = 65536
+
+// EngineOptions configures an Engine.
+type EngineOptions struct {
+	// MemoryBytes bounds the memory of one instance. Zero means
+	// DefaultMemoryBytes.
+	MemoryBytes int64
+}
+
+// Engine holds the compiled module, shared by its instances.
+type Engine struct {
+	runtime  wazero.Runtime
+	compiled wazero.CompiledModule
+}
+
+type instanceKey struct{}
+
+// NewEngine compiles module, the content of hardness.wasm.
+func NewEngine(ctx context.Context, module []byte, opts EngineOptions) (*Engine, error) {
+	if opts.MemoryBytes <= 0 {
+		opts.MemoryBytes = DefaultMemoryBytes
+	}
+	pages := (opts.MemoryBytes + pageSize - 1) / pageSize
+	if pages > 65536 {
+		pages = 65536
+	}
+	runtime := wazero.NewRuntimeWithConfig(ctx, wazero.NewRuntimeConfig().
+		WithMemoryLimitPages(uint32(pages)).
+		// A call whose context ends closes the module under it: the last
+		// resort against a script that does not stop at its timeout.
+		WithCloseOnContextDone(true))
+	fail := func(err error) (*Engine, error) {
+		_ = runtime.Close(ctx)
+		return nil, err
+	}
+	if _, err := wasi_snapshot_preview1.Instantiate(ctx, runtime); err != nil {
+		return fail(fmt.Errorf("wasmhost: WASI: %w", err))
+	}
+	_, err := runtime.NewHostModuleBuilder("hardness").
+		NewFunctionBuilder().WithFunc(hostCall).Export("host_call").
+		NewFunctionBuilder().WithFunc(hostRead).Export("host_read").
+		Instantiate(ctx)
+	if err != nil {
+		return fail(fmt.Errorf("wasmhost: host functions: %w", err))
+	}
+	compiled, err := runtime.CompileModule(ctx, module)
+	if err != nil {
+		return fail(fmt.Errorf("wasmhost: compile: %w", err))
+	}
+	return &Engine{runtime: runtime, compiled: compiled}, nil
+}
+
+// Close releases the engine and every instance made from it.
+func (e *Engine) Close(ctx context.Context) error { return e.runtime.Close(ctx) }
+
+// Command is a command the host adds to the shell of an instance. Its
+// arguments and its input are chosen by whoever writes the scripts: it must
+// treat them as untrusted.
+type Command struct {
+	hostcmd.Info
+	Run hostcmd.Func
+}
+
+// InstanceOptions configures an Instance.
+type InstanceOptions struct {
+	// Config holds the limits and the policy of the session.
+	Config api.Config
+	// Commands are added to the shell.
+	Commands []Command
+	// ForgetFiles tells not to keep a copy of the files outside the module.
+	// The copy costs their size in memory a second time; without it, an
+	// instance that crashed starts again empty.
+	ForgetFiles bool
+}
+
+// CrashError is the error of a request during which the module crashed or was
+// closed. The instance has started again by the time it is returned: with
+// its files as they were after the last request that completed if FilesKept,
+// empty otherwise. Variables and functions of the shell are lost either way.
+type CrashError struct {
+	Reason    string
+	FilesKept bool
+	// Restart is the error of the restart, if it failed: the instance then
+	// tries again at the next request.
+	Restart error
+}
+
+func (e *CrashError) Error() string {
+	text := "the shell crashed: " + e.Reason
+	switch {
+	case e.Restart != nil:
+		text += "; it could not start again: " + e.Restart.Error()
+	case e.FilesKept:
+		text += "; it started again with the files as they were before this call, without its variables and functions"
+	default:
+		text += "; it started again empty"
+	}
+	return text
+}
+
+// Instance is one module: a shell and its files. Its methods can be called
+// from several goroutines; requests run one after the other.
+type Instance struct {
+	engine *Engine
+	opts   InstanceOptions
+
+	mu  sync.Mutex
+	mod wasm.Module
+	// said holds the last lines the module printed: the reason of a crash.
+	said tail
+	// hostResult is the result of the host command being run, until the
+	// module has read it.
+	hostResult []byte
+	commands   map[string]hostcmd.Func
+
+	// The copy of the files, unless ForgetFiles.
+	entries    map[string]api.SnapshotEntry
+	dir        string
+	generation uint64
+	closed     bool
+}
+
+// NewInstance starts a module.
+func (e *Engine) NewInstance(ctx context.Context, opts InstanceOptions) (*Instance, error) {
+	in := &Instance{engine: e, opts: opts, entries: map[string]api.SnapshotEntry{}, commands: map[string]hostcmd.Func{}}
+	for _, command := range opts.Commands {
+		in.commands[command.Name] = command.Run
+	}
+	in.mu.Lock()
+	defer in.mu.Unlock()
+	if err := in.start(ctx); err != nil {
+		return nil, err
+	}
+	return in, nil
+}
+
+// start instantiates the module, configures it and brings the files back.
+func (in *Instance) start(ctx context.Context) error {
+	in.said.reset()
+	mod, err := in.engine.runtime.InstantiateModule(ctx, in.engine.compiled, wazero.NewModuleConfig().
+		WithName("").
+		WithStartFunctions("_initialize").
+		WithStdout(&in.said).WithStderr(&in.said).
+		WithSysWalltime().WithSysNanotime().WithSysNanosleep().
+		WithRandSource(rand.Reader))
+	if err != nil {
+		return fmt.Errorf("wasmhost: instantiate: %w", err)
+	}
+	in.mod = mod
+	fail := func(err error) error {
+		in.drop(ctx)
+		return err
+	}
+	version, err := mod.ExportedFunction("hardness_version").Call(ctx)
+	if err != nil || len(version) != 1 || version[0] != api.ProtocolVersion {
+		return fail(fmt.Errorf("wasmhost: the module speaks version %v of the protocol and this host version %d (%v)", version, api.ProtocolVersion, err))
+	}
+	if _, err := in.send(ctx, api.Request{Op: "configure", Config: &in.opts.Config}); err != nil {
+		return fail(fmt.Errorf("wasmhost: configure: %w", err))
+	}
+	if len(in.opts.Commands) > 0 {
+		infos := make([]hostcmd.Info, 0, len(in.opts.Commands))
+		for _, command := range in.opts.Commands {
+			infos = append(infos, command.Info)
+		}
+		if _, err := in.send(ctx, api.Request{Op: "register_commands", Commands: infos}); err != nil {
+			return fail(fmt.Errorf("wasmhost: register commands: %w", err))
+		}
+	}
+	if len(in.entries) > 0 || in.dir != "" {
+		res, err := in.send(ctx, api.Request{Op: "restore", Snapshot: in.snapshot()})
+		if err != nil {
+			return fail(fmt.Errorf("wasmhost: restore: %w", err))
+		}
+		in.generation = res.Generation
+	} else {
+		in.generation = 0
+	}
+	return nil
+}
+
+func (in *Instance) drop(ctx context.Context) {
+	if in.mod != nil {
+		_ = in.mod.Close(ctx)
+		in.mod = nil
+	}
+}
+
+// snapshot returns the copy of the files, a directory before what it holds.
+func (in *Instance) snapshot() *api.Snapshot {
+	snapshot := &api.Snapshot{Dir: in.dir, Entries: make([]api.SnapshotEntry, 0, len(in.entries))}
+	for _, entry := range in.entries {
+		snapshot.Entries = append(snapshot.Entries, entry)
+	}
+	sort.Slice(snapshot.Entries, func(i, j int) bool { return snapshot.Entries[i].Path < snapshot.Entries[j].Path })
+	return snapshot
+}
+
+// send passes one request to the module. Its error is one of the protocol or
+// of the module itself; the error of a request the module refused is too.
+func (in *Instance) send(ctx context.Context, req api.Request) (api.Response, error) {
+	var res api.Response
+	req.Version = api.ProtocolVersion
+	data, err := json.Marshal(req)
+	if err != nil {
+		return res, err
+	}
+	ctx = context.WithValue(ctx, instanceKey{}, in)
+	alloc, free, call := in.mod.ExportedFunction("hardness_alloc"), in.mod.ExportedFunction("hardness_free"), in.mod.ExportedFunction("hardness_call")
+	located, err := alloc.Call(ctx, uint64(len(data)))
+	if err != nil {
+		return res, err
+	}
+	ptr := uint32(located[0])
+	if !in.mod.Memory().Write(ptr, data) {
+		return res, errors.New("the module gave a buffer outside its memory")
+	}
+	located, err = call.Call(ctx, uint64(ptr), uint64(len(data)))
+	if err != nil {
+		return res, err
+	}
+	out, ok := in.mod.Memory().Read(uint32(located[0]>>32), uint32(located[0]))
+	if !ok {
+		return res, errors.New("the module gave a response outside its memory")
+	}
+	// out is a view of the memory of the module: decoding copies what it needs.
+	if err := json.Unmarshal(out, &res); err != nil {
+		return res, fmt.Errorf("the module gave a response that is not JSON: %w", err)
+	}
+	if _, err := free.Call(ctx, uint64(ptr)); err != nil {
+		return res, err
+	}
+	if !res.OK {
+		return res, requestError(res.Error)
+	}
+	return res, nil
+}
+
+// requestError is the error of a request the module answered with ok: false.
+type requestError string
+
+func (e requestError) Error() string { return string(e) }
+
+// Do runs one request and returns its response. A request the session
+// refuses comes back with OK false and no error. The error is a *CrashError
+// when the module crashed, or the reason the instance cannot run.
+func (in *Instance) Do(ctx context.Context, req api.Request) (api.Response, error) {
+	in.mu.Lock()
+	defer in.mu.Unlock()
+	if in.closed {
+		return api.Response{}, errors.New("wasmhost: the instance is closed")
+	}
+	if req.Op == "configure" || req.Op == "register_commands" {
+		return api.Response{}, fmt.Errorf("wasmhost: %s is set with InstanceOptions", req.Op)
+	}
+	if in.mod == nil {
+		// The restart that followed a crash failed.
+		if err := in.start(ctx); err != nil {
+			return api.Response{}, err
+		}
+	}
+	callCtx, cancel := context.WithTimeout(ctx, in.deadline(req))
+	defer cancel()
+	res, err := in.send(callCtx, req)
+	var refused requestError
+	switch {
+	case err == nil, errors.As(err, &refused):
+		if !in.opts.ForgetFiles && res.Generation != in.generation {
+			if err := in.sync(ctx); err != nil {
+				return in.crashed(ctx, "could not read the changes to the files: "+err.Error())
+			}
+		}
+		in.dir = res.Dir
+		return res, nil
+	}
+	reason := in.said.last()
+	switch {
+	case callCtx.Err() != nil && ctx.Err() == nil:
+		reason = "the script did not stop at its deadline"
+	case ctx.Err() != nil:
+		reason = "the call was cancelled"
+	case reason == "":
+		reason = err.Error()
+	}
+	return in.crashed(ctx, reason)
+}
+
+// deadline is how long the module is given for a request before it is closed.
+func (in *Instance) deadline(req api.Request) time.Duration {
+	timeout := time.Duration(in.opts.Config.TimeoutMs) * time.Millisecond
+	if timeout <= 0 {
+		timeout = 10 * time.Second // shell.DefaultTimeout
+	}
+	return timeout + deadlineGrace
+}
+
+// crashed replaces the module and returns the error of the request that
+// took it down.
+func (in *Instance) crashed(ctx context.Context, reason string) (api.Response, error) {
+	in.drop(ctx)
+	if in.opts.ForgetFiles {
+		in.dir = ""
+	}
+	crash := &CrashError{Reason: reason, FilesKept: !in.opts.ForgetFiles}
+	// The caller may be gone, the instance is still to be left usable.
+	startCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Minute)
+	defer cancel()
+	crash.Restart = in.start(startCtx)
+	return api.Response{}, crash
+}
+
+// sync brings the copy of the files up to date.
+func (in *Instance) sync(ctx context.Context) error {
+	res, err := in.send(ctx, api.Request{Op: "changes", Since: in.generation})
+	if err != nil {
+		return err
+	}
+	if res.Changes == nil {
+		return errors.New("no changes in the response")
+	}
+	for _, removed := range res.Changes.Removed {
+		for p := range in.entries {
+			if p == removed || strings.HasPrefix(p, removed+"/") {
+				delete(in.entries, p)
+			}
+		}
+	}
+	for _, entry := range res.Changes.Upserts {
+		in.entries[entry.Path] = entry
+	}
+	in.generation = res.Changes.Generation
+	return nil
+}
+
+// Close stops the module. The instance cannot be used afterwards.
+func (in *Instance) Close(ctx context.Context) error {
+	in.mu.Lock()
+	defer in.mu.Unlock()
+	in.closed = true
+	in.drop(ctx)
+	in.entries = nil
+	return nil
+}
+
+// hostCall is the host_call import of the module: it runs the host command
+// described by the JSON at ptr and returns the size of its JSON result.
+func hostCall(ctx context.Context, m wasm.Module, ptr, size uint32) uint32 {
+	in, _ := ctx.Value(instanceKey{}).(*Instance)
+	if in == nil {
+		return 0
+	}
+	var result hostcmd.Result
+	var call hostcmd.Call
+	data, ok := m.Memory().Read(ptr, size)
+	switch {
+	case !ok:
+		result = hostcmd.Failed("the call is outside the memory of the module")
+	case json.Unmarshal(data, &call) != nil:
+		result = hostcmd.Failed("the call is not JSON")
+	case in.commands[call.Name] == nil:
+		result = hostcmd.Failed("the host has no command " + call.Name)
+	default:
+		result = runCommand(ctx, in.commands[call.Name], call)
+	}
+	out, err := json.Marshal(result)
+	if err != nil {
+		out = []byte(`{"exit_code":1,"error":"could not encode the result"}`)
+	}
+	in.hostResult = out
+	return uint32(len(out))
+}
+
+// runCommand runs a host command, whose panic is its own failure.
+func runCommand(ctx context.Context, run hostcmd.Func, call hostcmd.Call) (result hostcmd.Result) {
+	defer func() {
+		if p := recover(); p != nil {
+			result = hostcmd.Failed(fmt.Sprintf("the command panicked: %v", p))
+		}
+	}()
+	return run(ctx, call)
+}
+
+// hostRead is the host_read import: it copies the result hostCall announced.
+func hostRead(ctx context.Context, m wasm.Module, ptr uint32) {
+	if in, _ := ctx.Value(instanceKey{}).(*Instance); in != nil {
+		m.Memory().Write(ptr, in.hostResult)
+		in.hostResult = nil
+	}
+}
+
+// tail keeps the end of what the module printed.
+type tail struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+const tailBytes = 4096
+
+func (t *tail) Write(p []byte) (int, error) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.buf.Write(p)
+	if extra := t.buf.Len() - tailBytes; extra > 0 {
+		t.buf.Next(extra)
+	}
+	return len(p), nil
+}
+
+func (t *tail) reset() {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.buf.Reset()
+}
+
+// last returns the last line printed that is not empty.
+func (t *tail) last() string {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	lines := strings.Split(strings.TrimSpace(t.buf.String()), "\n")
+	return strings.TrimSpace(lines[len(lines)-1])
+}

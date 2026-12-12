@@ -1,0 +1,17 @@
+{
+  "shell": {
+    "timeout_ms": 5000,
+    "max_output_bytes": 65536,
+    "max_file_bytes": 8388608,
+    "max_files": 2000,
+    "max_script_bytes": 16384,
+    "max_commands": 200,
+    "max_depth": 16,
+    "deny": ["sh", "bash"]
+  },
+  "memory_bytes": 67108864,
+  "max_sessions": 4,
+  "exec_per_minute": 30,
+  "session_timeout": "10m",
+  "forget_files": true
+}

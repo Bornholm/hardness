@@ -27,6 +27,7 @@ or a Go function registered by the embedder. Anything else is refused.
 | `web/tools.js` | Tool definitions for a model, and their mapping to the module |
 | `web/` | The demo page |
 | `demo/` | Demo server: static files and an LLM relay built on `genai` |
+| `mcp/` | MCP server, a Go module of its own: `wasmhost` runs the module under wazero, `server` gives each MCP session one, `cmd/hardness-mcp` is the command |
 | `third_party/mvdan-sh/` | Patched copy of `mvdan.cc/sh/v3` v3.13.0 |
 
 ## Usage
@@ -66,6 +67,49 @@ await hardness.interrupt(); // stops a running script
 `interrupt()` kills the worker and starts a new one. The files and the working
 directory come back as the last completed call left them, so the writes of the
 interrupted script are rolled back. Shell variables and functions are lost.
+
+### MCP server
+
+`hardness-mcp` gives each MCP client a shell of its own. The server runs the
+same WebAssembly module as the browser, one instance per session, so a
+session has its own files, variables and memory, and a script that takes all
+that memory crashes its session only.
+
+```bash
+make build-mcp                                  # → ./hardness-mcp, the module inside
+./hardness-mcp                                  # one session on stdin and stdout
+./hardness-mcp -http 127.0.0.1:8080             # sessions over streamable HTTP
+./hardness-mcp -policy mcp/policies/default.json -audit audit.jsonl
+```
+
+It has two tools: `exec` runs a script and returns its output, exit code and
+the commands that were refused; `list_commands` tells what a script may run.
+
+The policy file sets the limits of every session. `shell` holds the fields of
+`Config` described in `web/hardness.d.ts`; a field left out keeps its default,
+and an unknown field is an error.
+
+```json
+{
+  "shell": { "timeout_ms": 30000, "max_commands": 5000, "deny": ["rm"] },
+  "memory_bytes": 268435456,
+  "max_sessions": 16,
+  "exec_per_minute": 120,
+  "session_timeout": "30m"
+}
+```
+
+Over HTTP the server refuses to listen on an address other machines reach
+unless `HARDNESS_MCP_TOKEN` holds the bearer token clients must send. It
+speaks plain HTTP: put TLS in front of it. `-audit FILE` appends one JSON line
+per script, `-audit -` writes them to stderr.
+
+A Go program can use the packages directly: `wasmhost.Engine` and `Instance`
+to run sessions with a memory cap, `server.New` to serve them, with commands
+of its own in `Options.Commands`.
+
+[docs/threat-model.md](docs/threat-model.md) says what the sandbox promises
+and what it leaves to the operator.
 
 ### Packages and versions
 
@@ -223,6 +267,17 @@ implementation so far. A filesystem that also implements `vfs.ChangeTracker`
 can be followed by a store.
 
 ## What the shell enforces
+
+A host sets the limits below with a `Config`: the `config` option of
+`Hardness.load` and `HardnessWorker.start`, `api.Config.Options()` in Go, the
+policy file of the MCP server.
+
+- `allow` lists the only commands scripts may run, `deny` commands they may
+  not. `help` lists what is left. `max_commands` bounds the commands one
+  script starts, `max_script_bytes` its size, and `blocked` refuses scripts
+  that contain a text, which is a filter and not a protection.
+- The files are bounded in size (`max_file_bytes`, 64 MiB) and in number
+  (`max_files`, 100 000).
 
 - Unknown commands exit with 127, commands refused by `Options.Allow` with 126.
   Both are listed as `blocked` in `Result.Commands`.

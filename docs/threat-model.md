@@ -1,0 +1,117 @@
+# Threat model
+
+What the sandbox promises, what it does not, and what an operator has to do
+for the promises to hold. It covers the shell, the WebAssembly module, the MCP
+server in `mcp/` and the remote commands of `remote/`.
+
+## Who is not trusted
+
+The author of the scripts. In practice that is a language model, and a model
+repeats what it reads: a file, a web page fetched by a host command or a tool
+result can carry instructions. Treat every script as written by whoever wrote
+the last thing the model read.
+
+The operator, the host program and the commands it adds are trusted. So is the
+WebAssembly runtime: wazero under the MCP server, the engine of the browser
+in a page.
+
+## What a script can reach
+
+The module imports clocks, random bytes, a sleep and an output stream for the
+messages of the Go runtime from WASI, and two functions of the host,
+`host_call` and `host_read`, which run the commands the host added. It is
+given no directory, no socket, no environment variable and no argument.
+
+A script therefore has:
+
+- the files of its session, which live in the memory of the module;
+- the commands compiled in the module, which only touch those files;
+- the commands the host added, which do whatever their code does.
+
+It has no process to start, no file of the machine to open and no network,
+unless a host command gives it one.
+
+## What is bounded
+
+| Resource | Bound | Where it is set |
+| --- | --- | --- |
+| Time of one script | `timeout_ms`, exit code 124. Under the MCP server, an instance that has not answered 5 s after it is closed and started again. | `Config` |
+| Output | `max_output_bytes` per stream | `Config` |
+| Files | `max_file_bytes` of content, `max_files` files and directories | `Config` |
+| One value | `max_value_bytes`, `max_words`, `max_depth` | `Config` |
+| Memory of a session | `memory_bytes` under the MCP server, 512 MiB in a page | policy file, build |
+| Script size, commands started | `max_script_bytes`, `max_commands` | `Config` |
+| Sessions, scripts per minute | `max_sessions`, `exec_per_minute`, `session_timeout` | policy file |
+
+A script that takes all the memory of its session crashes that session and no
+other. It starts again with its files as they were after the last call that
+completed, without its variables and functions, and the call returns an error
+that says so.
+
+## What the policy is and is not
+
+`allow` and `deny` are checked when a command starts, on the name the
+interpreter resolved: quoting, variables and `eval` do not get around them.
+Running a script file counts as running `sh`. Denying `sh` and `bash` stops
+script files and `sh -c`, not `eval` or functions, which are the interpreter
+itself.
+
+`blocked` is a filter on the text of the script. `c"a"t /etc/x` passes a
+filter on `cat /etc`. Use it to turn away obvious mistakes, never as the thing
+that protects a secret.
+
+`max_commands` counts the commands that go through the policy. The builtins of
+the interpreter, such as `echo`, `test` and `:`, are not counted. A loop of
+builtins ends at the timeout.
+
+## What the sandbox does not protect
+
+- **Data the model can read.** Everything in the files of a session can end up
+  in the answers of the model. Do not put there what the user of that session
+  must not see.
+- **Host commands.** A command such as the `fetch` of the demo is a way out:
+  a script can send it the content of any file of the session as a URL or a
+  body. Adding a command with network access means accepting that. The rules
+  for writing one are at the top of `remote/remote.go`.
+- **Other sessions against a noisy one.** A session can keep one core busy for
+  the length of its timeout, as often as `exec_per_minute` allows, and hold its
+  memory. Under the MCP server, count for one session about twice
+  `memory_bytes` plus twice `max_file_bytes`: the instance, its copy of the
+  files, and the JSON that carries them. `max_sessions` times that must fit in
+  the machine.
+- **Timing between sessions.** Sessions of one server share a process and its
+  caches. Nothing here addresses side channels.
+- **Bugs in the runtime.** The boundary is the WebAssembly runtime. A flaw in
+  wazero, in the engine of the browser or in the code TinyGo generates is a
+  flaw in the sandbox. The interpreter is a copy of mvdan.cc/sh kept as a
+  patch: its fixes arrive when someone runs `scripts/fork-mvdan.sh apply`.
+
+## What the operator has to do
+
+- **MCP over HTTP.** The server speaks plain HTTP. It refuses to listen on an
+  address other machines reach without `HARDNESS_MCP_TOKEN`. Put TLS in front
+  of it. The token is one secret for all clients: they are equally trusted,
+  and a client that knows the session id of another can use that session. For
+  users who must not see each other's files, run one server per user or put
+  an authenticating proxy in front.
+- **MCP over stdio.** The client that starts the process owns the session.
+  Nothing to configure.
+- **Audit log.** `-audit` writes one JSON line per script: the session, the
+  first 4096 bytes of the script and its SHA-256, each command with its
+  arguments, exit code and whether it was refused. Scripts can contain what
+  the user typed: the file is created readable by its owner only, keep it so.
+- **Remote commands.** `remote.Options.Authorize` and `CallsPerMinute` are off
+  by default, which suits a server that only answers its own pages on
+  localhost. A token given to a page is visible to whoever uses the page: it
+  tells users apart, it does not hide the commands from them.
+- **In a page.** The files are also in the memory of the page and, with a
+  store, in IndexedDB: any script of the same origin reads them. Serve the page
+  from an origin that runs nothing else.
+
+## Out of scope
+
+Confirmation of a command by a human before it runs. `leash` had it as an
+environment variable the script set itself, which a model sets as easily as it
+writes the command. The honest version asks the user through the client, with
+MCP elicitation, and is not written yet. Until then, a command that needs
+confirmation should not be added.
