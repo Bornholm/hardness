@@ -84,7 +84,7 @@ func ReadFile(fsys FileSystem, p string) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	defer f.Close()
+	defer func() { _ = f.Close() }() // read only: nothing to lose
 	return io.ReadAll(f)
 }
 
@@ -95,7 +95,7 @@ func WriteFile(fsys FileSystem, p string, data []byte, perm fs.FileMode) error {
 		return err
 	}
 	if _, err := f.Write(data); err != nil {
-		f.Close()
+		_ = f.Close() // the write error is the one to report
 		return err
 	}
 	return f.Close()

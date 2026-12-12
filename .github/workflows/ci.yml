@@ -1,0 +1,45 @@
+name: ci
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+
+permissions:
+  contents: read
+
+env:
+  TINYGO_VERSION: "0.43.0"
+  GOLANGCI_LINT_VERSION: "v2.15.0"
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
+      - name: Install TinyGo
+        run: |
+          curl -fsSL -o tinygo.deb "https://github.com/tinygo-org/tinygo/releases/download/v${TINYGO_VERSION}/tinygo_${TINYGO_VERSION}_amd64.deb"
+          sudo dpkg -i tinygo.deb
+      - name: Fork of mvdan/sh is upstream plus the patch
+        run: make check-fork
+      - name: Lint
+        run: |
+          go install "github.com/golangci/golangci-lint/v2/cmd/golangci-lint@${GOLANGCI_LINT_VERSION}"
+          make lint
+      - name: Go tests with the race detector, then the module under Node
+        run: make test
+      - name: Size of the module
+        run: make check-size
+      - name: TypeScript declarations
+        run: make check-types TSC="npx -p typescript tsc"
+      - name: Web Worker mode in a browser
+        run: make test-browser CHROMIUM=google-chrome
+      - name: Fuzz
+        run: make fuzz FUZZTIME=20s

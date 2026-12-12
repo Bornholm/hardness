@@ -75,7 +75,7 @@ func fetchCommand(control func(network, address string, c syscall.RawConn) error
 			if err != nil {
 				return hostcmd.Failed("fetch: " + err.Error())
 			}
-			defer res.Body.Close()
+			defer func() { _ = res.Body.Close() }()
 			body, err := io.ReadAll(io.LimitReader(res.Body, maxFetchBytes+1))
 			if err != nil {
 				return hostcmd.Failed("fetch: " + err.Error())

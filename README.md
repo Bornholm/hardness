@@ -36,6 +36,10 @@ make build   # needs TinyGo, writes web/hardness.wasm
 make test    # Go tests, then the module under Node
 make test-browser   # the Web Worker mode, in a headless Chromium
 make check-types    # the TypeScript declarations, needs tsc
+make lint           # go vet and golangci-lint
+make fuzz           # each fuzzer for 30 s, or FUZZTIME=5m make fuzz
+make check-size     # the module against its size budget
+make check-fork     # third_party/mvdan-sh against upstream and its patch
 make demo    # http://127.0.0.1:8787, or ADDR=127.0.0.1:9000 make demo
 ```
 
@@ -226,8 +230,22 @@ can be followed by a store.
   then has exit code 124 and `timed_out` set, whatever the script printed
   before: a pipeline cut short never passes for one that ran to its end.
 - Output is cut at `Options.MaxOutput` per stream, the filesystem at its quota.
-- `sort` holds its input in memory, up to 64 MiB, and prints nothing beyond
-  that. The other commands read their input as a stream.
+- A script that makes a value grow without end is stopped with an error, not
+  by the timeout: one variable or one command substitution over
+  `Options.MaxValueBytes` (16 MiB), one brace expansion or one array over
+  `Options.MaxWords` (200 000), calls of functions, `eval`, `source` and
+  scripts nested over `Options.MaxDepth` (64).
+- `sort` and `tail` hold lines in memory, up to `commands.Options.MaxSortBytes`
+  (64 MiB), and print nothing beyond that. The other commands read their
+  input as a stream, one line of at most 16 MiB at a time.
+- The limits above are per value, and a script can hold many values. The
+  WebAssembly module therefore has a cap on its whole memory, 512 MiB. A
+  script that reaches it crashes the module: `Hardness` throws and must be
+  loaded again, `HardnessWorker` restarts by itself with the files of the
+  last completed call. A Go program that embeds the shell has no such cap.
+- The traps and the options a script sets with `set` end with it. Variables,
+  functions and the working directory stay for the next script.
+- A panic in the interpreter or in a command ends the script with an error.
 - Background jobs (`&`) and process substitution (`<(...)`) are refused before
   the script starts.
 - A host command cannot take the name of a command of the shell or of a
@@ -244,8 +262,12 @@ can be followed by a store.
   path. They run in this same interpreter as a child shell: exported variables
   go in, nothing comes back. A file that asks for another interpreter, python
   for instance, is refused.
-- Commands cover common options only. `sed` has the `s` command and nothing
-  else, and patterns use Go's regular expression syntax.
+- Commands cover common options only. `commands/testdata/scripts.txt` lists
+  what is checked against GNU coreutils, grep, sed and findutils: 358 command
+  lines whose output and exit code are the same. Patterns are POSIX ones,
+  basic or extended, without backreferences. `sed` has the commands `s`, `y`,
+  `p`, `d`, `q` and blocks, with line, `$`, regular expression and range
+  addresses. `ls` marks directories with a slash, as `ls -p` does.
 - There is no network, no process spawning and no way to add a command at run
   time. Running tools shipped as separate WASI modules is the intended next step.
 - Two tabs of the demo on the same store overwrite each other's files. The
@@ -258,7 +280,10 @@ can be followed by a store.
 ## Changes to mvdan.cc/sh
 
 `third_party/mvdan-sh` holds the `syntax`, `expand`, `pattern`, `fileutil`,
-`interp` and `internal` packages of v3.13.0, without their tests. They are
+`interp` and `internal` packages of v3.13.0, without their tests, with
+`third_party/mvdan-sh.patch` applied. `scripts/fork-mvdan.sh` checks that,
+rewrites the patch after an edit, and rebuilds the tree from another upstream
+version. They are
 packages of this module, imported as
 `github.com/bornholm/hardness/third_party/mvdan-sh/...`, so that a program
 that depends on hardness gets them: a `replace` directive would only apply
@@ -271,7 +296,14 @@ operating system:
 - file access checks always go through the stat handler (`os_virtual.go`), and
   the dependencies on `golang.org/x/sys` and `golang.org/x/term` are gone;
 - `test -ef` compares `FileInfo.Sys()` values;
-- `help` is no longer a reserved builtin, so the host can provide it.
+- `help` is no longer a reserved builtin, so the host can provide it;
+- `interp.Limits` bounds the size of a variable and of a command
+  substitution, the words of a brace expansion, the length of an array and the
+  depth of calls, none of which upstream bounds;
+- a redirection the interpreter does not support, such as `>&7`, is an error
+  where upstream panics, and a panic on the left side of a pipe ends the
+  script instead of the program;
+- `Runner.EndScript` forgets the traps and the `set` options of a script.
 
 ## Licence
 

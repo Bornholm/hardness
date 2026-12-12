@@ -134,24 +134,56 @@ Chaque correction a un test de régression, sauf mention contraire.
   programme qui importe hardness, qui aurait reçu le mvdan/sh d'origine. Ce
   qui est exporté reste tel quel.
 
-## Phase 3 : qualité et outillage
+## Phase 3 : qualité et outillage (faite)
 
-- **Tests des commandes.** Elles ne sont testées qu'à travers des scripts.
-  Ajouter des tables par commande et une comparaison avec les vraies coreutils
-  sur les options prises en charge.
-- **Fuzzing.** Chemins du VFS, analyse des options, requêtes JSON, scripts.
-- **Intégration continue.** `go test -race` (passe aujourd'hui),
-  `golangci-lint` (22 erreurs non vérifiées, surtout dans les tests),
-  construction TinyGo, tests Node, tests Chromium.
-- **Limites de mémoire.** La mémoire d'un script est bornée par son délai.
-  Lui donner une limite propre, et rendre celle de `sort` réglable.
-- **Dépendance à python3** dans le test du zip : la retirer.
-- **Fork de mvdan/sh.** Le garder comme une série de patches sur une version
-  amont nommée, avec un script qui les réapplique, pour pouvoir suivre l'amont.
-  Le script doit aussi réécrire les chemins d'import, puisque le fork est un
-  ensemble de paquets du module.
-- **Taille du module.** Fixer un budget (2,4 Mo aujourd'hui, 815 Ko compressé)
-  et le vérifier en CI.
+- **Tests des commandes.** `commands/testdata/scripts.txt` liste 358 lignes de
+  commande. Leur sortie et leur code de retour sont comparés à ceux de GNU
+  coreutils, grep, sed et findutils, enregistrés dans `expected.json` pour que
+  le test tourne sans eux. La comparaison a montré des sorties fausses
+  (`head` et `tail` sur plusieurs fichiers ou sans fin de ligne, `dirname a/b/`,
+  groupes de `sed`, `s///2`) et des options courantes absentes. Sont ajoutés :
+  adresses et commandes `p`, `d`, `q`, `y` et blocs de `sed`, expressions
+  POSIX basiques, `grep -w -x -o -h -H -A -B -C`, `cut -c -b`, `tr -s -c`,
+  `uniq -u -i`, `head -c`, `tail -c` et `tail -n +N`.
+- **Fuzzing.** Cinq fuzzers : opérations et chemins du VFS, arguments des
+  commandes, requêtes JSON, scripts. Ils ont trouvé trois défauts, corrigés :
+  une redirection comme `>&7` faisait paniquer l'interpréteur, un `trap ...
+  EXIT` se redéclenchait à chaque script suivant, et `set -n` laissait une
+  session qui n'exécutait plus rien.
+- **Limites de mémoire.** Avant, `echo {1..20000000}`, une variable doublée en
+  boucle ou une récursion faisaient tomber un processus natif avant le délai.
+  Une valeur, une expansion d'accolades, un tableau et la profondeur d'appel
+  ont maintenant chacun leur limite, et le script s'arrête avec une erreur. La
+  limite de `sort` est réglable et s'applique à `tail`. Le module wasm a en
+  plus un plafond global de 512 Mio : au-delà il plante et le worker repart
+  avec les fichiers du dernier appel terminé.
+- **Pile du module wasm.** TinyGo donne à chaque goroutine une pile fixe et
+  ne détecte pas son débordement. Avec la taille par défaut, une fonction
+  shell récursive plantait le module dès 5 niveaux. La pile passe à 2 Mo, ce
+  que demandent les 64 niveaux permis.
+- **Intégration continue.** `.github/workflows/ci.yml` lance le contrôle du
+  fork, le lint, les tests Go avec `-race`, les tests Node, le budget de
+  taille, les types, les tests Chromium et les fuzzers. Il n'a jamais tourné :
+  le dépôt n'a pas de remote.
+- **Lint.** `golangci-lint` ne signale plus rien. Les erreurs ignorées qui
+  restent le sont explicitement, avec leur raison.
+- **Dépendance à python3** dans le test du zip : remplacée par un lecteur de
+  zip dans le test.
+- **Fork de mvdan/sh.** `third_party/mvdan-sh.patch` porte les changements,
+  12 fichiers, et `scripts/fork-mvdan.sh` vérifie que l'arbre est la version
+  amont plus ce patch, le régénère, ou reconstruit l'arbre depuis une autre
+  version amont.
+- **Taille du module.** Budget de 2,7 Mo, 900 Ko compressé, vérifié par
+  `make check-size`. Le module fait 2,5 Mo et 844 Ko.
+
+Reste ouvert après cette phase :
+
+- Un programme Go qui embarque le shell n'a pas de plafond global de mémoire,
+  seulement les limites par valeur. Le serveur MCP devrait donc faire tourner
+  le module wasm dans un runtime qui plafonne sa mémoire, plutôt qu'une
+  `Session` native. À trancher en phase 4.
+- Le nombre de fichiers et de répertoires n'est pas borné, seule la taille des
+  contenus l'est.
 
 ## Phase 4 : contrôle, sécurité et serveur MCP
 

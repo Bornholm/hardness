@@ -124,11 +124,12 @@ func useGatewayShorthand() {
 		model = defaultGatewayModel
 	}
 	const prefix = "GENAI_CHAT_COMPLETION_"
-	os.Setenv(prefix+"PROVIDER", "openai")
-	os.Setenv(prefix+"OPENAI_BASE_URL", url)
-	os.Setenv(prefix+"OPENAI_API_KEY", key)
-	os.Setenv(prefix+"OPENAI_MODEL", model)
-	os.Setenv(prefix+"OPENAI_SESSION_HEADER", "x-opencode-session")
+	// Setenv only fails on a name or a value it cannot hold, which then
+	// shows as a provider that is not configured.
+	for name, value := range map[string]string{"PROVIDER": "openai", "OPENAI_BASE_URL": url, "OPENAI_API_KEY": key, "OPENAI_MODEL": model} {
+		_ = os.Setenv(prefix+name, value)
+	}
+	_ = os.Setenv(prefix+"OPENAI_SESSION_HEADER", "x-opencode-session")
 	log.Printf("using the gateway of API_URL with model %s", model)
 }
 
@@ -294,5 +295,5 @@ func browserOnly(ctx context.Context, params map[string]any) (llm.ToolResult, er
 func writeError(w http.ResponseWriter, status int, message string) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
-	json.NewEncoder(w).Encode(map[string]string{"error": message})
+	_ = json.NewEncoder(w).Encode(map[string]string{"error": message}) // the client is gone if this fails
 }

@@ -1,0 +1,2 @@
+go test fuzz v1
+[]byte("{\"op\":\"exec\",\"script\":\"echo a | tr atb >&00000000\"}")

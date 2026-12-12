@@ -1,0 +1,844 @@
+diff -ruN a/mvdan-sh/expand/expand.go b/mvdan-sh/expand/expand.go
+--- a/mvdan-sh/expand/expand.go
++++ b/mvdan-sh/expand/expand.go
+@@ -49,6 +49,10 @@
+ 	// UnexpectedCommandError.
+ 	CmdSubst func(io.Writer, *syntax.CmdSubst) error
+ 
++	// MaxBraceWords bounds the words one brace expansion yields. Zero means
++	// no bound. Added by hardness.
++	MaxBraceWords int
++
+ 	// ProcSubst expands a process substitution node.
+ 	ProcSubst func(*syntax.ProcSubst) (string, error)
+ 
+@@ -464,6 +468,10 @@
+ 			word := *word // make a copy, since SplitBraces replaces the Parts slice
+ 			afterBraces := []*syntax.Word{&word}
+ 			if syntax.SplitBraces(&word) {
++				if cfg.MaxBraceWords > 0 && braceWords(word.Parts, cfg.MaxBraceWords) > cfg.MaxBraceWords {
++					yield("", BraceLimitError{Limit: cfg.MaxBraceWords})
++					return
++				}
+ 				afterBraces = Braces(&word)
+ 			}
+ 			for _, word2 := range afterBraces {
+diff -ruN a/mvdan-sh/expand/limits_hardness.go b/mvdan-sh/expand/limits_hardness.go
+--- a/mvdan-sh/expand/limits_hardness.go
++++ b/mvdan-sh/expand/limits_hardness.go
+@@ -0,0 +1,83 @@
++// Added by hardness: a bound on brace expansion, which upstream lets grow
++// with the numbers written in the script.
++
++package expand
++
++import (
++	"fmt"
++	"strconv"
++
++	"github.com/bornholm/hardness/third_party/mvdan-sh/syntax"
++)
++
++// BraceLimitError is returned for a word whose brace expansion would yield
++// more words than [Config.MaxBraceWords].
++type BraceLimitError struct {
++	Limit int
++}
++
++func (e BraceLimitError) Error() string {
++	return fmt.Sprintf("brace expansion over the limit of %d words", e.Limit)
++}
++
++// braceWords counts the words [Braces] would return for parts, stopping
++// above limit.
++func braceWords(parts []syntax.WordPart, limit int) int {
++	for i, wp := range parts {
++		br, ok := wp.(*syntax.BraceExp)
++		if !ok {
++			continue
++		}
++		rest := parts[i+1:]
++		if br.Sequence {
++			n := sequenceLen(br)
++			if n == 0 {
++				return 0
++			}
++			each := braceWords(rest, limit)
++			if n > limit || each > limit || n*each > limit {
++				return limit + 1
++			}
++			return n * each
++		}
++		total := 0
++		for _, elem := range br.Elems {
++			next := append(append([]syntax.WordPart{}, elem.Parts...), rest...)
++			if total += braceWords(next, limit); total > limit {
++				return limit + 1
++			}
++		}
++		return total
++	}
++	return 1
++}
++
++// sequenceLen mirrors the loop of [Braces] over a {from..to..incr} sequence.
++func sequenceLen(br *syntax.BraceExp) int {
++	from, err1 := strconv.Atoi(br.Elems[0].Lit())
++	to, err2 := strconv.Atoi(br.Elems[1].Lit())
++	if err1 != nil || err2 != nil {
++		from = int(br.Elems[0].Lit()[0])
++		to = int(br.Elems[1].Lit()[0])
++	}
++	upward := from <= to
++	incr := 1
++	if !upward {
++		incr = -1
++	}
++	if len(br.Elems) > 2 {
++		n, _ := strconv.Atoi(br.Elems[2].Lit())
++		if n != 0 && n > 0 == upward {
++			incr = n
++		}
++	}
++	span := to - from
++	if !upward {
++		span, incr = -span, -incr
++	}
++	if span < 0 || incr <= 0 {
++		// The difference overflowed: more words than any limit.
++		return int(^uint(0) >> 1)
++	}
++	return span/incr + 1
++}
+diff -ruN a/mvdan-sh/interp/api.go b/mvdan-sh/interp/api.go
+--- a/mvdan-sh/interp/api.go
++++ b/mvdan-sh/interp/api.go
+@@ -40,6 +40,10 @@
+ // Runner's exported fields are meant to be configured via [RunnerOption];
+ // once a Runner has been created, the fields should be treated as read-only.
+ type Runner struct {
++	// limits and funcDepth are added by hardness, see limits_hardness.go.
++	limits    limits
++	funcDepth int
++
+ 	// Env specifies the initial environment for the interpreter, which must
+ 	// not be nil. It can only be set via [Env].
+ 	//
+@@ -97,7 +101,7 @@
+ 	// statHandler is a function responsible for getting file stat. It must be non-nil.
+ 	statHandler StatHandlerFunc
+ 
+-	stdin  *os.File // e.g. the read end of a pipe
++	stdin  io.ReadCloser // leash2: any reader, pipes are in-memory
+ 	stdout io.Writer
+ 	stderr io.Writer
+ 
+@@ -150,7 +154,7 @@
+ 	origDir    string
+ 	origParams []string
+ 	origOpts   runnerOpts
+-	origStdin  *os.File
++	origStdin  io.ReadCloser
+ 	origStdout io.Writer
+ 	origStderr io.Writer
+ 
+@@ -332,13 +336,7 @@
+ 		if err != nil {
+ 			return fmt.Errorf("could not get absolute dir: %w", err)
+ 		}
+-		info, err := os.Stat(path)
+-		if err != nil {
+-			return fmt.Errorf("could not stat: %w", err)
+-		}
+-		if !info.IsDir() {
+-			return fmt.Errorf("%s is not a directory", path)
+-		}
++		// leash2: the directory lives in a virtual filesystem, do not stat the host.
+ 		r.Dir = path
+ 		return nil
+ 	}
+@@ -510,22 +508,14 @@
+ 	}
+ }
+ 
+-func stdinFile(r io.Reader) (*os.File, error) {
++func stdinFile(r io.Reader) (io.ReadCloser, error) {
+ 	switch r := r.(type) {
+-	case *os.File:
+-		return r, nil
+ 	case nil:
+ 		return nil, nil
++	case io.ReadCloser:
++		return r, nil
+ 	default:
+-		pr, pw, err := os.Pipe()
+-		if err != nil {
+-			return nil, err
+-		}
+-		go func() {
+-			io.Copy(pw, r)
+-			pw.Close()
+-		}()
+-		return pr, nil
++		return io.NopCloser(r), nil
+ 	}
+ }
+ 
+@@ -801,6 +791,7 @@
+ 		openHandler:    r.openHandler,
+ 		readDirHandler: r.readDirHandler,
+ 		statHandler:    r.statHandler,
++		limits:         r.limits,
+ 
+ 		// These can be set by functions like [Dir] or [Params], but
+ 		// builtins can overwrite them; reset the fields to whatever the
+@@ -997,6 +988,9 @@
+ 		lastExit:       r.lastExit,
+ 
+ 		origStdout: r.origStdout, // used for process substitutions
++
++		limits:    r.limits,
++		funcDepth: r.funcDepth,
+ 	}
+ 	r2.writeEnv = newOverlayEnviron(r.writeEnv, background)
+ 	// Funcs are copied, since they might be modified.
+diff -ruN a/mvdan-sh/interp/builtin.go b/mvdan-sh/interp/builtin.go
+--- a/mvdan-sh/interp/builtin.go
++++ b/mvdan-sh/interp/builtin.go
+@@ -15,11 +15,8 @@
+ 	"slices"
+ 	"strconv"
+ 	"strings"
+-	"syscall"
+ 	"time"
+ 
+-	"golang.org/x/term"
+-
+ 	"github.com/bornholm/hardness/third_party/mvdan-sh/expand"
+ 	"github.com/bornholm/hardness/third_party/mvdan-sh/syntax"
+ )
+@@ -94,7 +91,7 @@
+ 		"echo", // TODO: surely this is POSIX? but why is it not in the main POSIX spec page?
+ 		"enable",
+ 		"history",
+-		"help",
++		// leash2: "help" is left to the host, which lists its own commands.
+ 		"let", // NOTE: our parser treats this as a keyword
+ 		"local",
+ 		"logout",
+@@ -447,7 +444,12 @@
+ 		if err != nil {
+ 			return failf(1, "eval: %v\n", err)
+ 		}
++		if r.tooDeep("eval") { // added by hardness
++			return r.exit
++		}
++		r.funcDepth++
+ 		r.stmts(ctx, file.Stmts)
++		r.funcDepth--
+ 		exit = r.exit
+ 	case "source", ".":
+ 		if len(args) < 1 {
+@@ -488,7 +490,13 @@
+ 		// parameters.
+ 		r.sourceSetParams = false
+ 		r.inSource = true // know that we're inside a sourced script.
++		// added by hardness
++		if r.tooDeep("source") {
++			return r.exit
++		}
++		r.funcDepth++
+ 		r.stmts(ctx, file.Stmts)
++		r.funcDepth--
+ 
+ 		// If we modified the parameters and the sourced file didn't
+ 		// explicitly set them, we restore the old ones.
+@@ -699,8 +707,8 @@
+ 		var line []byte
+ 		var err error
+ 		if silent {
+-			// Note that on Windows, syscall.Stdin is of type uintptr.
+-			line, err = term.ReadPassword(int(syscall.Stdin))
++			// leash2: there is no terminal, read -s behaves like a plain read.
++			line, err = r.readLine(ctx, raw)
+ 		} else {
+ 			line, err = r.readLine(ctx, raw)
+ 		}
+@@ -1037,7 +1045,7 @@
+ 
+ 	stopc := make(chan struct{})
+ 	stop := context.AfterFunc(ctx, func() {
+-		r.stdin.SetReadDeadline(time.Now())
++		setReadDeadline(r.stdin, time.Now())
+ 		close(stopc)
+ 	})
+ 	defer func() {
+@@ -1045,7 +1053,7 @@
+ 			// The AfterFunc was started.
+ 			// Wait for it to complete, and reset the file's deadline.
+ 			<-stopc
+-			r.stdin.SetReadDeadline(time.Time{})
++			setReadDeadline(r.stdin, time.Time{})
+ 		}
+ 	}()
+ 	for {
+diff -ruN a/mvdan-sh/interp/limits_hardness.go b/mvdan-sh/interp/limits_hardness.go
+--- a/mvdan-sh/interp/limits_hardness.go
++++ b/mvdan-sh/interp/limits_hardness.go
+@@ -0,0 +1,150 @@
++// Added by hardness: bounds on what a script can make the interpreter hold in
++// memory. Upstream has none, since a real shell leaves that to the system.
++
++package interp
++
++import (
++	"errors"
++	"fmt"
++	"io"
++
++	"github.com/bornholm/hardness/third_party/mvdan-sh/expand"
++)
++
++// limits bounds what one script can make the runner hold. A zero field means
++// no bound.
++type limits struct {
++	// valueBytes bounds the size of one variable, array included, and the
++	// output of one command substitution.
++	valueBytes int
++	// words bounds the words of one brace expansion and the length of an
++	// indexed array.
++	words int
++	// depth bounds how deep calls of functions, eval and source nest.
++	depth int
++}
++
++// Limits bounds the memory a script can take: valueBytes for one variable or
++// one command substitution, words for one brace expansion or one indexed
++// array, depth for nested calls of functions, eval and source. A script that goes over one of them
++// stops with an error. Zero means no bound.
++func Limits(valueBytes, words, depth int) RunnerOption {
++	return func(r *Runner) error {
++		r.limits = limits{valueBytes: valueBytes, words: words, depth: depth}
++		return nil
++	}
++}
++
++// LimitError is the error of a script stopped by one of the [Limits].
++type LimitError struct {
++	What  string
++	Limit int
++	Unit  string
++}
++
++func (e LimitError) Error() string {
++	return fmt.Sprintf("%s over the limit of %d %s", e.What, e.Limit, e.Unit)
++}
++
++func varSize(vr expand.Variable) int {
++	size := len(vr.Str)
++	for _, s := range vr.List {
++		size += len(s) + 16
++	}
++	for k, s := range vr.Map {
++		size += len(k) + len(s) + 32
++	}
++	return size
++}
++
++// valueTooLarge stops the script when vr is over the limit on values.
++func (r *Runner) valueTooLarge(name string, vr expand.Variable) bool {
++	if r.limits.valueBytes <= 0 || varSize(vr) <= r.limits.valueBytes {
++		return false
++	}
++	r.exit.fatal(LimitError{What: "variable " + name, Limit: r.limits.valueBytes, Unit: "bytes"})
++	return true
++}
++
++// indexTooLarge stops the script when index is over the limit on words.
++func (r *Runner) indexTooLarge(name string, index int) bool {
++	if r.limits.words <= 0 || index < r.limits.words {
++		return false
++	}
++	r.exit.fatal(LimitError{What: "array " + name, Limit: r.limits.words, Unit: "elements"})
++	return true
++}
++
++// tooDeep stops the script when calls of functions, eval and source nest over
++// the limit.
++func (r *Runner) tooDeep(name string) bool {
++	if r.limits.depth <= 0 || r.funcDepth < r.limits.depth {
++		return false
++	}
++	r.exit.fatal(LimitError{What: "calls of " + name, Limit: r.limits.depth, Unit: "nested calls"})
++	return true
++}
++
++// FuncDepth tells how deep the calls of functions, eval and source are nested
++// around the command being run.
++func (hc HandlerContext) FuncDepth() int {
++	return hc.runner.funcDepth
++}
++
++// substWriter fails once a command substitution has printed more than the
++// limit on values.
++type substWriter struct {
++	w     io.Writer
++	left  int
++	limit int
++	over  bool
++}
++
++func (r *Runner) limitSubst(w io.Writer) *substWriter {
++	return &substWriter{w: w, left: r.limits.valueBytes, limit: r.limits.valueBytes}
++}
++
++func (s *substWriter) Write(p []byte) (int, error) {
++	if s.limit > 0 {
++		if len(p) > s.left {
++			s.over = true
++			return 0, s.err()
++		}
++		s.left -= len(p)
++	}
++	return s.w.Write(p)
++}
++
++func (s *substWriter) err() error {
++	return LimitError{What: "command substitution", Limit: s.limit, Unit: "bytes"}
++}
++
++func isLimitError(err error) bool {
++	return errors.As(err, &LimitError{}) || errors.As(err, &expand.BraceLimitError{})
++}
++
++// PanicError is the fatal error of a script whose left side of a pipe
++// panicked, in the interpreter or in a command.
++type PanicError struct {
++	Value any
++}
++
++func (e PanicError) Error() string {
++	return fmt.Sprintf("internal error: %v", e.Value)
++}
++
++// EndScript forgets what upstream keeps from one Run to the next and that
++// belongs to one script: the EXIT and ERR traps, and the options changed
++// with set, among which -n would leave a runner that runs nothing.
++func (r *Runner) EndScript() {
++	r.callbackExit, r.callbackErr = "", ""
++	r.opts = r.origOpts
++}
++
++// redirErr prints and returns the error of a redirection the interpreter does
++// not support.
++func (r *Runner) redirErr(format string, a ...any) error {
++	err := fmt.Errorf(format, a...)
++	r.errf("%v\n", err)
++	return err
++}
+diff -ruN a/mvdan-sh/interp/os_notunix.go b/mvdan-sh/interp/os_notunix.go
+--- a/mvdan-sh/interp/os_notunix.go
++++ b/mvdan-sh/interp/os_notunix.go
+@@ -1,57 +0,0 @@
+-// Copyright (c) 2017, Andrey Nering <andrey.nering@gmail.com>
+-// See LICENSE for licensing information
+-
+-//go:build !unix
+-
+-package interp
+-
+-import (
+-	"context"
+-	"fmt"
+-
+-	"github.com/bornholm/hardness/third_party/mvdan-sh/syntax"
+-)
+-
+-func mkfifo(path string, mode uint32) error {
+-	return fmt.Errorf("unsupported")
+-}
+-
+-// access attempts to emulate [unix.Access] on Windows.
+-// Windows seems to have a different system of permissions than Unix,
+-// so for now just rely on what [io/fs.FileInfo] gives us.
+-func (r *Runner) access(ctx context.Context, path string, mode uint32) error {
+-	info, err := r.lstat(ctx, path)
+-	if err != nil {
+-		return err
+-	}
+-	m := info.Mode()
+-	switch mode {
+-	case access_R_OK:
+-		if m&0o400 == 0 {
+-			return fmt.Errorf("file is not readable")
+-		}
+-	case access_W_OK:
+-		if m&0o200 == 0 {
+-			return fmt.Errorf("file is not writable")
+-		}
+-	case access_X_OK:
+-		if m&0o100 == 0 {
+-			return fmt.Errorf("file is not executable")
+-		}
+-	}
+-	return nil
+-}
+-
+-// unTestOwnOrGrp panics. Under Unix, it implements the -O and -G unary tests,
+-// but under Windows, it's unclear how to implement those tests, since Windows
+-// doesn't have the concept of a file owner, just ACLs, and it's unclear how
+-// to map the one to the other.
+-func (r *Runner) unTestOwnOrGrp(ctx context.Context, op syntax.UnTestOperator, x string) bool {
+-	panic(fmt.Sprintf("unhandled unary test op: %v", op))
+-}
+-
+-// waitStatus is a no-op on plan9 and windows.
+-type waitStatus struct{}
+-
+-func (waitStatus) Signaled() bool { return false }
+-func (waitStatus) Signal() int    { return 0 }
+diff -ruN a/mvdan-sh/interp/os_unix.go b/mvdan-sh/interp/os_unix.go
+--- a/mvdan-sh/interp/os_unix.go
++++ b/mvdan-sh/interp/os_unix.go
+@@ -1,48 +0,0 @@
+-// Copyright (c) 2017, Andrey Nering <andrey.nering@gmail.com>
+-// See LICENSE for licensing information
+-
+-//go:build unix
+-
+-package interp
+-
+-import (
+-	"context"
+-	"os/user"
+-	"strconv"
+-	"syscall"
+-
+-	"golang.org/x/sys/unix"
+-	"github.com/bornholm/hardness/third_party/mvdan-sh/syntax"
+-)
+-
+-func mkfifo(path string, mode uint32) error {
+-	return unix.Mkfifo(path, mode)
+-}
+-
+-// access is similar to checking the permission bits from [io/fs.FileInfo],
+-// but it also takes into account the current user's role.
+-func (r *Runner) access(ctx context.Context, path string, mode uint32) error {
+-	// TODO(v4): "access" may need to become part of a handler, like "open" or "stat".
+-	return unix.Access(path, mode)
+-}
+-
+-// unTestOwnOrGrp implements the -O and -G unary tests. If the file does not
+-// exist, or the current user cannot be retrieved, returns false.
+-func (r *Runner) unTestOwnOrGrp(ctx context.Context, op syntax.UnTestOperator, x string) bool {
+-	info, err := r.stat(ctx, x)
+-	if err != nil {
+-		return false
+-	}
+-	u, err := user.Current()
+-	if err != nil {
+-		return false
+-	}
+-	if op == syntax.TsUsrOwn {
+-		uid, _ := strconv.Atoi(u.Uid)
+-		return uint32(uid) == info.Sys().(*syscall.Stat_t).Uid
+-	}
+-	gid, _ := strconv.Atoi(u.Gid)
+-	return uint32(gid) == info.Sys().(*syscall.Stat_t).Gid
+-}
+-
+-type waitStatus = syscall.WaitStatus
+diff -ruN a/mvdan-sh/interp/os_virtual.go b/mvdan-sh/interp/os_virtual.go
+--- a/mvdan-sh/interp/os_virtual.go
++++ b/mvdan-sh/interp/os_virtual.go
+@@ -0,0 +1,55 @@
++// Copyright (c) 2017, Andrey Nering <andrey.nering@gmail.com>
++// See LICENSE for licensing information
++
++package interp
++
++import (
++	"context"
++	"fmt"
++
++	"github.com/bornholm/hardness/third_party/mvdan-sh/syntax"
++)
++
++func mkfifo(path string, mode uint32) error {
++	return fmt.Errorf("unsupported")
++}
++
++// access attempts to emulate [unix.Access] on Windows.
++// Windows seems to have a different system of permissions than Unix,
++// so for now just rely on what [io/fs.FileInfo] gives us.
++func (r *Runner) access(ctx context.Context, path string, mode uint32) error {
++	info, err := r.lstat(ctx, path)
++	if err != nil {
++		return err
++	}
++	m := info.Mode()
++	switch mode {
++	case access_R_OK:
++		if m&0o400 == 0 {
++			return fmt.Errorf("file is not readable")
++		}
++	case access_W_OK:
++		if m&0o200 == 0 {
++			return fmt.Errorf("file is not writable")
++		}
++	case access_X_OK:
++		if m&0o100 == 0 {
++			return fmt.Errorf("file is not executable")
++		}
++	}
++	return nil
++}
++
++// unTestOwnOrGrp panics. Under Unix, it implements the -O and -G unary tests,
++// but under Windows, it's unclear how to implement those tests, since Windows
++// doesn't have the concept of a file owner, just ACLs, and it's unclear how
++// to map the one to the other.
++func (r *Runner) unTestOwnOrGrp(ctx context.Context, op syntax.UnTestOperator, x string) bool {
++	panic(fmt.Sprintf("unhandled unary test op: %v", op))
++}
++
++// waitStatus is a no-op on plan9 and windows.
++type waitStatus struct{}
++
++func (waitStatus) Signaled() bool { return false }
++func (waitStatus) Signal() int    { return 0 }
+diff -ruN a/mvdan-sh/interp/runner.go b/mvdan-sh/interp/runner.go
+--- a/mvdan-sh/interp/runner.go
++++ b/mvdan-sh/interp/runner.go
+@@ -44,8 +44,10 @@
+ func (r *Runner) fillExpandConfig(ctx context.Context) {
+ 	r.ectx = ctx
+ 	r.ecfg = &expand.Config{
+-		Env: expandEnv{r},
+-		CmdSubst: func(w io.Writer, cs *syntax.CmdSubst) error {
++		Env:           expandEnv{r},
++		MaxBraceWords: r.limits.words,
++		CmdSubst: func(out io.Writer, cs *syntax.CmdSubst) error {
++			w := r.limitSubst(out)
+ 			switch len(cs.Stmts) {
+ 			case 0: // nothing to do
+ 				return nil
+@@ -71,6 +73,9 @@
+ 			if r2.exit.fatalExit {
+ 				return r2.exit.err // surface fatal errors immediately
+ 			}
++			if w.over {
++				return w.err()
++			}
+ 			return nil
+ 		},
+ 		ProcSubst: func(ps *syntax.ProcSubst) (string, error) {
+@@ -190,6 +195,10 @@
+ 	if err == nil {
+ 		return
+ 	}
++	if isLimitError(err) {
++		r.exit.fatal(err) // added by hardness: the script stops there
++		return
++	}
+ 	errMsg := err.Error()
+ 	fmt.Fprintln(r.stderr, errMsg)
+ 	switch {
+@@ -475,7 +484,7 @@
+ 				r.stmt(ctx, cm.Y)
+ 			}
+ 		case syntax.Pipe, syntax.PipeAll:
+-			pr, pw, err := os.Pipe()
++			pr, pw, err := newPipe()
+ 			if err != nil {
+ 				r.exit.fatal(err) // not being able to create a pipe is rare but critical
+ 				return
+@@ -490,9 +499,16 @@
+ 			r.stdin = pr
+ 			var wg sync.WaitGroup
+ 			wg.Go(func() {
++				// hardness: a panic on this goroutine would end the
++				// process, out of reach of whoever called Run.
++				defer func() {
++					if p := recover(); p != nil {
++						r2.exit.fatal(PanicError{Value: p})
++					}
++					pw.Close()
++				}()
+ 				r2.stmt(ctx, cm.X)
+ 				r2.exit.exiting = false // subshells don't exit the parent shell
+-				pw.Close()
+ 			})
+ 			r.stmt(ctx, cm.Y)
+ 			pr.Close()
+@@ -885,8 +901,8 @@
+ 	}
+ }
+ 
+-func (r *Runner) hdocReader(rd *syntax.Redirect) (*os.File, error) {
+-	pr, pw, err := os.Pipe()
++func (r *Runner) hdocReader(rd *syntax.Redirect) (io.ReadCloser, error) {
++	pr, pw, err := newPipe()
+ 	if err != nil {
+ 		return nil, err
+ 	}
+@@ -897,7 +913,7 @@
+ 	if rd.Op != syntax.DashHdoc {
+ 		hdoc := r.document(rd.Hdoc)
+ 		go func() {
+-			pw.WriteString(hdoc)
++			io.WriteString(pw, hdoc)
+ 			pw.Close()
+ 		}()
+ 		return pr, nil
+@@ -957,13 +973,14 @@
+ 		case "2":
+ 			orig = &r.stderr
+ 		default:
+-			panic(fmt.Sprintf("unsupported redirect fd: %v", rd.N.Value))
++			// hardness: an error, where upstream panics.
++			return nil, r.redirErr("unsupported redirect fd: %v", rd.N.Value)
+ 		}
+ 	}
+ 	arg := r.literal(rd.Word)
+ 	switch rd.Op {
+ 	case syntax.WordHdoc:
+-		pr, pw, err := os.Pipe()
++		pr, pw, err := newPipe()
+ 		if err != nil {
+ 			return nil, err
+ 		}
+@@ -971,8 +988,8 @@
+ 		// We write to the pipe in a new goroutine,
+ 		// as pipe writes may block once the buffer gets full.
+ 		go func() {
+-			pw.WriteString(arg)
+-			pw.WriteString("\n")
++			io.WriteString(pw, arg)
++			io.WriteString(pw, "\n")
+ 			pw.Close()
+ 		}()
+ 		return pr, nil
+@@ -985,7 +1002,8 @@
+ 		case "-":
+ 			*orig = io.Discard // closing the output writer
+ 		default:
+-			panic(fmt.Sprintf("unhandled %v arg: %q", rd.Op, arg))
++			// hardness: an error, where upstream panics.
++			return nil, r.redirErr("unsupported redirect %v%s", rd.Op, arg)
+ 		}
+ 		return nil, nil
+ 	case syntax.RdrIn, syntax.RdrOut, syntax.AppOut,
+@@ -996,7 +1014,8 @@
+ 		case "-":
+ 			r.stdin = nil // closing the input file
+ 		default:
+-			panic(fmt.Sprintf("unhandled %v arg: %q", rd.Op, arg))
++			// hardness: an error, where upstream panics.
++			return nil, r.redirErr("unsupported redirect %v%s", rd.Op, arg)
+ 		}
+ 		return nil, nil
+ 	default:
+@@ -1064,6 +1083,11 @@
+ 	}
+ 	name := args[0]
+ 	if body := r.Funcs[name]; body != nil {
++		if r.tooDeep(name) {
++			return
++		}
++		r.funcDepth++
++		defer func() { r.funcDepth-- }()
+ 		// stack them to support nested func calls
+ 		oldParams := r.Params
+ 		r.Params = args[1:]
+diff -ruN a/mvdan-sh/interp/stdio_hardness.go b/mvdan-sh/interp/stdio_hardness.go
+--- a/mvdan-sh/interp/stdio_hardness.go
++++ b/mvdan-sh/interp/stdio_hardness.go
+@@ -0,0 +1,28 @@
++// leash2 additions: in-memory pipes and host-independent helpers, so that the
++// interpreter runs on targets without os.Pipe (wasip1, js, TinyGo).
++
++package interp
++
++import (
++	"io"
++	"io/fs"
++	"time"
++)
++
++func newPipe() (*io.PipeReader, *io.PipeWriter, error) {
++	pr, pw := io.Pipe()
++	return pr, pw, nil
++}
++
++func setReadDeadline(r io.Reader, t time.Time) {
++	if d, ok := r.(interface{ SetReadDeadline(time.Time) error }); ok {
++		d.SetReadDeadline(t)
++	}
++}
++
++// sameFile reports whether two infos describe the same file. Virtual
++// filesystems can expose an identity through Sys().
++func sameFile(a, b fs.FileInfo) bool {
++	sa, sb := a.Sys(), b.Sys()
++	return sa != nil && sa == sb
++}
+diff -ruN a/mvdan-sh/interp/test.go b/mvdan-sh/interp/test.go
+--- a/mvdan-sh/interp/test.go
++++ b/mvdan-sh/interp/test.go
+@@ -9,8 +9,6 @@
+ 	"os"
+ 	"regexp"
+ 
+-	"golang.org/x/term"
+-
+ 	"github.com/bornholm/hardness/third_party/mvdan-sh/expand"
+ 	"github.com/bornholm/hardness/third_party/mvdan-sh/syntax"
+ )
+@@ -97,7 +95,7 @@
+ 		if err1 != nil || err2 != nil {
+ 			return false
+ 		}
+-		return os.SameFile(info1, info2)
++		return sameFile(info1, info2)
+ 	case syntax.TsEql:
+ 		return atoi(x) == atoi(y)
+ 	case syntax.TsNeq:
+@@ -187,12 +185,7 @@
+ 		case 2:
+ 			f = r.stderr
+ 		}
+-		if f, ok := f.(interface{ Fd() uintptr }); ok {
+-			// Support [os.File.Fd] methods such as the one on [*os.File].
+-			return term.IsTerminal(int(f.Fd()))
+-		}
+-		// TODO: allow term.IsTerminal here too if running in the
+-		// "single process" mode.
++		_ = f // leash2: never a terminal
+ 		return false
+ 	case syntax.TsEmpStr:
+ 		return x == ""
+diff -ruN a/mvdan-sh/interp/vars.go b/mvdan-sh/interp/vars.go
+--- a/mvdan-sh/interp/vars.go
++++ b/mvdan-sh/interp/vars.go
+@@ -224,6 +224,9 @@
+ }
+ 
+ func (r *Runner) setVar(name string, vr expand.Variable) {
++	if r.valueTooLarge(name, vr) {
++		return
++	}
+ 	if r.opts[optAllExport] {
+ 		vr.Exported = true
+ 	}
+@@ -290,6 +293,9 @@
+ 		return
+ 	}
+ 	k := r.arithm(index)
++	if r.indexTooLarge(name, k) {
++		return
++	}
+ 	for len(list) < k+1 {
+ 		list = append(list, "")
+ 	}
