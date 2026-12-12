@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"path"
 	"regexp"
 	"sort"
 	"strconv"
@@ -14,7 +13,6 @@ import (
 	"unicode/utf8"
 
 	"github.com/bornholm/hardness/shell"
-	"github.com/bornholm/hardness/vfs"
 )
 
 // eachLine calls fn for every line of r, without its line terminator.
@@ -24,10 +22,22 @@ func eachLine(r io.Reader, fn func(line string) error) error {
 
 // eachRawLine calls fn for every line of r, with its terminator apart: "\n",
 // or "" for a last line that has none.
+//
+// A line longer than MaxLineBytes is an error: the commands that work line by
+// line hold one line in memory, and an input without line ends is one line.
 func eachRawLine(r io.Reader, fn func(line, end string) error) error {
 	br := bufio.NewReader(r)
 	for {
-		raw, err := br.ReadString('\n')
+		var raw string
+		chunk, err := br.ReadSlice('\n')
+		for err == bufio.ErrBufferFull {
+			if len(raw)+len(chunk) > MaxLineBytes {
+				return fmt.Errorf("a line is longer than %d MiB", MaxLineBytes>>20)
+			}
+			raw += string(chunk)
+			chunk, err = br.ReadSlice('\n')
+		}
+		raw += string(chunk)
 		if len(raw) > 0 {
 			line := strings.TrimSuffix(raw, "\n")
 			if ferr := fn(line, raw[len(line):]); ferr != nil {
@@ -43,23 +53,34 @@ func eachRawLine(r io.Reader, fn func(line, end string) error) error {
 	}
 }
 
-// MaxSortBytes bounds the memory sort gives to its input. The quota of the
-// filesystem bounds files, but a pipe can carry more than any file.
-const MaxSortBytes = 64 << 20
+// DefaultMaxSortBytes is the memory sort and tail give to the lines they
+// keep when Options.MaxSortBytes is zero. The quota of the filesystem bounds
+// files, but a pipe can carry more than any file.
+const DefaultMaxSortBytes = 64 << 20
+
+// MaxLineBytes bounds one line of the commands that read line by line.
+const MaxLineBytes = 16 << 20
 
 // lineOverhead is what a line costs besides its bytes: its string header and
 // what the allocator rounds up. Measured at about 70 bytes for short lines in
 // the WebAssembly build.
 const lineOverhead = 64
 
-// readLines reads every line of the inputs in memory, up to MaxSortBytes.
-func readLines(c *shell.Call, names []string) ([]string, int) {
+func errTooLarge(max int) error {
+	if max < 1<<20 {
+		return fmt.Errorf("the input needs more than %d bytes of memory", max)
+	}
+	return fmt.Errorf("the input needs more than %d MiB of memory", max>>20)
+}
+
+// readLines reads every line of the inputs in memory, up to max bytes.
+func readLines(c *shell.Call, names []string, max int) ([]string, int) {
 	var lines []string
 	size := 0
 	code := eachInput(c, names, func(name string, r io.Reader) error {
 		return eachLine(r, func(line string) error {
-			if size += len(line) + lineOverhead; size > MaxSortBytes {
-				return fmt.Errorf("the input needs more than %d MiB of memory", MaxSortBytes>>20)
+			if size += len(line) + lineOverhead; size > max {
+				return errTooLarge(max)
 			}
 			lines = append(lines, line)
 			return nil
@@ -68,44 +89,84 @@ func readLines(c *shell.Call, names []string) ([]string, int) {
 	return lines, code
 }
 
-// lineCount reads the -n value of head and tail, including the "-5" shorthand.
-func lineCount(c *shell.Call) (n int, rest []string, ok bool) {
-	args := c.Args[1:]
-	if len(args) > 0 && len(args[0]) > 1 && args[0][0] == '-' && strings.Trim(args[0][1:], "0123456789") == "" {
-		n, _ = strconv.Atoi(args[0][1:])
-		return n, args[1:], true
-	}
-	f, err := parseFlags(args, "n:")
-	if err != nil {
-		c.Errorf("%v", err)
-		return 0, nil, false
-	}
-	n = 10
-	if f.has('n') {
-		if n, err = strconv.Atoi(f.values['n']); err != nil || n < 0 {
-			c.Errorf("invalid number of lines: '%s'", f.values['n'])
-			return 0, nil, false
-		}
-	}
-	return n, f.rest, true
+// extent is how much head and tail print: a number of lines or of bytes,
+// counted from the start of the input when fromStart is set (tail -n +3).
+type extent struct {
+	n         int
+	bytes     bool
+	fromStart bool
 }
 
-func head(ctx context.Context, c *shell.Call) int {
-	n, names, ok := lineCount(c)
-	if !ok {
-		return 2
+// parseExtent reads the -n and -c values of head and tail, including the "-5"
+// shorthand.
+func parseExtent(c *shell.Call, plus bool) (e extent, rest []string, ok bool) {
+	args := c.Args[1:]
+	if len(args) > 0 && len(args[0]) > 1 && args[0][0] == '-' && strings.Trim(args[0][1:], "0123456789") == "" {
+		e.n, _ = strconv.Atoi(args[0][1:])
+		return e, args[1:], true
 	}
+	f, err := parseFlags(args, "n:c:")
+	if err != nil {
+		c.Errorf("%v", err)
+		return e, nil, false
+	}
+	e.n = 10
+	value, isSet := f.values['n'], f.has('n')
+	if f.has('c') {
+		value, isSet, e.bytes = f.values['c'], true, true
+	}
+	if isSet {
+		if plus && strings.HasPrefix(value, "+") {
+			e.fromStart, value = true, value[1:]
+		}
+		if e.n, err = strconv.Atoi(value); err != nil || e.n < 0 {
+			what := "lines"
+			if e.bytes {
+				what = "bytes"
+			}
+			c.Errorf("invalid number of %s: '%s'", what, value)
+			return e, nil, false
+		}
+	}
+	return e, f.rest, true
+}
+
+// header prints the "==> name <==" line of head and tail, when they are given
+// several files.
+func header(c *shell.Call, names []string, name string, first *bool) {
+	if len(names) < 2 {
+		return
+	}
+	if !*first {
+		fmt.Fprintln(c.Stdout)
+	}
+	*first = false
+	fmt.Fprintf(c.Stdout, "==> %s <==\n", name)
+}
+
+// head supports -n N, -c N and -N.
+func head(ctx context.Context, c *shell.Call) int {
+	e, names, ok := parseExtent(c, false)
+	if !ok {
+		return 1
+	}
+	first := true
 	return eachInput(c, names, func(name string, r io.Reader) error {
-		if len(names) > 1 {
-			fmt.Fprintf(c.Stdout, "==> %s <==\n", name)
+		header(c, names, name, &first)
+		if e.bytes {
+			_, err := io.CopyN(c.Stdout, r, int64(e.n))
+			if err == io.EOF {
+				return nil
+			}
+			return err
 		}
 		count := 0
-		err := eachLine(r, func(line string) error {
-			if count >= n {
+		err := eachRawLine(r, func(line, end string) error {
+			if count >= e.n {
 				return errStop
 			}
 			count++
-			_, err := fmt.Fprintln(c.Stdout, line)
+			_, err := io.WriteString(c.Stdout, line+end)
 			return err
 		})
 		if err == errStop {
@@ -115,30 +176,88 @@ func head(ctx context.Context, c *shell.Call) int {
 	})
 }
 
-func tail(ctx context.Context, c *shell.Call) int {
-	n, names, ok := lineCount(c)
+// tail supports -n N, -n +N, -c N, -c +N and -N.
+func (o Options) tail(ctx context.Context, c *shell.Call) int {
+	e, names, ok := parseExtent(c, true)
 	if !ok {
-		return 2
+		return 1
 	}
+	first := true
 	return eachInput(c, names, func(name string, r io.Reader) error {
-		if len(names) > 1 {
-			fmt.Fprintf(c.Stdout, "==> %s <==\n", name)
+		header(c, names, name, &first)
+		switch {
+		case e.bytes && e.fromStart:
+			if _, err := io.CopyN(io.Discard, r, int64(max(e.n-1, 0))); err != nil {
+				if err == io.EOF {
+					return nil
+				}
+				return err
+			}
+			_, err := io.Copy(c.Stdout, r)
+			return err
+		case e.bytes:
+			return o.tailBytes(c, r, e.n)
+		case e.fromStart:
+			lineNo := 0
+			return eachRawLine(r, func(line, end string) error {
+				if lineNo++; lineNo < e.n {
+					return nil
+				}
+				_, err := io.WriteString(c.Stdout, line+end)
+				return err
+			})
 		}
+		// The last n lines, which can be as many as the input has.
 		var lines []string
-		if err := eachLine(r, func(line string) error {
-			lines = append(lines, line)
-			if len(lines) > n {
+		size := 0
+		if err := eachRawLine(r, func(line, end string) error {
+			lines = append(lines, line+end)
+			size += len(line) + lineOverhead
+			if len(lines) > e.n {
+				size -= len(lines[0]) + lineOverhead
 				lines = lines[1:]
+			}
+			if size > o.MaxSortBytes {
+				return errTooLarge(o.MaxSortBytes)
 			}
 			return nil
 		}); err != nil {
 			return err
 		}
 		for _, line := range lines {
-			fmt.Fprintln(c.Stdout, line)
+			if _, err := io.WriteString(c.Stdout, line); err != nil {
+				return err
+			}
 		}
 		return nil
 	})
+}
+
+// tailBytes prints the last n bytes of r.
+func (o Options) tailBytes(c *shell.Call, r io.Reader, n int) error {
+	if n > o.MaxSortBytes {
+		return errTooLarge(o.MaxSortBytes)
+	}
+	var kept []byte
+	chunk := make([]byte, 32<<10)
+	for {
+		read, err := r.Read(chunk)
+		kept = append(kept, chunk[:read]...)
+		if len(kept) > 2*n+len(chunk) {
+			kept = append(kept[:0], kept[len(kept)-n:]...)
+		}
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return err
+		}
+	}
+	if len(kept) > n {
+		kept = kept[len(kept)-n:]
+	}
+	_, err := c.Stdout.Write(kept)
+	return err
 }
 
 func wc(ctx context.Context, c *shell.Call) int {
@@ -211,10 +330,11 @@ func count(r io.Reader) (lines, words, size int, err error) {
 	}
 }
 
-// grep supports -i -v -n -c -l -r -q -F -E and -e PATTERN. Patterns use Go
-// regular expression syntax, which is close to grep -E.
+// grep supports -i -v -n -c -l -r -q -w -x -o -h -H -s -F -E, -e PATTERN and
+// the context options -A N, -B N and -C N. Patterns are POSIX ones, basic
+// unless -E is given, without backreferences.
 func grep(ctx context.Context, c *shell.Call) int {
-	f, err := parseFlags(c.Args[1:], "ivnclrRqFEe:")
+	f, err := parseFlags(c.Args[1:], "ivnclrRqFEe:wxohHsA:B:C:")
 	if err != nil {
 		c.Errorf("%v", err)
 		return 2
@@ -222,36 +342,87 @@ func grep(ctx context.Context, c *shell.Call) int {
 	pattern, names := f.values['e'], f.rest
 	if !f.has('e') {
 		if len(names) == 0 {
-			c.Errorf("usage: grep [-ivnclrqFE] PATTERN [FILE...]")
+			c.Errorf("usage: grep [-ivnclrqwxohFE] [-A N] [-B N] [-C N] PATTERN [FILE...]")
 			return 2
 		}
 		pattern, names = names[0], names[1:]
 	}
-	if f.has('F') {
-		pattern = regexp.QuoteMeta(pattern)
+	expr := regexp.QuoteMeta(pattern)
+	if !f.has('F') {
+		expr = posixToGo(pattern, f.has('E'))
+	}
+	switch {
+	case f.has('x'):
+		expr = "^(?:" + expr + ")$"
+	case f.has('w'):
+		expr = `\b(?:` + expr + `)\b`
 	}
 	if f.has('i') {
-		pattern = "(?i)" + pattern
+		expr = "(?i)" + expr
 	}
-	re, err := regexp.Compile(pattern)
+	re, err := regexp.Compile(expr)
 	if err != nil {
 		c.Errorf("invalid pattern: %v", err)
 		return 2
 	}
+	before, after := 0, 0
+	for flag, target := range map[byte][]*int{'A': {&after}, 'B': {&before}, 'C': {&before, &after}} {
+		if !f.has(flag) {
+			continue
+		}
+		n, err := strconv.Atoi(f.values[flag])
+		if err != nil || n < 0 {
+			c.Errorf("invalid context length: '%s'", f.values[flag])
+			return 2
+		}
+		for _, t := range target {
+			*t = max(*t, n)
+		}
+	}
+	context := before > 0 || after > 0
 	recursive := f.has('r') || f.has('R')
 	if recursive {
 		if len(names) == 0 {
-			names = []string{"."}
+			names = []string{""}
 		}
 		names = expandDirs(c, names)
 	}
-	showName := len(names) > 1 || recursive
-	matched := false
+	showName := (len(names) > 1 || recursive || f.has('H')) && !f.has('h')
+	matched, printed := false, false
 	code := eachInput(c, names, func(name string, r io.Reader) error {
 		count, lineNo := 0, 0
+		// Lines kept in case a match follows, and how many are still to
+		// print after the last match.
+		type kept struct {
+			no   int
+			text string
+		}
+		var ring []kept
+		afterLeft, lastPrinted := 0, 0
+		print := func(no int, text string, sep string) error {
+			prefix := ""
+			if showName {
+				prefix = name + sep
+			}
+			if f.has('n') {
+				prefix += strconv.Itoa(no) + sep
+			}
+			lastPrinted, printed = no, true
+			_, err := fmt.Fprintln(c.Stdout, prefix+text)
+			return err
+		}
 		err := eachLine(r, func(line string) error {
 			lineNo++
 			if re.MatchString(line) == f.has('v') {
+				switch {
+				case afterLeft > 0:
+					afterLeft--
+					return print(lineNo, line, "-")
+				case before > 0:
+					if ring = append(ring, kept{lineNo, line}); len(ring) > before {
+						ring = ring[1:]
+					}
+				}
 				return nil
 			}
 			count++
@@ -262,15 +433,36 @@ func grep(ctx context.Context, c *shell.Call) int {
 			if f.has('c') {
 				return nil
 			}
-			prefix := ""
-			if showName {
-				prefix = name + ":"
+			if f.has('o') {
+				for _, found := range re.FindAllString(line, -1) {
+					if found == "" || f.has('v') {
+						continue
+					}
+					if err := print(lineNo, found, ":"); err != nil {
+						return err
+					}
+				}
+				return nil
 			}
-			if f.has('n') {
-				prefix += strconv.Itoa(lineNo) + ":"
+			if context {
+				start := lineNo
+				if len(ring) > 0 {
+					start = ring[0].no
+				}
+				// A gap since what was printed last, in this file or another.
+				if printed && (lastPrinted == 0 || start > lastPrinted+1) {
+					if _, err := fmt.Fprintln(c.Stdout, "--"); err != nil {
+						return err
+					}
+				}
+				for _, k := range ring {
+					if err := print(k.no, k.text, "-"); err != nil {
+						return err
+					}
+				}
+				ring, afterLeft = ring[:0], after
 			}
-			_, err := fmt.Fprintln(c.Stdout, prefix+line)
-			return err
+			return print(lineNo, line, ":")
 		})
 		if err != nil && err != errNextFile {
 			return err
@@ -298,13 +490,12 @@ func grep(ctx context.Context, c *shell.Call) int {
 		return 0
 	case code != 0:
 		return 2
-	case !matched:
-		return 1
+	case matched:
+		return 0
 	}
-	return 0
+	return 1
 }
 
-// errNextFile ends the reading of one input of grep.
 var errNextFile = errors.New("next file")
 
 // expandDirs replaces each directory with the files below it.
@@ -312,14 +503,27 @@ func expandDirs(c *shell.Call, names []string) []string {
 	var files []string
 	var walk func(display string)
 	walk = func(display string) {
-		info, err := c.FS.Stat(c.Path(display))
+		target := display
+		if target == "" {
+			target = "."
+		}
+		info, err := c.FS.Stat(c.Path(target))
 		if err != nil || !info.IsDir() {
 			files = append(files, display)
 			return
 		}
-		entries, _ := c.FS.ReadDir(c.Path(display))
+		entries, _ := c.FS.ReadDir(c.Path(target))
 		for _, entry := range entries {
-			walk(path.Join(display, entry.Name()))
+			// The name is shown as grep builds it: "./d/f" for ".", and
+			// "d/f" when no directory was named.
+			switch {
+			case display == "":
+				walk(entry.Name())
+			case strings.HasSuffix(display, "/"):
+				walk(display + entry.Name())
+			default:
+				walk(display + "/" + entry.Name())
+			}
 		}
 	}
 	for _, name := range names {
@@ -328,13 +532,13 @@ func expandDirs(c *shell.Call, names []string) []string {
 	return files
 }
 
-func sortCmd(ctx context.Context, c *shell.Call) int {
+func (o Options) sort(ctx context.Context, c *shell.Call) int {
 	f, err := parseFlags(c.Args[1:], "rnu")
 	if err != nil {
 		c.Errorf("%v", err)
 		return 2
 	}
-	lines, code := readLines(c, f.rest)
+	lines, code := readLines(c, f.rest, o.MaxSortBytes)
 	if code != 0 {
 		// A sorted part of the input would pass for the whole.
 		return 2
@@ -362,18 +566,23 @@ func sortCmd(ctx context.Context, c *shell.Call) int {
 	return code
 }
 
+// uniq supports -c, -d, -u and -i.
 func uniq(ctx context.Context, c *shell.Call) int {
-	f, err := parseFlags(c.Args[1:], "cd")
+	f, err := parseFlags(c.Args[1:], "cdui")
 	if err != nil {
 		c.Errorf("%v", err)
-		return 2
+		return 1
+	}
+	same := func(a, b string) bool { return a == b }
+	if f.has('i') {
+		same = strings.EqualFold
 	}
 	// Only the current run of equal lines is kept in memory.
 	current, n := "", 0
 	flush := func() error {
 		var err error
 		switch {
-		case n == 0, f.has('d') && n < 2:
+		case n == 0, f.has('d') && n < 2, f.has('u') && n > 1:
 		case f.has('c'):
 			_, err = fmt.Fprintf(c.Stdout, "%7d %s\n", n, current)
 		default:
@@ -383,7 +592,7 @@ func uniq(ctx context.Context, c *shell.Call) int {
 	}
 	code := eachInput(c, f.rest, func(name string, r io.Reader) error {
 		return eachLine(r, func(line string) error {
-			if n > 0 && line == current {
+			if n > 0 && same(line, current) {
 				n++
 				return nil
 			}
@@ -392,69 +601,121 @@ func uniq(ctx context.Context, c *shell.Call) int {
 			return err
 		})
 	})
-	flush()
+	if flush() != nil {
+		return 1
+	}
 	return code
 }
 
-// cut supports -d DELIM -f LIST, where LIST is like 1,3-5.
-func cut(ctx context.Context, c *shell.Call) int {
-	f, err := parseFlags(c.Args[1:], "d:f:")
-	if err != nil || !f.has('f') {
-		c.Errorf("usage: cut -f LIST [-d DELIM] [FILE...]")
-		return 2
-	}
-	delim := "\t"
-	if f.has('d') {
-		delim = f.values['d']
-	}
-	type span struct{ from, to int }
+// span is one item of a cut list: a position, or a range of them.
+type span struct{ from, to int }
+
+// parseSpans reads a cut list such as 1,3-5,7-.
+func parseSpans(list string) ([]span, bool) {
 	var spans []span
-	for _, part := range strings.Split(f.values['f'], ",") {
+	for _, part := range strings.Split(list, ",") {
 		from, to, isRange := strings.Cut(part, "-")
 		s := span{1, 1 << 30}
+		var err error
 		if from != "" {
 			s.from, err = strconv.Atoi(from)
+		} else if !isRange || to == "" {
+			return nil, false
 		}
 		if err == nil && !isRange {
 			s.to = s.from
 		} else if err == nil && to != "" {
 			s.to, err = strconv.Atoi(to)
 		}
-		if err != nil || s.from < 1 {
-			c.Errorf("invalid field list '%s'", f.values['f'])
-			return 2
+		if err != nil || s.from < 1 || s.to < s.from {
+			return nil, false
 		}
 		spans = append(spans, s)
 	}
+	return spans, true
+}
+
+func inSpans(spans []span, pos int) bool {
+	for _, s := range spans {
+		if pos >= s.from && pos <= s.to {
+			return true
+		}
+	}
+	return false
+}
+
+// cut supports -f LIST with -d DELIM, and -c LIST or -b LIST, where LIST is
+// like 1,3-5. Positions come out in the order of the line, as cut does.
+func cut(ctx context.Context, c *shell.Call) int {
+	f, err := parseFlags(c.Args[1:], "d:f:c:b:")
+	if err != nil || !f.has('f') && !f.has('c') && !f.has('b') {
+		c.Errorf("usage: cut -f LIST [-d DELIM] [FILE...], or cut -c LIST [FILE...]")
+		return 1
+	}
+	delim := "\t"
+	if f.has('d') {
+		delim = f.values['d']
+	}
+	list := f.values['f']
+	if !f.has('f') {
+		if list = f.values['c']; f.has('b') {
+			list = f.values['b']
+		}
+	}
+	spans, ok := parseSpans(list)
+	if !ok {
+		c.Errorf("invalid list '%s'", list)
+		return 1
+	}
 	return eachInput(c, f.rest, func(name string, r io.Reader) error {
 		return eachLine(r, func(line string) error {
-			fields := strings.Split(line, delim)
-			if len(fields) == 1 {
-				_, err := fmt.Fprintln(c.Stdout, line)
-				return err
-			}
-			var out []string
-			for i, field := range fields {
-				for _, s := range spans {
-					if i+1 >= s.from && i+1 <= s.to {
-						out = append(out, field)
-						break
+			var out string
+			switch {
+			case f.has('f'):
+				fields := strings.Split(line, delim)
+				if len(fields) == 1 {
+					out = line
+					break
+				}
+				var kept []string
+				for i, field := range fields {
+					if inSpans(spans, i+1) {
+						kept = append(kept, field)
+					}
+				}
+				out = strings.Join(kept, delim)
+			case f.has('b'):
+				for i := 0; i < len(line); i++ {
+					if inSpans(spans, i+1) {
+						out += line[i : i+1]
+					}
+				}
+			default:
+				pos := 0
+				for _, r := range line {
+					if pos++; inSpans(spans, pos) {
+						out += string(r)
 					}
 				}
 			}
-			_, err := fmt.Fprintln(c.Stdout, strings.Join(out, delim))
+			_, err := fmt.Fprintln(c.Stdout, out)
 			return err
 		})
 	})
 }
 
-// expandSet expands tr ranges such as a-z and the classes [:upper:] and [:lower:].
+var trClasses = strings.NewReplacer(
+	"[:upper:]", "A-Z", "[:lower:]", "a-z", "[:digit:]", "0-9",
+	"[:alpha:]", "A-Za-z", "[:alnum:]", "0-9A-Za-z",
+	"[:space:]", " \t\n\v\f\r", "[:blank:]", " \t",
+	"[:punct:]", "!-/:-@[-`{-~",
+	`\n`, "\n", `\t`, "\t", `\r`, "\r", `\\`, `\`,
+)
+
+// expandSet expands tr ranges such as a-z, classes such as [:upper:] and the
+// escapes \n, \t, \r and \\.
 func expandSet(set string) []rune {
-	set = strings.ReplaceAll(set, "[:upper:]", "A-Z")
-	set = strings.ReplaceAll(set, "[:lower:]", "a-z")
-	set = strings.ReplaceAll(set, "[:digit:]", "0-9")
-	set = strings.NewReplacer(`\n`, "\n", `\t`, "\t", `\\`, `\`).Replace(set)
-	in := []rune(set)
+	in := []rune(trClasses.Replace(set))
 	var out []rune
 	for i := 0; i < len(in); i++ {
 		if i+2 < len(in) && in[i+1] == '-' && in[i+2] >= in[i] {
@@ -469,35 +730,59 @@ func expandSet(set string) []rune {
 	return out
 }
 
-// tr supports translation (tr SET1 SET2) and deletion (tr -d SET1).
+// tr supports translation (tr SET1 SET2), deletion (-d SET1), squeezing of
+// repeats (-s) and the complement of SET1 (-c).
 func tr(ctx context.Context, c *shell.Call) int {
-	f, err := parseFlags(c.Args[1:], "d")
-	if err != nil || len(f.rest) == 0 || (!f.has('d') && len(f.rest) < 2) {
-		c.Errorf("usage: tr [-d] SET1 [SET2]")
-		return 2
+	f, err := parseFlags(c.Args[1:], "dscC")
+	del, squeeze := false, false
+	if err == nil {
+		del, squeeze = f.has('d'), f.has('s')
 	}
-	from := expandSet(f.rest[0])
-	mapping := map[rune]rune{}
-	if !f.has('d') {
-		to := expandSet(f.rest[1])
-		if len(to) == 0 {
+	want := 2
+	if del != squeeze {
+		want = 1
+	}
+	if err != nil || len(f.rest) < want || len(f.rest) > 2 || del && !squeeze && len(f.rest) != 1 {
+		c.Errorf("usage: tr [-c] SET1 SET2, tr [-c] -d SET1, tr [-c] -s SET1 [SET2]")
+		return 1
+	}
+	translate := !del && len(f.rest) == 2
+	complement := f.has('c') || f.has('C')
+	set1 := map[rune]int{}
+	for i, r := range expandSet(f.rest[0]) {
+		if _, seen := set1[r]; !seen {
+			set1[r] = i
+		}
+	}
+	in1 := func(r rune) (int, bool) {
+		i, ok := set1[r]
+		return i, ok != complement
+	}
+	var to []rune
+	set2 := map[rune]bool{}
+	if len(f.rest) == 2 {
+		to = expandSet(f.rest[1])
+		if len(to) == 0 && translate {
 			c.Errorf("SET2 must not be empty")
-			return 2
+			return 1
 		}
-		for i, r := range from {
-			if i < len(to) {
-				mapping[r] = to[i]
-			} else {
-				mapping[r] = to[len(to)-1]
-			}
+		for _, r := range to {
+			set2[r] = true
 		}
-	} else {
-		for _, r := range from {
-			mapping[r] = -1
+	}
+	squeezed := func(r rune) bool {
+		if !squeeze {
+			return false
 		}
+		if len(f.rest) == 2 {
+			return set2[r]
+		}
+		_, ok := in1(r)
+		return ok
 	}
 	in, out := bufio.NewReader(c.Stdin), bufio.NewWriter(c.Stdout)
-	defer out.Flush()
+	defer func() { _ = out.Flush() }() // the reader is gone if this fails
+	last := rune(-1)
 	for {
 		r, size, err := in.ReadRune()
 		if err == io.EOF {
@@ -509,171 +794,32 @@ func tr(ctx context.Context, c *shell.Call) int {
 		}
 		if r == utf8.RuneError && size == 1 {
 			// Not UTF-8: the byte goes through as it is.
-			in.UnreadRune()
+			_ = in.UnreadRune() // a rune was just read
 			b, _ := in.ReadByte()
-			err = out.WriteByte(b)
-		} else if to, ok := mapping[r]; !ok {
-			_, err = out.WriteRune(r)
-		} else if to >= 0 {
-			_, err = out.WriteRune(to)
+			last = -1
+			if out.WriteByte(b) != nil {
+				return 0
+			}
+			continue
 		}
-		if err != nil {
+		i, ok := in1(r)
+		switch {
+		case ok && del:
+			continue
+		case ok && translate && complement:
+			// Every character out of SET1 becomes the last one of SET2.
+			r = to[len(to)-1]
+		case ok && translate:
+			r = to[min(i, len(to)-1)]
+		}
+		if r == last && squeezed(r) {
+			continue
+		}
+		last = r
+		if _, err := out.WriteRune(r); err != nil {
 			return 0
 		}
 	}
-}
-
-// sed supports the substitution command only: sed [-i] [-E] [-n] 's/RE/REPL/[gp]'.
-// Several commands can be given with -e or separated by ';'. Patterns use Go
-// regular expression syntax, and & or \1 refer to matches in the replacement.
-func sed(ctx context.Context, c *shell.Call) int {
-	var scripts, names []string
-	inPlace, quiet := false, false
-	args := c.Args[1:]
-	for i := 0; i < len(args); i++ {
-		switch arg := args[i]; {
-		case arg == "-i":
-			inPlace = true
-		case arg == "-n":
-			quiet = true
-		case arg == "-E" || arg == "-r":
-		case arg == "-e" && i+1 < len(args):
-			i++
-			scripts = append(scripts, args[i])
-		case len(scripts) == 0:
-			scripts = append(scripts, arg)
-		default:
-			names = append(names, arg)
-		}
-	}
-	type substitution struct {
-		re     *regexp.Regexp
-		repl   string
-		global bool
-		print  bool
-	}
-	var subs []substitution
-	for _, script := range scripts {
-		for _, cmd := range strings.Split(script, ";") {
-			cmd = strings.TrimSpace(cmd)
-			if cmd == "" {
-				continue
-			}
-			if len(cmd) < 4 || cmd[0] != 's' {
-				c.Errorf("unsupported command '%s' (only s/RE/REPL/ is implemented)", cmd)
-				return 1
-			}
-			parts := splitUnescaped(cmd[2:], cmd[1])
-			if len(parts) != 3 {
-				c.Errorf("unterminated 's' command")
-				return 1
-			}
-			re, err := regexp.Compile(parts[0])
-			if err != nil {
-				c.Errorf("invalid pattern: %v", err)
-				return 1
-			}
-			subs = append(subs, substitution{
-				re:     re,
-				repl:   sedReplacement(parts[1]),
-				global: strings.Contains(parts[2], "g"),
-				print:  strings.Contains(parts[2], "p"),
-			})
-		}
-	}
-	if len(subs) == 0 {
-		c.Errorf("usage: sed [-i] [-n] 's/RE/REPL/[g]' [FILE...]")
-		return 1
-	}
-	// A last line without a newline stays without one.
-	apply := func(r io.Reader, w io.Writer) error {
-		return eachRawLine(r, func(line, end string) error {
-			printed := false
-			for _, sub := range subs {
-				changed := false
-				if sub.global {
-					next := sub.re.ReplaceAllString(line, sub.repl)
-					changed, line = sub.re.MatchString(line), next
-				} else if loc := sub.re.FindStringSubmatchIndex(line); loc != nil {
-					replaced := sub.re.ExpandString(nil, sub.repl, line, loc)
-					line, changed = line[:loc[0]]+string(replaced)+line[loc[1]:], true
-				}
-				if changed && sub.print {
-					printed = true
-				}
-			}
-			if quiet && !printed {
-				return nil
-			}
-			_, err := io.WriteString(w, line+end)
-			return err
-		})
-	}
-	if !inPlace {
-		return eachInput(c, names, func(name string, r io.Reader) error { return apply(r, c.Stdout) })
-	}
-	code := 0
-	for _, name := range names {
-		p := c.Path(name)
-		data, err := vfs.ReadFile(c.FS, p)
-		if err != nil {
-			c.Errorf("can't read %s: %s", name, errText(err))
-			code = 1
-			continue
-		}
-		var out strings.Builder
-		if err := apply(strings.NewReader(string(data)), &out); err != nil {
-			c.Errorf("can't edit %s: %s", name, errText(err))
-			code = 1
-			continue
-		}
-		if err := vfs.WriteFile(c.FS, p, []byte(out.String()), 0o644); err != nil {
-			c.Errorf("can't write %s: %s", name, errText(err))
-			code = 1
-		}
-	}
-	return code
-}
-
-// splitUnescaped splits s on sep, ignoring separators preceded by a backslash.
-func splitUnescaped(s string, sep byte) []string {
-	var parts []string
-	var cur strings.Builder
-	for i := 0; i < len(s); i++ {
-		switch {
-		case s[i] == '\\' && i+1 < len(s) && s[i+1] == sep:
-			cur.WriteByte(sep)
-			i++
-		case s[i] == sep:
-			parts = append(parts, cur.String())
-			cur.Reset()
-		default:
-			cur.WriteByte(s[i])
-		}
-	}
-	return append(parts, cur.String())
-}
-
-// sedReplacement converts a sed replacement (&, \1) to Go's syntax (${0}, ${1}).
-func sedReplacement(repl string) string {
-	var out strings.Builder
-	for i := 0; i < len(repl); i++ {
-		switch ch := repl[i]; {
-		case ch == '\\' && i+1 < len(repl) && repl[i+1] >= '0' && repl[i+1] <= '9':
-			out.WriteString("${" + string(repl[i+1]) + "}")
-			i++
-		case ch == '\\' && i+1 < len(repl):
-			out.WriteByte(repl[i+1])
-			i++
-		case ch == '&':
-			out.WriteString("${0}")
-		case ch == '$':
-			out.WriteString("$$")
-		default:
-			out.WriteByte(ch)
-		}
-	}
-	return out.String()
 }
 
 func seq(ctx context.Context, c *shell.Call) int {

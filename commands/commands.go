@@ -10,8 +10,22 @@ import (
 	"github.com/bornholm/hardness/shell"
 )
 
-// All returns every command of the package, by name.
-func All() map[string]shell.Command {
+// Options configures the commands.
+type Options struct {
+	// MaxSortBytes bounds the memory sort and tail give to the lines they
+	// keep. Zero means DefaultMaxSortBytes.
+	MaxSortBytes int
+}
+
+// All returns every command of the package, by name, with the default
+// options.
+func All() map[string]shell.Command { return New(Options{}) }
+
+// New returns every command of the package, by name.
+func New(o Options) map[string]shell.Command {
+	if o.MaxSortBytes <= 0 {
+		o.MaxSortBytes = DefaultMaxSortBytes
+	}
 	return map[string]shell.Command{
 		"basename": basename,
 		"cat":      cat,
@@ -28,8 +42,8 @@ func All() map[string]shell.Command {
 		"rm":       rm,
 		"sed":      sed,
 		"seq":      seq,
-		"sort":     sortCmd,
-		"tail":     tail,
+		"sort":     o.sort,
+		"tail":     o.tail,
 		"tee":      tee,
 		"touch":    touch,
 		"tr":       tr,
@@ -38,9 +52,13 @@ func All() map[string]shell.Command {
 	}
 }
 
-// Register adds every command of the package to the shell, plus "help".
-func Register(s *shell.Shell) {
-	for name, cmd := range All() {
+// Register adds every command of the package to the shell, plus "help", with
+// the default options.
+func Register(s *shell.Shell) { RegisterWith(s, Options{}) }
+
+// RegisterWith adds every command of the package to the shell, plus "help".
+func RegisterWith(s *shell.Shell, o Options) {
+	for name, cmd := range New(o) {
 		s.Register(name, cmd)
 	}
 	s.Register("help", func(ctx context.Context, c *shell.Call) int {

@@ -1,0 +1,365 @@
+# One script per line, run after setup.sh in an empty directory, both by the
+# commands of this package and by the ones of the system. Their standard
+# output and exit code must match. Lines starting with # are comments.
+# A line "A ## B" runs A here and B on the system, where the two differ on
+# purpose: ls marks directories with a slash, as ls -p does, and has no "."
+# and ".." entries.
+# After a change, run: go test ./commands -update
+cat fruits
+cat fruits nums
+cat -n fruits
+cat missing
+cat fruits missing nums
+cat < fruits
+cat nonl
+cat nonl fruits
+cat empty
+head -n 2 fruits
+head -n 0 fruits
+head fruits
+head -n 2 fruits nums
+head -n 100 fruits
+seq 1 20 | head
+seq 1 20 | head -n 3
+head -n 1 nonl
+head missing
+tail -n 2 fruits
+tail -n 1 nonl
+tail -n 0 fruits
+tail -n 2 fruits nums
+tail -n 100 fruits
+seq 1 20 | tail
+seq 1 20 | tail -n 3
+tail missing
+wc -l fruits
+wc -l < fruits
+wc -w < words
+wc -c < nonl
+wc -l < nonl
+wc -l < empty
+wc -c < fruits
+grep apple fruits
+grep -n apple fruits
+grep -c apple fruits
+grep -c zzz fruits
+grep -v apple fruits
+grep -i hello hello
+grep -l apple fruits nums
+grep apple fruits nums
+grep -n apple fruits nums
+grep -c apple fruits nums
+grep -q apple fruits
+grep -q zzz fruits
+grep zzz fruits
+grep -r x d | sort
+grep -E 'a(p|n)' fruits
+grep '^a' fruits
+grep 'a$' fruits
+grep -w hello hello
+grep apple missing
+grep apple missing fruits
+grep -e apple fruits
+grep -F 'a.b' fruits
+grep -in HELLO hello
+grep -vc apple fruits
+grep a < fruits
+grep '' nonl
+sort fruits
+sort -r fruits
+sort -n nums
+sort -u fruits
+sort -rn nums
+sort -nu nums
+sort nums
+sort fruits nums
+sort missing
+sort < fruits
+sort nonl fruits
+sort empty
+uniq fruits
+sort fruits | uniq
+sort fruits | uniq -d
+sort fruits | uniq -u
+uniq < nums
+uniq nonl
+cut -d: -f2 colon
+cut -d: -f1,3 colon
+cut -d: -f2- colon
+cut -d: -f-2 colon
+cut -d: -f5 colon
+cut -c1-3 fruits
+cut -c2 fruits
+cut -c3- fruits
+cut -f1 words
+cut -d' ' -f2 words
+cut -d: -f1 fruits
+cut -d: -f2 < colon
+tr a-z A-Z < fruits
+tr -d a < fruits
+tr -s ' ' < words
+tr ab xy < fruits
+tr -d '\n' < fruits
+tr '[:lower:]' '[:upper:]' < fruits
+tr -d '[:digit:]' < nums
+tr '\n' ' ' < fruits
+tr a-c x < fruits
+sed 's/a/A/' fruits
+sed 's/a/A/g' fruits
+sed -n '2p' fruits
+sed '2d' fruits
+sed -n '2,3p' fruits
+sed 's/\(a\)\(p\)/\2\1/' fruits
+sed -e 's/a/b/' -e 's/b/c/' fruits
+sed '/apple/d' fruits
+sed -n '/apple/p' fruits
+sed -E 's/(a|e)/[\1]/g' fruits
+sed 's/a/&&/' fruits
+sed '$d' fruits
+sed -n '$p' fruits
+sed 's|a|/|' fruits
+sed 's/x/y/' nonl
+sed 's/n/N/' nonl
+sed '1,2s/a/A/' fruits
+sed 's/a/A/2' fruits
+sed -i 's/a/A/' fruits; cat fruits
+sed 's/a/A/' < fruits
+sed 's/a/A/' missing
+sed 's/a/A/' fruits nums
+sed -n '1p' fruits nums
+seq 5
+seq 2 5
+seq 1 2 9
+seq 5 1
+seq 5 -1 1
+seq 0
+seq 10 -3 1
+seq -2 2
+basename /a/b/c.txt
+basename /a/b/c.txt .txt
+basename a/
+basename /
+basename c.txt .txt
+basename .txt .txt
+dirname /a/b/c
+dirname a
+dirname /
+dirname a/b/
+dirname /a
+ls ## ls -p
+ls d ## ls -p d
+ls d e ## ls -p d e
+ls fruits
+ls missing
+ls -a d ## ls -Ap d
+ls e ## ls -p e
+mkdir a; ls a
+mkdir -p a/b/c; ls a/b ## mkdir -p a/b/c; ls -p a/b
+mkdir d
+mkdir -p d; echo $?
+mkdir x/y
+mkdir a b; ls ## mkdir a b; ls -p
+rm fruits; ls ## rm fruits; ls -p
+rm missing
+rm -f missing
+rm d
+rm -r d; ls ## rm -r d; ls -p
+rm -rf d e missing; ls
+rm fruits nums; ls ## rm fruits nums; ls -p
+touch new; ls ## touch new; ls -p
+touch fruits; cat fruits
+touch x/y
+chmod 600 fruits; ls -l fruits | cut -c1-10
+chmod +x fruits; ls -l fruits | cut -c1-10
+chmod u-w fruits; ls -l fruits | cut -c1-10
+chmod go= fruits; ls -l fruits | cut -c1-10
+chmod 755 d; ls -l | grep ' d$' | cut -c1-10 ## chmod 755 d; ls -l | grep ' d$' | cut -c1-10
+chmod a+x,g-r fruits; ls -l fruits | cut -c1-10
+chmod 600 missing
+chmod u=rwx,g=rx,o= fruits; ls -l fruits | cut -c1-10
+cp fruits copy; cat copy
+cp fruits d; ls d ## cp fruits d; ls -p d
+cp -r d d2; find d2 | sort
+cp d d3
+cp missing x
+cp fruits nums d; ls d ## cp fruits nums d; ls -p d
+cp fruits fruits
+cp fruits nums; cat nums
+cp -r d e; find e | sort
+cp fruits nums colon
+mv fruits moved; ls ## mv fruits moved; ls -p
+mv fruits d; ls d ## mv fruits d; ls -p d
+mv d e; find e | sort
+mv missing x
+mv fruits nums; cat nums; ls ## mv fruits nums; cat nums; ls -p
+mv fruits nums e; ls e
+mv d d/sub
+find . | sort
+find d | sort
+find . -name 'x'
+find . -name '*s' | sort
+find . -type f | sort
+find . -type d | sort
+find d -name x
+find . -maxdepth 1 | sort
+find missing
+find d e | sort
+find . -name sub
+find fruits
+tee out < fruits; cat out
+echo a | tee -a fruits > /dev/null; cat fruits
+echo a | tee o1 o2; cat o1 o2
+echo a | tee
+cat fruits | sort | uniq | wc -l
+grep -c a fruits nums colon | sort
+sort fruits | head -n 2 | tr a-z A-Z
+cut -d: -f1 colon | tr -d '\n'; echo
+seq 1 100 | grep 7 | tail -n 3
+find . -type f | sort | head -n 3
+head -c 5 fruits
+head -c 100 nonl
+head -c 0 fruits
+head -3 fruits
+tail -n +2 fruits
+tail -n +1 nonl
+tail -n +10 fruits
+tail -c 4 fruits
+tail -c 100 nonl
+tail -c +3 nonl
+tail -2 fruits
+seq 1 10 | tail -n +8
+seq 1 5 | head -c 4
+grep 'a\|c' fruits
+grep 'ap\+le' fruits
+grep 'b\(an\)\{2\}a' fruits
+grep -E 'b(an){2}a' fruits
+grep -E 'apple|cherry' fruits
+grep 'a(p' fruits
+grep -o an fruits
+grep -on an fruits
+grep -o 'a.' fruits nums
+grep -x apple fruits
+grep -x app fruits
+grep -w world hello
+grep -iw HELLO hello
+grep -h apple fruits nums
+grep -H apple fruits
+grep -A 1 banana fruits
+grep -B 1 cherry fruits
+grep -C 1 cherry fruits
+grep -n -A 1 banana fruits
+grep -A 1 apple fruits
+seq 1 20 | grep -A 1 -B 1 '^[05]$\|^1[05]$'
+seq 1 20 | grep -C 2 10
+seq 1 30 | grep -n -C 1 '^1.$' | head -n 20
+grep -A 1 a fruits nums colon
+grep -c -A 1 apple fruits
+grep '[[:digit:]]' nums fruits
+grep '^[^a]' fruits
+grep '\<wor' hello
+grep 'ld\>' hello
+grep '*' fruits
+grep 'a*' empty
+grep -v '' fruits
+grep -e 'x\.y' fruits
+grep -F '*' fruits
+grep -rl x d | sort
+grep -rn y . | sort
+grep -s apple missing fruits
+uniq -c fruits
+sort fruits | uniq -c
+sort fruits | uniq -cd
+sort hello | uniq -i
+uniq -u nums
+uniq -d nums
+cut -c1,3 fruits
+cut -c-2 fruits
+cut -c2-4 fruits
+cut -b1-2 fruits
+cut -c100 fruits
+cut -c1-3 nonl
+cut -d: -f3,1 colon
+cut -f2 words
+cut -d: -f0 colon
+tr -s a < fruits
+tr -s ' \t' < words
+tr -s 'a-z' 'A-Z' < fruits
+tr -cd 'a\n' < fruits
+tr -c 'a-z\n' '_' < hello
+tr -d 'a-c' < fruits
+tr -ds 'a' 'n' < fruits
+tr '[:upper:]' '[:lower:]' < hello
+tr -d '[:space:]' < words
+tr -cs '[:alpha:]' '\n' < hello
+tr abc x < fruits
+tr -d '[:punct:]' < colon
+sed -n '1p;3p' fruits
+sed '1d;3d' fruits
+sed -n '2,$p' fruits
+sed '2,$d' fruits
+sed -n '/banana/,/cherry/p' fruits
+sed '/apple/,/cherry/d' fruits
+sed -n '2,+1p' fruits
+sed '2!d' fruits
+sed -n '/apple/!p' fruits
+sed '2q' fruits
+sed -n '2{p;q}' fruits
+sed 2q fruits nums
+sed -n '5p' fruits nums
+sed -n '$p' fruits nums
+sed '$!d' fruits
+sed 's/a/A/3' fruits
+sed 's/a/A/2g' fruits
+sed 's/APPLE/x/i' fruits
+sed -n 's/apple/APPLE/p' fruits
+sed -n 's/a/A/gp' fruits
+sed 's/a\|e/_/g' fruits
+sed -E 's/a|e/_/g' fruits
+sed 's/\(a\)\(n\)/\2\1/g' fruits
+sed -E 's/(a)(n)/\2\1/g' fruits
+sed 's/a/\n/' fruits
+sed 's/an/[&]/g' fruits
+sed 's/a/\&/' fruits
+sed 's/[aeiou]//g' fruits
+sed 's/^/> /' fruits
+sed 's/$/!/' fruits
+sed 's/n*/X/g' fruits
+sed 's/a/b/;s/b/c/' fruits
+sed -e '1d' -e 's/a/A/' fruits
+sed -n -e '2p' fruits
+sed -ne '2p' fruits
+sed '/^$/d' words
+sed 's#/#_#g' colon
+sed 's/a/A/' empty
+sed '1d' nonl
+sed -n '$p' nonl
+sed -n 'p' nonl
+sed p nonl
+sed -n '1p;1p' fruits
+sed '1,2!d' fruits
+sed '3,1p' fruits
+sed -n '/a/,2p' fruits
+sed 'y/abc/xyz/' fruits
+sed
+sed -i '2d' fruits; cat fruits
+sed -i 's/a/A/;1d' fruits nums; cat fruits nums
+sed -i 's/a/A/' missing; echo $?
+dirname a//b//
+dirname ''
+basename ''
+seq 3 | sed 's/$/,/' | tr -d '\n'
+seq 1 5 | sort -rn | head -n 2
+printf 'b\na\nb\n' | sort | uniq -c | sort -rn | head -n 1
+grep -r x | sort
+grep -r x d/ | sort
+grep -rc a . | sort
+sed -n '/apple/{p;q}' fruits
+sed '2,3{s/a/A/;s/p/P/}' fruits
+sed -n '1,3{/apple/p}' fruits
+sed '1{d}' fruits
+sed -n '2{p' fruits
+sed 'y/abc/ABC/;s/A/x/' fruits
+sed 'y/ab/x/' fruits
+sed -nE -e 's/(a)/<\1>/p' fruits
+sed -n '$p;$p' nonl
+sed 'p;p' nonl
+sed -n '1p;$p' fruits nonl

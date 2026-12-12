@@ -71,7 +71,7 @@ func withInput(c *shell.Call, name string, fn func(r io.Reader) error) error {
 	if err != nil {
 		return err
 	}
-	defer f.Close()
+	defer func() { _ = f.Close() }() // read only: nothing to lose
 	info, err := f.Stat()
 	if err != nil {
 		return err
@@ -555,6 +555,9 @@ func basename(ctx context.Context, c *shell.Call) int {
 		return 1
 	}
 	name := path.Base(c.Args[1])
+	if c.Args[1] == "" {
+		name = ""
+	}
 	if len(c.Args) > 2 && name != c.Args[2] {
 		name = strings.TrimSuffix(name, c.Args[2])
 	}
@@ -567,6 +570,12 @@ func dirname(ctx context.Context, c *shell.Call) int {
 		c.Errorf("missing operand")
 		return 1
 	}
-	fmt.Fprintln(c.Stdout, path.Dir(c.Args[1]))
+	// path.Dir takes "a/b/" for a directory holding nothing named: dirname
+	// drops the trailing slashes first.
+	name := strings.TrimRight(c.Args[1], "/")
+	if name == "" && c.Args[1] != "" {
+		name = "/"
+	}
+	fmt.Fprintln(c.Stdout, path.Dir(name))
 	return 0
 }

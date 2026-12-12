@@ -1,0 +1,1792 @@
+[
+ {
+  "script": "cat fruits",
+  "stdout": "banana\napple\ncherry\napple\n",
+  "code": 0
+ },
+ {
+  "script": "cat fruits nums",
+  "stdout": "banana\napple\ncherry\napple\n3\n10\n2\n10\n",
+  "code": 0
+ },
+ {
+  "script": "cat -n fruits",
+  "stdout": "     1\tbanana\n     2\tapple\n     3\tcherry\n     4\tapple\n",
+  "code": 0
+ },
+ {
+  "script": "cat missing",
+  "stdout": "",
+  "code": 1
+ },
+ {
+  "script": "cat fruits missing nums",
+  "stdout": "banana\napple\ncherry\napple\n3\n10\n2\n10\n",
+  "code": 1
+ },
+ {
+  "script": "cat \u003c fruits",
+  "stdout": "banana\napple\ncherry\napple\n",
+  "code": 0
+ },
+ {
+  "script": "cat nonl",
+  "stdout": "no newline",
+  "code": 0
+ },
+ {
+  "script": "cat nonl fruits",
+  "stdout": "no newlinebanana\napple\ncherry\napple\n",
+  "code": 0
+ },
+ {
+  "script": "cat empty",
+  "stdout": "",
+  "code": 0
+ },
+ {
+  "script": "head -n 2 fruits",
+  "stdout": "banana\napple\n",
+  "code": 0
+ },
+ {
+  "script": "head -n 0 fruits",
+  "stdout": "",
+  "code": 0
+ },
+ {
+  "script": "head fruits",
+  "stdout": "banana\napple\ncherry\napple\n",
+  "code": 0
+ },
+ {
+  "script": "head -n 2 fruits nums",
+  "stdout": "==\u003e fruits \u003c==\nbanana\napple\n\n==\u003e nums \u003c==\n3\n10\n",
+  "code": 0
+ },
+ {
+  "script": "head -n 100 fruits",
+  "stdout": "banana\napple\ncherry\napple\n",
+  "code": 0
+ },
+ {
+  "script": "seq 1 20 | head",
+  "stdout": "1\n2\n3\n4\n5\n6\n7\n8\n9\n10\n",
+  "code": 0
+ },
+ {
+  "script": "seq 1 20 | head -n 3",
+  "stdout": "1\n2\n3\n",
+  "code": 0
+ },
+ {
+  "script": "head -n 1 nonl",
+  "stdout": "no newline",
+  "code": 0
+ },
+ {
+  "script": "head missing",
+  "stdout": "",
+  "code": 1
+ },
+ {
+  "script": "tail -n 2 fruits",
+  "stdout": "cherry\napple\n",
+  "code": 0
+ },
+ {
+  "script": "tail -n 1 nonl",
+  "stdout": "no newline",
+  "code": 0
+ },
+ {
+  "script": "tail -n 0 fruits",
+  "stdout": "",
+  "code": 0
+ },
+ {
+  "script": "tail -n 2 fruits nums",
+  "stdout": "==\u003e fruits \u003c==\ncherry\napple\n\n==\u003e nums \u003c==\n2\n10\n",
+  "code": 0
+ },
+ {
+  "script": "tail -n 100 fruits",
+  "stdout": "banana\napple\ncherry\napple\n",
+  "code": 0
+ },
+ {
+  "script": "seq 1 20 | tail",
+  "stdout": "11\n12\n13\n14\n15\n16\n17\n18\n19\n20\n",
+  "code": 0
+ },
+ {
+  "script": "seq 1 20 | tail -n 3",
+  "stdout": "18\n19\n20\n",
+  "code": 0
+ },
+ {
+  "script": "tail missing",
+  "stdout": "",
+  "code": 1
+ },
+ {
+  "script": "wc -l fruits",
+  "stdout": "4 fruits\n",
+  "code": 0
+ },
+ {
+  "script": "wc -l \u003c fruits",
+  "stdout": "4\n",
+  "code": 0
+ },
+ {
+  "script": "wc -w \u003c words",
+  "stdout": "4\n",
+  "code": 0
+ },
+ {
+  "script": "wc -c \u003c nonl",
+  "stdout": "10\n",
+  "code": 0
+ },
+ {
+  "script": "wc -l \u003c nonl",
+  "stdout": "0\n",
+  "code": 0
+ },
+ {
+  "script": "wc -l \u003c empty",
+  "stdout": "0\n",
+  "code": 0
+ },
+ {
+  "script": "wc -c \u003c fruits",
+  "stdout": "26\n",
+  "code": 0
+ },
+ {
+  "script": "grep apple fruits",
+  "stdout": "apple\napple\n",
+  "code": 0
+ },
+ {
+  "script": "grep -n apple fruits",
+  "stdout": "2:apple\n4:apple\n",
+  "code": 0
+ },
+ {
+  "script": "grep -c apple fruits",
+  "stdout": "2\n",
+  "code": 0
+ },
+ {
+  "script": "grep -c zzz fruits",
+  "stdout": "0\n",
+  "code": 1
+ },
+ {
+  "script": "grep -v apple fruits",
+  "stdout": "banana\ncherry\n",
+  "code": 0
+ },
+ {
+  "script": "grep -i hello hello",
+  "stdout": "Hello World\nhello world\nHELLO\n",
+  "code": 0
+ },
+ {
+  "script": "grep -l apple fruits nums",
+  "stdout": "fruits\n",
+  "code": 0
+ },
+ {
+  "script": "grep apple fruits nums",
+  "stdout": "fruits:apple\nfruits:apple\n",
+  "code": 0
+ },
+ {
+  "script": "grep -n apple fruits nums",
+  "stdout": "fruits:2:apple\nfruits:4:apple\n",
+  "code": 0
+ },
+ {
+  "script": "grep -c apple fruits nums",
+  "stdout": "fruits:2\nnums:0\n",
+  "code": 0
+ },
+ {
+  "script": "grep -q apple fruits",
+  "stdout": "",
+  "code": 0
+ },
+ {
+  "script": "grep -q zzz fruits",
+  "stdout": "",
+  "code": 1
+ },
+ {
+  "script": "grep zzz fruits",
+  "stdout": "",
+  "code": 1
+ },
+ {
+  "script": "grep -r x d | sort",
+  "stdout": "d/x:x\n",
+  "code": 0
+ },
+ {
+  "script": "grep -E 'a(p|n)' fruits",
+  "stdout": "banana\napple\napple\n",
+  "code": 0
+ },
+ {
+  "script": "grep '^a' fruits",
+  "stdout": "apple\napple\n",
+  "code": 0
+ },
+ {
+  "script": "grep 'a$' fruits",
+  "stdout": "banana\n",
+  "code": 0
+ },
+ {
+  "script": "grep -w hello hello",
+  "stdout": "hello world\n",
+  "code": 0
+ },
+ {
+  "script": "grep apple missing",
+  "stdout": "",
+  "code": 2
+ },
+ {
+  "script": "grep apple missing fruits",
+  "stdout": "fruits:apple\nfruits:apple\n",
+  "code": 2
+ },
+ {
+  "script": "grep -e apple fruits",
+  "stdout": "apple\napple\n",
+  "code": 0
+ },
+ {
+  "script": "grep -F 'a.b' fruits",
+  "stdout": "",
+  "code": 1
+ },
+ {
+  "script": "grep -in HELLO hello",
+  "stdout": "1:Hello World\n2:hello world\n3:HELLO\n",
+  "code": 0
+ },
+ {
+  "script": "grep -vc apple fruits",
+  "stdout": "2\n",
+  "code": 0
+ },
+ {
+  "script": "grep a \u003c fruits",
+  "stdout": "banana\napple\napple\n",
+  "code": 0
+ },
+ {
+  "script": "grep '' nonl",
+  "stdout": "no newline\n",
+  "code": 0
+ },
+ {
+  "script": "sort fruits",
+  "stdout": "apple\napple\nbanana\ncherry\n",
+  "code": 0
+ },
+ {
+  "script": "sort -r fruits",
+  "stdout": "cherry\nbanana\napple\napple\n",
+  "code": 0
+ },
+ {
+  "script": "sort -n nums",
+  "stdout": "2\n3\n10\n10\n",
+  "code": 0
+ },
+ {
+  "script": "sort -u fruits",
+  "stdout": "apple\nbanana\ncherry\n",
+  "code": 0
+ },
+ {
+  "script": "sort -rn nums",
+  "stdout": "10\n10\n3\n2\n",
+  "code": 0
+ },
+ {
+  "script": "sort -nu nums",
+  "stdout": "2\n3\n10\n",
+  "code": 0
+ },
+ {
+  "script": "sort nums",
+  "stdout": "10\n10\n2\n3\n",
+  "code": 0
+ },
+ {
+  "script": "sort fruits nums",
+  "stdout": "10\n10\n2\n3\napple\napple\nbanana\ncherry\n",
+  "code": 0
+ },
+ {
+  "script": "sort missing",
+  "stdout": "",
+  "code": 2
+ },
+ {
+  "script": "sort \u003c fruits",
+  "stdout": "apple\napple\nbanana\ncherry\n",
+  "code": 0
+ },
+ {
+  "script": "sort nonl fruits",
+  "stdout": "apple\napple\nbanana\ncherry\nno newline\n",
+  "code": 0
+ },
+ {
+  "script": "sort empty",
+  "stdout": "",
+  "code": 0
+ },
+ {
+  "script": "uniq fruits",
+  "stdout": "banana\napple\ncherry\napple\n",
+  "code": 0
+ },
+ {
+  "script": "sort fruits | uniq",
+  "stdout": "apple\nbanana\ncherry\n",
+  "code": 0
+ },
+ {
+  "script": "sort fruits | uniq -d",
+  "stdout": "apple\n",
+  "code": 0
+ },
+ {
+  "script": "sort fruits | uniq -u",
+  "stdout": "banana\ncherry\n",
+  "code": 0
+ },
+ {
+  "script": "uniq \u003c nums",
+  "stdout": "3\n10\n2\n10\n",
+  "code": 0
+ },
+ {
+  "script": "uniq nonl",
+  "stdout": "no newline\n",
+  "code": 0
+ },
+ {
+  "script": "cut -d: -f2 colon",
+  "stdout": "b\ne\n",
+  "code": 0
+ },
+ {
+  "script": "cut -d: -f1,3 colon",
+  "stdout": "a:c\nd:f\n",
+  "code": 0
+ },
+ {
+  "script": "cut -d: -f2- colon",
+  "stdout": "b:c\ne:f\n",
+  "code": 0
+ },
+ {
+  "script": "cut -d: -f-2 colon",
+  "stdout": "a:b\nd:e\n",
+  "code": 0
+ },
+ {
+  "script": "cut -d: -f5 colon",
+  "stdout": "\n\n",
+  "code": 0
+ },
+ {
+  "script": "cut -c1-3 fruits",
+  "stdout": "ban\napp\nche\napp\n",
+  "code": 0
+ },
+ {
+  "script": "cut -c2 fruits",
+  "stdout": "a\np\nh\np\n",
+  "code": 0
+ },
+ {
+  "script": "cut -c3- fruits",
+  "stdout": "nana\nple\nerry\nple\n",
+  "code": 0
+ },
+ {
+  "script": "cut -f1 words",
+  "stdout": "one two  three\n\n",
+  "code": 0
+ },
+ {
+  "script": "cut -d' ' -f2 words",
+  "stdout": "two\n\tfour\n",
+  "code": 0
+ },
+ {
+  "script": "cut -d: -f1 fruits",
+  "stdout": "banana\napple\ncherry\napple\n",
+  "code": 0
+ },
+ {
+  "script": "cut -d: -f2 \u003c colon",
+  "stdout": "b\ne\n",
+  "code": 0
+ },
+ {
+  "script": "tr a-z A-Z \u003c fruits",
+  "stdout": "BANANA\nAPPLE\nCHERRY\nAPPLE\n",
+  "code": 0
+ },
+ {
+  "script": "tr -d a \u003c fruits",
+  "stdout": "bnn\npple\ncherry\npple\n",
+  "code": 0
+ },
+ {
+  "script": "tr -s ' ' \u003c words",
+  "stdout": "one two three\n\tfour\n",
+  "code": 0
+ },
+ {
+  "script": "tr ab xy \u003c fruits",
+  "stdout": "yxnxnx\nxpple\ncherry\nxpple\n",
+  "code": 0
+ },
+ {
+  "script": "tr -d '\\n' \u003c fruits",
+  "stdout": "bananaapplecherryapple",
+  "code": 0
+ },
+ {
+  "script": "tr '[:lower:]' '[:upper:]' \u003c fruits",
+  "stdout": "BANANA\nAPPLE\nCHERRY\nAPPLE\n",
+  "code": 0
+ },
+ {
+  "script": "tr -d '[:digit:]' \u003c nums",
+  "stdout": "\n\n\n\n",
+  "code": 0
+ },
+ {
+  "script": "tr '\\n' ' ' \u003c fruits",
+  "stdout": "banana apple cherry apple ",
+  "code": 0
+ },
+ {
+  "script": "tr a-c x \u003c fruits",
+  "stdout": "xxnxnx\nxpple\nxherry\nxpple\n",
+  "code": 0
+ },
+ {
+  "script": "sed 's/a/A/' fruits",
+  "stdout": "bAnana\nApple\ncherry\nApple\n",
+  "code": 0
+ },
+ {
+  "script": "sed 's/a/A/g' fruits",
+  "stdout": "bAnAnA\nApple\ncherry\nApple\n",
+  "code": 0
+ },
+ {
+  "script": "sed -n '2p' fruits",
+  "stdout": "apple\n",
+  "code": 0
+ },
+ {
+  "script": "sed '2d' fruits",
+  "stdout": "banana\ncherry\napple\n",
+  "code": 0
+ },
+ {
+  "script": "sed -n '2,3p' fruits",
+  "stdout": "apple\ncherry\n",
+  "code": 0
+ },
+ {
+  "script": "sed 's/\\(a\\)\\(p\\)/\\2\\1/' fruits",
+  "stdout": "banana\npaple\ncherry\npaple\n",
+  "code": 0
+ },
+ {
+  "script": "sed -e 's/a/b/' -e 's/b/c/' fruits",
+  "stdout": "cbnana\ncpple\ncherry\ncpple\n",
+  "code": 0
+ },
+ {
+  "script": "sed '/apple/d' fruits",
+  "stdout": "banana\ncherry\n",
+  "code": 0
+ },
+ {
+  "script": "sed -n '/apple/p' fruits",
+  "stdout": "apple\napple\n",
+  "code": 0
+ },
+ {
+  "script": "sed -E 's/(a|e)/[\\1]/g' fruits",
+  "stdout": "b[a]n[a]n[a]\n[a]ppl[e]\nch[e]rry\n[a]ppl[e]\n",
+  "code": 0
+ },
+ {
+  "script": "sed 's/a/\u0026\u0026/' fruits",
+  "stdout": "baanana\naapple\ncherry\naapple\n",
+  "code": 0
+ },
+ {
+  "script": "sed '$d' fruits",
+  "stdout": "banana\napple\ncherry\n",
+  "code": 0
+ },
+ {
+  "script": "sed -n '$p' fruits",
+  "stdout": "apple\n",
+  "code": 0
+ },
+ {
+  "script": "sed 's|a|/|' fruits",
+  "stdout": "b/nana\n/pple\ncherry\n/pple\n",
+  "code": 0
+ },
+ {
+  "script": "sed 's/x/y/' nonl",
+  "stdout": "no newline",
+  "code": 0
+ },
+ {
+  "script": "sed 's/n/N/' nonl",
+  "stdout": "No newline",
+  "code": 0
+ },
+ {
+  "script": "sed '1,2s/a/A/' fruits",
+  "stdout": "bAnana\nApple\ncherry\napple\n",
+  "code": 0
+ },
+ {
+  "script": "sed 's/a/A/2' fruits",
+  "stdout": "banAna\napple\ncherry\napple\n",
+  "code": 0
+ },
+ {
+  "script": "sed -i 's/a/A/' fruits; cat fruits",
+  "stdout": "bAnana\nApple\ncherry\nApple\n",
+  "code": 0
+ },
+ {
+  "script": "sed 's/a/A/' \u003c fruits",
+  "stdout": "bAnana\nApple\ncherry\nApple\n",
+  "code": 0
+ },
+ {
+  "script": "sed 's/a/A/' missing",
+  "stdout": "",
+  "code": 2
+ },
+ {
+  "script": "sed 's/a/A/' fruits nums",
+  "stdout": "bAnana\nApple\ncherry\nApple\n3\n10\n2\n10\n",
+  "code": 0
+ },
+ {
+  "script": "sed -n '1p' fruits nums",
+  "stdout": "banana\n",
+  "code": 0
+ },
+ {
+  "script": "seq 5",
+  "stdout": "1\n2\n3\n4\n5\n",
+  "code": 0
+ },
+ {
+  "script": "seq 2 5",
+  "stdout": "2\n3\n4\n5\n",
+  "code": 0
+ },
+ {
+  "script": "seq 1 2 9",
+  "stdout": "1\n3\n5\n7\n9\n",
+  "code": 0
+ },
+ {
+  "script": "seq 5 1",
+  "stdout": "",
+  "code": 0
+ },
+ {
+  "script": "seq 5 -1 1",
+  "stdout": "5\n4\n3\n2\n1\n",
+  "code": 0
+ },
+ {
+  "script": "seq 0",
+  "stdout": "",
+  "code": 0
+ },
+ {
+  "script": "seq 10 -3 1",
+  "stdout": "10\n7\n4\n1\n",
+  "code": 0
+ },
+ {
+  "script": "seq -2 2",
+  "stdout": "-2\n-1\n0\n1\n2\n",
+  "code": 0
+ },
+ {
+  "script": "basename /a/b/c.txt",
+  "stdout": "c.txt\n",
+  "code": 0
+ },
+ {
+  "script": "basename /a/b/c.txt .txt",
+  "stdout": "c\n",
+  "code": 0
+ },
+ {
+  "script": "basename a/",
+  "stdout": "a\n",
+  "code": 0
+ },
+ {
+  "script": "basename /",
+  "stdout": "/\n",
+  "code": 0
+ },
+ {
+  "script": "basename c.txt .txt",
+  "stdout": "c\n",
+  "code": 0
+ },
+ {
+  "script": "basename .txt .txt",
+  "stdout": ".txt\n",
+  "code": 0
+ },
+ {
+  "script": "dirname /a/b/c",
+  "stdout": "/a/b\n",
+  "code": 0
+ },
+ {
+  "script": "dirname a",
+  "stdout": ".\n",
+  "code": 0
+ },
+ {
+  "script": "dirname /",
+  "stdout": "/\n",
+  "code": 0
+ },
+ {
+  "script": "dirname a/b/",
+  "stdout": "a\n",
+  "code": 0
+ },
+ {
+  "script": "dirname /a",
+  "stdout": "/\n",
+  "code": 0
+ },
+ {
+  "script": "ls",
+  "stdout": "colon\nd/\ne/\nempty\nfruits\nhello\nnonl\nnums\nwords\n",
+  "code": 0
+ },
+ {
+  "script": "ls d",
+  "stdout": "sub/\nx\n",
+  "code": 0
+ },
+ {
+  "script": "ls d e",
+  "stdout": "d:\nsub/\nx\n\ne:\n",
+  "code": 0
+ },
+ {
+  "script": "ls fruits",
+  "stdout": "fruits\n",
+  "code": 0
+ },
+ {
+  "script": "ls missing",
+  "stdout": "",
+  "code": 2
+ },
+ {
+  "script": "ls -a d",
+  "stdout": "sub/\nx\n",
+  "code": 0
+ },
+ {
+  "script": "ls e",
+  "stdout": "",
+  "code": 0
+ },
+ {
+  "script": "mkdir a; ls a",
+  "stdout": "",
+  "code": 0
+ },
+ {
+  "script": "mkdir -p a/b/c; ls a/b",
+  "stdout": "c/\n",
+  "code": 0
+ },
+ {
+  "script": "mkdir d",
+  "stdout": "",
+  "code": 1
+ },
+ {
+  "script": "mkdir -p d; echo $?",
+  "stdout": "0\n",
+  "code": 0
+ },
+ {
+  "script": "mkdir x/y",
+  "stdout": "",
+  "code": 1
+ },
+ {
+  "script": "mkdir a b; ls",
+  "stdout": "a/\nb/\ncolon\nd/\ne/\nempty\nfruits\nhello\nnonl\nnums\nwords\n",
+  "code": 0
+ },
+ {
+  "script": "rm fruits; ls",
+  "stdout": "colon\nd/\ne/\nempty\nhello\nnonl\nnums\nwords\n",
+  "code": 0
+ },
+ {
+  "script": "rm missing",
+  "stdout": "",
+  "code": 1
+ },
+ {
+  "script": "rm -f missing",
+  "stdout": "",
+  "code": 0
+ },
+ {
+  "script": "rm d",
+  "stdout": "",
+  "code": 1
+ },
+ {
+  "script": "rm -r d; ls",
+  "stdout": "colon\ne/\nempty\nfruits\nhello\nnonl\nnums\nwords\n",
+  "code": 0
+ },
+ {
+  "script": "rm -rf d e missing; ls",
+  "stdout": "colon\nempty\nfruits\nhello\nnonl\nnums\nwords\n",
+  "code": 0
+ },
+ {
+  "script": "rm fruits nums; ls",
+  "stdout": "colon\nd/\ne/\nempty\nhello\nnonl\nwords\n",
+  "code": 0
+ },
+ {
+  "script": "touch new; ls",
+  "stdout": "colon\nd/\ne/\nempty\nfruits\nhello\nnew\nnonl\nnums\nwords\n",
+  "code": 0
+ },
+ {
+  "script": "touch fruits; cat fruits",
+  "stdout": "banana\napple\ncherry\napple\n",
+  "code": 0
+ },
+ {
+  "script": "touch x/y",
+  "stdout": "",
+  "code": 1
+ },
+ {
+  "script": "chmod 600 fruits; ls -l fruits | cut -c1-10",
+  "stdout": "-rw-------\n",
+  "code": 0
+ },
+ {
+  "script": "chmod +x fruits; ls -l fruits | cut -c1-10",
+  "stdout": "-rwxr-xr-x\n",
+  "code": 0
+ },
+ {
+  "script": "chmod u-w fruits; ls -l fruits | cut -c1-10",
+  "stdout": "-r--r--r--\n",
+  "code": 0
+ },
+ {
+  "script": "chmod go= fruits; ls -l fruits | cut -c1-10",
+  "stdout": "-rw-------\n",
+  "code": 0
+ },
+ {
+  "script": "chmod 755 d; ls -l | grep ' d$' | cut -c1-10",
+  "stdout": "drwxr-xr-x\n",
+  "code": 0
+ },
+ {
+  "script": "chmod a+x,g-r fruits; ls -l fruits | cut -c1-10",
+  "stdout": "-rwx--xr-x\n",
+  "code": 0
+ },
+ {
+  "script": "chmod 600 missing",
+  "stdout": "",
+  "code": 1
+ },
+ {
+  "script": "chmod u=rwx,g=rx,o= fruits; ls -l fruits | cut -c1-10",
+  "stdout": "-rwxr-x---\n",
+  "code": 0
+ },
+ {
+  "script": "cp fruits copy; cat copy",
+  "stdout": "banana\napple\ncherry\napple\n",
+  "code": 0
+ },
+ {
+  "script": "cp fruits d; ls d",
+  "stdout": "fruits\nsub/\nx\n",
+  "code": 0
+ },
+ {
+  "script": "cp -r d d2; find d2 | sort",
+  "stdout": "d2\nd2/sub\nd2/sub/y\nd2/x\n",
+  "code": 0
+ },
+ {
+  "script": "cp d d3",
+  "stdout": "",
+  "code": 1
+ },
+ {
+  "script": "cp missing x",
+  "stdout": "",
+  "code": 1
+ },
+ {
+  "script": "cp fruits nums d; ls d",
+  "stdout": "fruits\nnums\nsub/\nx\n",
+  "code": 0
+ },
+ {
+  "script": "cp fruits fruits",
+  "stdout": "",
+  "code": 1
+ },
+ {
+  "script": "cp fruits nums; cat nums",
+  "stdout": "banana\napple\ncherry\napple\n",
+  "code": 0
+ },
+ {
+  "script": "cp -r d e; find e | sort",
+  "stdout": "e\ne/d\ne/d/sub\ne/d/sub/y\ne/d/x\n",
+  "code": 0
+ },
+ {
+  "script": "cp fruits nums colon",
+  "stdout": "",
+  "code": 1
+ },
+ {
+  "script": "mv fruits moved; ls",
+  "stdout": "colon\nd/\ne/\nempty\nhello\nmoved\nnonl\nnums\nwords\n",
+  "code": 0
+ },
+ {
+  "script": "mv fruits d; ls d",
+  "stdout": "fruits\nsub/\nx\n",
+  "code": 0
+ },
+ {
+  "script": "mv d e; find e | sort",
+  "stdout": "e\ne/d\ne/d/sub\ne/d/sub/y\ne/d/x\n",
+  "code": 0
+ },
+ {
+  "script": "mv missing x",
+  "stdout": "",
+  "code": 1
+ },
+ {
+  "script": "mv fruits nums; cat nums; ls",
+  "stdout": "banana\napple\ncherry\napple\ncolon\nd/\ne/\nempty\nhello\nnonl\nnums\nwords\n",
+  "code": 0
+ },
+ {
+  "script": "mv fruits nums e; ls e",
+  "stdout": "fruits\nnums\n",
+  "code": 0
+ },
+ {
+  "script": "mv d d/sub",
+  "stdout": "",
+  "code": 1
+ },
+ {
+  "script": "find . | sort",
+  "stdout": ".\n./colon\n./d\n./d/sub\n./d/sub/y\n./d/x\n./e\n./empty\n./fruits\n./hello\n./nonl\n./nums\n./words\n",
+  "code": 0
+ },
+ {
+  "script": "find d | sort",
+  "stdout": "d\nd/sub\nd/sub/y\nd/x\n",
+  "code": 0
+ },
+ {
+  "script": "find . -name 'x'",
+  "stdout": "./d/x\n",
+  "code": 0
+ },
+ {
+  "script": "find . -name '*s' | sort",
+  "stdout": "./fruits\n./nums\n./words\n",
+  "code": 0
+ },
+ {
+  "script": "find . -type f | sort",
+  "stdout": "./colon\n./d/sub/y\n./d/x\n./empty\n./fruits\n./hello\n./nonl\n./nums\n./words\n",
+  "code": 0
+ },
+ {
+  "script": "find . -type d | sort",
+  "stdout": ".\n./d\n./d/sub\n./e\n",
+  "code": 0
+ },
+ {
+  "script": "find d -name x",
+  "stdout": "d/x\n",
+  "code": 0
+ },
+ {
+  "script": "find . -maxdepth 1 | sort",
+  "stdout": ".\n./colon\n./d\n./e\n./empty\n./fruits\n./hello\n./nonl\n./nums\n./words\n",
+  "code": 0
+ },
+ {
+  "script": "find missing",
+  "stdout": "",
+  "code": 1
+ },
+ {
+  "script": "find d e | sort",
+  "stdout": "d\nd/sub\nd/sub/y\nd/x\ne\n",
+  "code": 0
+ },
+ {
+  "script": "find . -name sub",
+  "stdout": "./d/sub\n",
+  "code": 0
+ },
+ {
+  "script": "find fruits",
+  "stdout": "fruits\n",
+  "code": 0
+ },
+ {
+  "script": "tee out \u003c fruits; cat out",
+  "stdout": "banana\napple\ncherry\napple\nbanana\napple\ncherry\napple\n",
+  "code": 0
+ },
+ {
+  "script": "echo a | tee -a fruits \u003e /dev/null; cat fruits",
+  "stdout": "banana\napple\ncherry\napple\na\n",
+  "code": 0
+ },
+ {
+  "script": "echo a | tee o1 o2; cat o1 o2",
+  "stdout": "a\na\na\n",
+  "code": 0
+ },
+ {
+  "script": "echo a | tee",
+  "stdout": "a\n",
+  "code": 0
+ },
+ {
+  "script": "cat fruits | sort | uniq | wc -l",
+  "stdout": "3\n",
+  "code": 0
+ },
+ {
+  "script": "grep -c a fruits nums colon | sort",
+  "stdout": "colon:1\nfruits:3\nnums:0\n",
+  "code": 0
+ },
+ {
+  "script": "sort fruits | head -n 2 | tr a-z A-Z",
+  "stdout": "APPLE\nAPPLE\n",
+  "code": 0
+ },
+ {
+  "script": "cut -d: -f1 colon | tr -d '\\n'; echo",
+  "stdout": "ad\n",
+  "code": 0
+ },
+ {
+  "script": "seq 1 100 | grep 7 | tail -n 3",
+  "stdout": "79\n87\n97\n",
+  "code": 0
+ },
+ {
+  "script": "find . -type f | sort | head -n 3",
+  "stdout": "./colon\n./d/sub/y\n./d/x\n",
+  "code": 0
+ },
+ {
+  "script": "head -c 5 fruits",
+  "stdout": "banan",
+  "code": 0
+ },
+ {
+  "script": "head -c 100 nonl",
+  "stdout": "no newline",
+  "code": 0
+ },
+ {
+  "script": "head -c 0 fruits",
+  "stdout": "",
+  "code": 0
+ },
+ {
+  "script": "head -3 fruits",
+  "stdout": "banana\napple\ncherry\n",
+  "code": 0
+ },
+ {
+  "script": "tail -n +2 fruits",
+  "stdout": "apple\ncherry\napple\n",
+  "code": 0
+ },
+ {
+  "script": "tail -n +1 nonl",
+  "stdout": "no newline",
+  "code": 0
+ },
+ {
+  "script": "tail -n +10 fruits",
+  "stdout": "",
+  "code": 0
+ },
+ {
+  "script": "tail -c 4 fruits",
+  "stdout": "ple\n",
+  "code": 0
+ },
+ {
+  "script": "tail -c 100 nonl",
+  "stdout": "no newline",
+  "code": 0
+ },
+ {
+  "script": "tail -c +3 nonl",
+  "stdout": " newline",
+  "code": 0
+ },
+ {
+  "script": "tail -2 fruits",
+  "stdout": "cherry\napple\n",
+  "code": 0
+ },
+ {
+  "script": "seq 1 10 | tail -n +8",
+  "stdout": "8\n9\n10\n",
+  "code": 0
+ },
+ {
+  "script": "seq 1 5 | head -c 4",
+  "stdout": "1\n2\n",
+  "code": 0
+ },
+ {
+  "script": "grep 'a\\|c' fruits",
+  "stdout": "banana\napple\ncherry\napple\n",
+  "code": 0
+ },
+ {
+  "script": "grep 'ap\\+le' fruits",
+  "stdout": "apple\napple\n",
+  "code": 0
+ },
+ {
+  "script": "grep 'b\\(an\\)\\{2\\}a' fruits",
+  "stdout": "banana\n",
+  "code": 0
+ },
+ {
+  "script": "grep -E 'b(an){2}a' fruits",
+  "stdout": "banana\n",
+  "code": 0
+ },
+ {
+  "script": "grep -E 'apple|cherry' fruits",
+  "stdout": "apple\ncherry\napple\n",
+  "code": 0
+ },
+ {
+  "script": "grep 'a(p' fruits",
+  "stdout": "",
+  "code": 1
+ },
+ {
+  "script": "grep -o an fruits",
+  "stdout": "an\nan\n",
+  "code": 0
+ },
+ {
+  "script": "grep -on an fruits",
+  "stdout": "1:an\n1:an\n",
+  "code": 0
+ },
+ {
+  "script": "grep -o 'a.' fruits nums",
+  "stdout": "fruits:an\nfruits:an\nfruits:ap\nfruits:ap\n",
+  "code": 0
+ },
+ {
+  "script": "grep -x apple fruits",
+  "stdout": "apple\napple\n",
+  "code": 0
+ },
+ {
+  "script": "grep -x app fruits",
+  "stdout": "",
+  "code": 1
+ },
+ {
+  "script": "grep -w world hello",
+  "stdout": "hello world\n",
+  "code": 0
+ },
+ {
+  "script": "grep -iw HELLO hello",
+  "stdout": "Hello World\nhello world\nHELLO\n",
+  "code": 0
+ },
+ {
+  "script": "grep -h apple fruits nums",
+  "stdout": "apple\napple\n",
+  "code": 0
+ },
+ {
+  "script": "grep -H apple fruits",
+  "stdout": "fruits:apple\nfruits:apple\n",
+  "code": 0
+ },
+ {
+  "script": "grep -A 1 banana fruits",
+  "stdout": "banana\napple\n",
+  "code": 0
+ },
+ {
+  "script": "grep -B 1 cherry fruits",
+  "stdout": "apple\ncherry\n",
+  "code": 0
+ },
+ {
+  "script": "grep -C 1 cherry fruits",
+  "stdout": "apple\ncherry\napple\n",
+  "code": 0
+ },
+ {
+  "script": "grep -n -A 1 banana fruits",
+  "stdout": "1:banana\n2-apple\n",
+  "code": 0
+ },
+ {
+  "script": "grep -A 1 apple fruits",
+  "stdout": "apple\ncherry\napple\n",
+  "code": 0
+ },
+ {
+  "script": "seq 1 20 | grep -A 1 -B 1 '^[05]$\\|^1[05]$'",
+  "stdout": "4\n5\n6\n--\n9\n10\n11\n--\n14\n15\n16\n",
+  "code": 0
+ },
+ {
+  "script": "seq 1 20 | grep -C 2 10",
+  "stdout": "8\n9\n10\n11\n12\n",
+  "code": 0
+ },
+ {
+  "script": "seq 1 30 | grep -n -C 1 '^1.$' | head -n 20",
+  "stdout": "9-9\n10:10\n11:11\n12:12\n13:13\n14:14\n15:15\n16:16\n17:17\n18:18\n19:19\n20-20\n",
+  "code": 0
+ },
+ {
+  "script": "grep -A 1 a fruits nums colon",
+  "stdout": "fruits:banana\nfruits:apple\nfruits-cherry\nfruits:apple\n--\ncolon:a:b:c\ncolon-d:e:f\n",
+  "code": 0
+ },
+ {
+  "script": "grep -c -A 1 apple fruits",
+  "stdout": "2\n",
+  "code": 0
+ },
+ {
+  "script": "grep '[[:digit:]]' nums fruits",
+  "stdout": "nums:3\nnums:10\nnums:2\nnums:10\n",
+  "code": 0
+ },
+ {
+  "script": "grep '^[^a]' fruits",
+  "stdout": "banana\ncherry\n",
+  "code": 0
+ },
+ {
+  "script": "grep '\\\u003cwor' hello",
+  "stdout": "hello world\n",
+  "code": 0
+ },
+ {
+  "script": "grep 'ld\\\u003e' hello",
+  "stdout": "Hello World\nhello world\n",
+  "code": 0
+ },
+ {
+  "script": "grep '*' fruits",
+  "stdout": "",
+  "code": 1
+ },
+ {
+  "script": "grep 'a*' empty",
+  "stdout": "",
+  "code": 1
+ },
+ {
+  "script": "grep -v '' fruits",
+  "stdout": "",
+  "code": 1
+ },
+ {
+  "script": "grep -e 'x\\.y' fruits",
+  "stdout": "",
+  "code": 1
+ },
+ {
+  "script": "grep -F '*' fruits",
+  "stdout": "",
+  "code": 1
+ },
+ {
+  "script": "grep -rl x d | sort",
+  "stdout": "d/x\n",
+  "code": 0
+ },
+ {
+  "script": "grep -rn y . | sort",
+  "stdout": "./d/sub/y:1:y\n./fruits:3:cherry\n",
+  "code": 0
+ },
+ {
+  "script": "grep -s apple missing fruits",
+  "stdout": "fruits:apple\nfruits:apple\n",
+  "code": 2
+ },
+ {
+  "script": "uniq -c fruits",
+  "stdout": "      1 banana\n      1 apple\n      1 cherry\n      1 apple\n",
+  "code": 0
+ },
+ {
+  "script": "sort fruits | uniq -c",
+  "stdout": "      2 apple\n      1 banana\n      1 cherry\n",
+  "code": 0
+ },
+ {
+  "script": "sort fruits | uniq -cd",
+  "stdout": "      2 apple\n",
+  "code": 0
+ },
+ {
+  "script": "sort hello | uniq -i",
+  "stdout": "HELLO\nHello World\n",
+  "code": 0
+ },
+ {
+  "script": "uniq -u nums",
+  "stdout": "3\n10\n2\n10\n",
+  "code": 0
+ },
+ {
+  "script": "uniq -d nums",
+  "stdout": "",
+  "code": 0
+ },
+ {
+  "script": "cut -c1,3 fruits",
+  "stdout": "bn\nap\nce\nap\n",
+  "code": 0
+ },
+ {
+  "script": "cut -c-2 fruits",
+  "stdout": "ba\nap\nch\nap\n",
+  "code": 0
+ },
+ {
+  "script": "cut -c2-4 fruits",
+  "stdout": "ana\nppl\nher\nppl\n",
+  "code": 0
+ },
+ {
+  "script": "cut -b1-2 fruits",
+  "stdout": "ba\nap\nch\nap\n",
+  "code": 0
+ },
+ {
+  "script": "cut -c100 fruits",
+  "stdout": "\n\n\n\n",
+  "code": 0
+ },
+ {
+  "script": "cut -c1-3 nonl",
+  "stdout": "no \n",
+  "code": 0
+ },
+ {
+  "script": "cut -d: -f3,1 colon",
+  "stdout": "a:c\nd:f\n",
+  "code": 0
+ },
+ {
+  "script": "cut -f2 words",
+  "stdout": "one two  three\nfour\n",
+  "code": 0
+ },
+ {
+  "script": "cut -d: -f0 colon",
+  "stdout": "",
+  "code": 1
+ },
+ {
+  "script": "tr -s a \u003c fruits",
+  "stdout": "banana\napple\ncherry\napple\n",
+  "code": 0
+ },
+ {
+  "script": "tr -s ' \\t' \u003c words",
+  "stdout": "one two three\n\tfour\n",
+  "code": 0
+ },
+ {
+  "script": "tr -s 'a-z' 'A-Z' \u003c fruits",
+  "stdout": "BANANA\nAPLE\nCHERY\nAPLE\n",
+  "code": 0
+ },
+ {
+  "script": "tr -cd 'a\\n' \u003c fruits",
+  "stdout": "aaa\na\n\na\n",
+  "code": 0
+ },
+ {
+  "script": "tr -c 'a-z\\n' '_' \u003c hello",
+  "stdout": "_ello__orld\nhello_world\n_____\n",
+  "code": 0
+ },
+ {
+  "script": "tr -d 'a-c' \u003c fruits",
+  "stdout": "nn\npple\nherry\npple\n",
+  "code": 0
+ },
+ {
+  "script": "tr -ds 'a' 'n' \u003c fruits",
+  "stdout": "bn\npple\ncherry\npple\n",
+  "code": 0
+ },
+ {
+  "script": "tr '[:upper:]' '[:lower:]' \u003c hello",
+  "stdout": "hello world\nhello world\nhello\n",
+  "code": 0
+ },
+ {
+  "script": "tr -d '[:space:]' \u003c words",
+  "stdout": "onetwothreefour",
+  "code": 0
+ },
+ {
+  "script": "tr -cs '[:alpha:]' '\\n' \u003c hello",
+  "stdout": "Hello\nWorld\nhello\nworld\nHELLO\n",
+  "code": 0
+ },
+ {
+  "script": "tr abc x \u003c fruits",
+  "stdout": "xxnxnx\nxpple\nxherry\nxpple\n",
+  "code": 0
+ },
+ {
+  "script": "tr -d '[:punct:]' \u003c colon",
+  "stdout": "abc\ndef\n",
+  "code": 0
+ },
+ {
+  "script": "sed -n '1p;3p' fruits",
+  "stdout": "banana\ncherry\n",
+  "code": 0
+ },
+ {
+  "script": "sed '1d;3d' fruits",
+  "stdout": "apple\napple\n",
+  "code": 0
+ },
+ {
+  "script": "sed -n '2,$p' fruits",
+  "stdout": "apple\ncherry\napple\n",
+  "code": 0
+ },
+ {
+  "script": "sed '2,$d' fruits",
+  "stdout": "banana\n",
+  "code": 0
+ },
+ {
+  "script": "sed -n '/banana/,/cherry/p' fruits",
+  "stdout": "banana\napple\ncherry\n",
+  "code": 0
+ },
+ {
+  "script": "sed '/apple/,/cherry/d' fruits",
+  "stdout": "banana\n",
+  "code": 0
+ },
+ {
+  "script": "sed -n '2,+1p' fruits",
+  "stdout": "apple\ncherry\n",
+  "code": 0
+ },
+ {
+  "script": "sed '2!d' fruits",
+  "stdout": "apple\n",
+  "code": 0
+ },
+ {
+  "script": "sed -n '/apple/!p' fruits",
+  "stdout": "banana\ncherry\n",
+  "code": 0
+ },
+ {
+  "script": "sed '2q' fruits",
+  "stdout": "banana\napple\n",
+  "code": 0
+ },
+ {
+  "script": "sed -n '2{p;q}' fruits",
+  "stdout": "apple\n",
+  "code": 0
+ },
+ {
+  "script": "sed 2q fruits nums",
+  "stdout": "banana\napple\n",
+  "code": 0
+ },
+ {
+  "script": "sed -n '5p' fruits nums",
+  "stdout": "3\n",
+  "code": 0
+ },
+ {
+  "script": "sed -n '$p' fruits nums",
+  "stdout": "10\n",
+  "code": 0
+ },
+ {
+  "script": "sed '$!d' fruits",
+  "stdout": "apple\n",
+  "code": 0
+ },
+ {
+  "script": "sed 's/a/A/3' fruits",
+  "stdout": "bananA\napple\ncherry\napple\n",
+  "code": 0
+ },
+ {
+  "script": "sed 's/a/A/2g' fruits",
+  "stdout": "banAnA\napple\ncherry\napple\n",
+  "code": 0
+ },
+ {
+  "script": "sed 's/APPLE/x/i' fruits",
+  "stdout": "banana\nx\ncherry\nx\n",
+  "code": 0
+ },
+ {
+  "script": "sed -n 's/apple/APPLE/p' fruits",
+  "stdout": "APPLE\nAPPLE\n",
+  "code": 0
+ },
+ {
+  "script": "sed -n 's/a/A/gp' fruits",
+  "stdout": "bAnAnA\nApple\nApple\n",
+  "code": 0
+ },
+ {
+  "script": "sed 's/a\\|e/_/g' fruits",
+  "stdout": "b_n_n_\n_ppl_\nch_rry\n_ppl_\n",
+  "code": 0
+ },
+ {
+  "script": "sed -E 's/a|e/_/g' fruits",
+  "stdout": "b_n_n_\n_ppl_\nch_rry\n_ppl_\n",
+  "code": 0
+ },
+ {
+  "script": "sed 's/\\(a\\)\\(n\\)/\\2\\1/g' fruits",
+  "stdout": "bnanaa\napple\ncherry\napple\n",
+  "code": 0
+ },
+ {
+  "script": "sed -E 's/(a)(n)/\\2\\1/g' fruits",
+  "stdout": "bnanaa\napple\ncherry\napple\n",
+  "code": 0
+ },
+ {
+  "script": "sed 's/a/\\n/' fruits",
+  "stdout": "b\nnana\n\npple\ncherry\n\npple\n",
+  "code": 0
+ },
+ {
+  "script": "sed 's/an/[\u0026]/g' fruits",
+  "stdout": "b[an][an]a\napple\ncherry\napple\n",
+  "code": 0
+ },
+ {
+  "script": "sed 's/a/\\\u0026/' fruits",
+  "stdout": "b\u0026nana\n\u0026pple\ncherry\n\u0026pple\n",
+  "code": 0
+ },
+ {
+  "script": "sed 's/[aeiou]//g' fruits",
+  "stdout": "bnn\nppl\nchrry\nppl\n",
+  "code": 0
+ },
+ {
+  "script": "sed 's/^/\u003e /' fruits",
+  "stdout": "\u003e banana\n\u003e apple\n\u003e cherry\n\u003e apple\n",
+  "code": 0
+ },
+ {
+  "script": "sed 's/$/!/' fruits",
+  "stdout": "banana!\napple!\ncherry!\napple!\n",
+  "code": 0
+ },
+ {
+  "script": "sed 's/n*/X/g' fruits",
+  "stdout": "XbXaXaXaX\nXaXpXpXlXeX\nXcXhXeXrXrXyX\nXaXpXpXlXeX\n",
+  "code": 0
+ },
+ {
+  "script": "sed 's/a/b/;s/b/c/' fruits",
+  "stdout": "cbnana\ncpple\ncherry\ncpple\n",
+  "code": 0
+ },
+ {
+  "script": "sed -e '1d' -e 's/a/A/' fruits",
+  "stdout": "Apple\ncherry\nApple\n",
+  "code": 0
+ },
+ {
+  "script": "sed -n -e '2p' fruits",
+  "stdout": "apple\n",
+  "code": 0
+ },
+ {
+  "script": "sed -ne '2p' fruits",
+  "stdout": "apple\n",
+  "code": 0
+ },
+ {
+  "script": "sed '/^$/d' words",
+  "stdout": "one two  three\n\tfour\n",
+  "code": 0
+ },
+ {
+  "script": "sed 's#/#_#g' colon",
+  "stdout": "a:b:c\nd:e:f\n",
+  "code": 0
+ },
+ {
+  "script": "sed 's/a/A/' empty",
+  "stdout": "",
+  "code": 0
+ },
+ {
+  "script": "sed '1d' nonl",
+  "stdout": "",
+  "code": 0
+ },
+ {
+  "script": "sed -n '$p' nonl",
+  "stdout": "no newline",
+  "code": 0
+ },
+ {
+  "script": "sed -n 'p' nonl",
+  "stdout": "no newline",
+  "code": 0
+ },
+ {
+  "script": "sed p nonl",
+  "stdout": "no newline\nno newline",
+  "code": 0
+ },
+ {
+  "script": "sed -n '1p;1p' fruits",
+  "stdout": "banana\nbanana\n",
+  "code": 0
+ },
+ {
+  "script": "sed '1,2!d' fruits",
+  "stdout": "banana\napple\n",
+  "code": 0
+ },
+ {
+  "script": "sed '3,1p' fruits",
+  "stdout": "banana\napple\ncherry\ncherry\napple\n",
+  "code": 0
+ },
+ {
+  "script": "sed -n '/a/,2p' fruits",
+  "stdout": "banana\napple\napple\n",
+  "code": 0
+ },
+ {
+  "script": "sed 'y/abc/xyz/' fruits",
+  "stdout": "yxnxnx\nxpple\nzherry\nxpple\n",
+  "code": 0
+ },
+ {
+  "script": "sed",
+  "stdout": "",
+  "code": 1
+ },
+ {
+  "script": "sed -i '2d' fruits; cat fruits",
+  "stdout": "banana\ncherry\napple\n",
+  "code": 0
+ },
+ {
+  "script": "sed -i 's/a/A/;1d' fruits nums; cat fruits nums",
+  "stdout": "Apple\ncherry\nApple\n10\n2\n10\n",
+  "code": 0
+ },
+ {
+  "script": "sed -i 's/a/A/' missing; echo $?",
+  "stdout": "2\n",
+  "code": 0
+ },
+ {
+  "script": "dirname a//b//",
+  "stdout": "a\n",
+  "code": 0
+ },
+ {
+  "script": "dirname ''",
+  "stdout": ".\n",
+  "code": 0
+ },
+ {
+  "script": "basename ''",
+  "stdout": "\n",
+  "code": 0
+ },
+ {
+  "script": "seq 3 | sed 's/$/,/' | tr -d '\\n'",
+  "stdout": "1,2,3,",
+  "code": 0
+ },
+ {
+  "script": "seq 1 5 | sort -rn | head -n 2",
+  "stdout": "5\n4\n",
+  "code": 0
+ },
+ {
+  "script": "printf 'b\\na\\nb\\n' | sort | uniq -c | sort -rn | head -n 1",
+  "stdout": "      2 b\n",
+  "code": 0
+ },
+ {
+  "script": "grep -r x | sort",
+  "stdout": "d/x:x\n",
+  "code": 0
+ },
+ {
+  "script": "grep -r x d/ | sort",
+  "stdout": "d/x:x\n",
+  "code": 0
+ },
+ {
+  "script": "grep -rc a . | sort",
+  "stdout": "./colon:1\n./d/sub/y:0\n./d/x:0\n./empty:0\n./fruits:3\n./hello:0\n./nonl:0\n./nums:0\n./words:0\n",
+  "code": 0
+ },
+ {
+  "script": "sed -n '/apple/{p;q}' fruits",
+  "stdout": "apple\n",
+  "code": 0
+ },
+ {
+  "script": "sed '2,3{s/a/A/;s/p/P/}' fruits",
+  "stdout": "banana\nAPple\ncherry\napple\n",
+  "code": 0
+ },
+ {
+  "script": "sed -n '1,3{/apple/p}' fruits",
+  "stdout": "apple\n",
+  "code": 0
+ },
+ {
+  "script": "sed '1{d}' fruits",
+  "stdout": "apple\ncherry\napple\n",
+  "code": 0
+ },
+ {
+  "script": "sed -n '2{p' fruits",
+  "stdout": "",
+  "code": 1
+ },
+ {
+  "script": "sed 'y/abc/ABC/;s/A/x/' fruits",
+  "stdout": "BxnAnA\nxpple\nCherry\nxpple\n",
+  "code": 0
+ },
+ {
+  "script": "sed 'y/ab/x/' fruits",
+  "stdout": "",
+  "code": 1
+ },
+ {
+  "script": "sed -nE -e 's/(a)/\u003c\\1\u003e/p' fruits",
+  "stdout": "b\u003ca\u003enana\n\u003ca\u003epple\n\u003ca\u003epple\n",
+  "code": 0
+ },
+ {
+  "script": "sed -n '$p;$p' nonl",
+  "stdout": "no newline\nno newline",
+  "code": 0
+ },
+ {
+  "script": "sed 'p;p' nonl",
+  "stdout": "no newline\nno newline\nno newline",
+  "code": 0
+ },
+ {
+  "script": "sed -n '1p;$p' fruits nonl",
+  "stdout": "banana\nno newline",
+  "code": 0
+ }
+]
