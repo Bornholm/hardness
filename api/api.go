@@ -64,8 +64,9 @@ type SnapshotEntry struct {
 	Data []byte `json:"data,omitempty"`
 	// ModTime is the modification time, in RFC 3339 format.
 	ModTime string `json:"mod_time,omitempty"`
-	// Mode holds the permission bits. Zero leaves the default ones.
-	Mode uint32 `json:"mode,omitempty"`
+	// Mode holds the permission bits. A snapshot without one leaves the
+	// default bits, which is not the same as a mode of zero.
+	Mode *uint32 `json:"mode,omitempty"`
 }
 
 // ChangeSet lists what changed in the filesystem after a given generation.
@@ -362,11 +363,12 @@ func (s *Session) statResponse(p string) (Response, error) {
 
 // copyEntry copies one file or directory.
 func (s *Session) copyEntry(p string, info fs.FileInfo) (SnapshotEntry, error) {
+	mode := uint32(info.Mode().Perm())
 	item := SnapshotEntry{
 		Path:    p,
 		IsDir:   info.IsDir(),
 		ModTime: info.ModTime().UTC().Format(time.RFC3339Nano),
-		Mode:    uint32(info.Mode().Perm()),
+		Mode:    &mode,
 	}
 	if info.IsDir() {
 		return item, nil
@@ -448,32 +450,38 @@ func (s *Session) changes(since uint64) (*ChangeSet, error) {
 // of the snapshot, or to its home when that directory is not in the snapshot.
 // Shell variables and functions are left as they are.
 //
+// The home directory and /tmp are created when the snapshot holds nothing at
+// their paths, as in a new session.
+//
 // When the snapshot cannot be applied, because it exceeds the quota or holds
-// a file where another entry needs a directory, the filesystem comes back as
-// it was and the error is returned.
+// a file where another entry needs a directory, the files come back as they
+// were and the error is returned. Both the restore and its undoing rewrite
+// every file, so the next changes request reports all of them.
 func (s *Session) restore(ctx context.Context, snapshot *Snapshot) error {
 	previous, err := s.snapshot()
 	if err != nil {
 		return fmt.Errorf("restore: %w", err)
 	}
-	if err := s.replace(snapshot); err != nil {
-		if rerr := s.replace(previous); rerr != nil {
-			return fmt.Errorf("restore: %w, and the files could not be brought back: %v", err, rerr)
+	if err := s.replace(snapshot, true); err != nil {
+		if rerr := s.replace(previous, false); rerr != nil {
+			return fmt.Errorf("restore: %w", errors.Join(err, fmt.Errorf("bringing the files back: %w", rerr)))
 		}
 		return fmt.Errorf("restore: %w", err)
 	}
 	// A shell can remove the directory it is in, so a snapshot can name one
-	// that it does not hold.
-	dir := s.sh.Home()
-	if info, err := s.sh.FS().Stat(vfs.Clean(snapshot.Dir)); snapshot.Dir != "" && err == nil && info.IsDir() {
-		dir = snapshot.Dir
+	// that it does not hold, and it can hold a file where the home was.
+	for _, dir := range []string{snapshot.Dir, s.sh.Home()} {
+		if info, err := s.sh.FS().Stat(vfs.Clean(dir)); dir != "" && err == nil && info.IsDir() {
+			return s.sh.Chdir(ctx, dir)
+		}
 	}
-	return s.sh.Chdir(ctx, dir)
+	return s.sh.Chdir(ctx, "/")
 }
 
-// replace empties the filesystem and writes the entries of a snapshot. The
-// home directory and /tmp exist afterwards, as in a new session.
-func (s *Session) replace(snapshot *Snapshot) error {
+// replace empties the filesystem and writes the entries of a snapshot. With
+// base, it then creates the home directory and /tmp where nothing has their
+// path.
+func (s *Session) replace(snapshot *Snapshot, base bool) error {
 	fsys := s.sh.FS()
 	existing, err := fsys.ReadDir("/")
 	if err != nil {
@@ -502,11 +510,16 @@ func (s *Session) replace(snapshot *Snapshot) error {
 			return err
 		}
 	}
-	if err := vfs.MkdirAll(fsys, s.sh.Home(), 0o755); err != nil {
-		return err
-	}
-	if err := vfs.MkdirAll(fsys, "/tmp", 0o777); err != nil {
-		return err
+	if base {
+		for dir, perm := range map[string]fs.FileMode{s.sh.Home(): 0o755, "/tmp": 0o777} {
+			if _, err := fsys.Stat(dir); !errors.Is(err, fs.ErrNotExist) {
+				continue
+			}
+			// A file among the parents: the snapshot has it that way.
+			if err := vfs.MkdirAll(fsys, dir, perm); err != nil && !errors.Is(err, vfs.ErrNotDir) {
+				return err
+			}
+		}
 	}
 	// Modes and times go last: writing into a directory changes its time.
 	for _, entry := range snapshot.Entries {
@@ -514,8 +527,8 @@ func (s *Session) replace(snapshot *Snapshot) error {
 		if p == "/" {
 			continue
 		}
-		if entry.Mode != 0 {
-			if err := fsys.Chmod(p, fs.FileMode(entry.Mode)); err != nil {
+		if entry.Mode != nil {
+			if err := fsys.Chmod(p, fs.FileMode(*entry.Mode)); err != nil {
 				return err
 			}
 		}

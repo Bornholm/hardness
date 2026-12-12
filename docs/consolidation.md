@@ -115,7 +115,10 @@ Chaque correction a un test de régression, sauf mention contraire.
   (quota dépassé, fichier là où il faut un répertoire), les fichiers
   reviennent à leur état d'avant et l'erreur est rendue. Le retour arrière
   passe par une copie complète, donc il double la mémoire le temps de
-  l'opération. Les variables du shell ne sont pas touchées.
+  l'opération. Les variables du shell ne sont pas touchées. Une revue du
+  commit (`docs/reviews/2026-12-12-b809099.md`) a montré deux défauts,
+  corrigés : un snapshot où `/tmp` ou le répertoire personnel est un fichier
+  ne se restaurait pas, et un mode 000 revenait en 644 ou 755.
 - **Protocole.** Versionner les requêtes JSON et l'interface du module wasm.
   `hardness_call` doit refuser un pointeur ou une taille invalides au lieu de
   planter le module.

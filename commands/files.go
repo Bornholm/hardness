@@ -145,7 +145,7 @@ func ls(ctx context.Context, c *shell.Call) int {
 			fmt.Fprintln(c.Stdout, name)
 			return
 		}
-		fmt.Fprintf(c.Stdout, "%s %8d %s %s\n", info.Mode(), info.Size(), info.ModTime().Format("Jan _2 15:04"), name)
+		fmt.Fprintf(c.Stdout, "%s %8d %s %s\n", info.Mode(), info.Size(), info.ModTime().Local().Format("Jan _2 15:04"), name)
 	}
 	code := 0
 	var list func(target string, header bool)

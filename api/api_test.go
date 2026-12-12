@@ -227,6 +227,55 @@ func TestRestoreReplacesTheFiles(t *testing.T) {
 	}
 }
 
+// A snapshot taken from a session comes back whatever the session did to its
+// own base directories and modes.
+func TestRestoreTakesWhatSnapshotGives(t *testing.T) {
+	for name, script := range map[string]string{
+		"/tmp is a file":      `rm -r /tmp && echo x > /tmp && echo f > f`,
+		"the home is a file":  `echo f > /f && cd / && rm -r /home/user && echo x > /home/user`,
+		"/home is a file":     `echo f > /f && cd / && rm -r /home && echo x > /home`,
+		"a mode of zero":      `echo f > f && mkdir d && chmod 000 f d`,
+		"/tmp was removed":    `rm -r /tmp && echo f > f`,
+		"nothing was changed": `echo f > f`,
+	} {
+		s := newSession(t)
+		if res := call(t, s, api.Request{Op: "exec", Script: script}); res.Result.ExitCode != 0 {
+			t.Fatalf("%s: setup failed: %s", name, res.Result.Stderr)
+		}
+		const look = `cd /; ls -l / /home /home/user 2>&1 | cut -d' ' -f1,5-`
+		before := call(t, s, api.Request{Op: "exec", Script: look}).Result.Stdout
+		snap := call(t, s, api.Request{Op: "snapshot"}).Snapshot
+
+		// Applied to a new session, then to itself after a failed restore.
+		fresh := newSession(t)
+		if res := call(t, fresh, api.Request{Op: "restore", Snapshot: snap}); !res.OK {
+			t.Fatalf("%s: restore failed: %s", name, res.Error)
+		}
+		after := call(t, fresh, api.Request{Op: "exec", Script: look}).Result.Stdout
+		if name == "/tmp was removed" {
+			// A restore gives a session its /tmp back.
+			if !strings.Contains(after, "drwxrwxrwx") {
+				t.Errorf("%s: no /tmp after the restore:\n%s", name, after)
+			}
+		} else if after != before {
+			t.Errorf("%s: after the restore:\n%s\nwant:\n%s", name, after, before)
+		}
+
+		bad := &api.Snapshot{Entries: []api.SnapshotEntry{
+			{Path: "/a", Data: []byte("file")},
+			{Path: "/a/b", Data: []byte("below a file")},
+		}}
+		if res := call(t, s, api.Request{Op: "restore", Snapshot: bad}); res.OK {
+			t.Fatalf("%s: the bad restore succeeded", name)
+		} else if strings.Contains(res.Error, "bringing the files back") {
+			t.Fatalf("%s: %s", name, res.Error)
+		}
+		if got := call(t, s, api.Request{Op: "exec", Script: look}).Result.Stdout; got != before {
+			t.Errorf("%s: after the failed restore:\n%s\nwant:\n%s", name, got, before)
+		}
+	}
+}
+
 func TestFailedRestoreBringsTheFilesBack(t *testing.T) {
 	s, err := api.NewSession(api.Options{MaxBytes: 1024})
 	if err != nil {
@@ -364,7 +413,7 @@ func TestExecutableBitSurvivesSnapshotsAndChanges(t *testing.T) {
 
 	// chmod alone is a change a store must hear about.
 	set := call(t, first, api.Request{Op: "changes", Since: since}).Changes
-	if len(set.Upserts) != 1 || set.Upserts[0].Path != "/home/user/run.sh" || set.Upserts[0].Mode != 0o755 {
+	if len(set.Upserts) != 1 || set.Upserts[0].Path != "/home/user/run.sh" || set.Upserts[0].Mode == nil || *set.Upserts[0].Mode != 0o755 {
 		t.Fatalf("chmod is not reported: %+v", set.Upserts)
 	}
 
