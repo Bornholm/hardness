@@ -135,10 +135,13 @@ func (e PanicError) Error() string {
 
 // EndScript forgets what upstream keeps from one Run to the next and that
 // belongs to one script: the EXIT and ERR traps, and the options changed
-// with set, among which -n would leave a runner that runs nothing.
+// with set, among which -n would leave a runner that runs nothing. It also
+// puts back what a script ended by a panic did not: the depth of calls, and
+// being in a function or a sourced file.
 func (r *Runner) EndScript() {
 	r.callbackExit, r.callbackErr = "", ""
 	r.opts = r.origOpts
+	r.funcDepth, r.inFunc, r.inSource = 0, false, false
 }
 
 // redirErr prints and returns the error of a redirection the interpreter does

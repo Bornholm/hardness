@@ -28,16 +28,20 @@ func eachLine(r io.Reader, fn func(line string) error) error {
 func eachRawLine(r io.Reader, fn func(line, end string) error) error {
 	br := bufio.NewReader(r)
 	for {
-		var raw string
+		// The pieces of a long line go to one buffer, which is copied once.
+		var long []byte
 		chunk, err := br.ReadSlice('\n')
 		for err == bufio.ErrBufferFull {
-			if len(raw)+len(chunk) > MaxLineBytes {
+			if len(long)+len(chunk) > MaxLineBytes {
 				return fmt.Errorf("a line is longer than %d MiB", MaxLineBytes>>20)
 			}
-			raw += string(chunk)
+			long = append(long, chunk...)
 			chunk, err = br.ReadSlice('\n')
 		}
-		raw += string(chunk)
+		raw := string(chunk)
+		if long != nil {
+			raw = string(append(long, chunk...))
+		}
 		if len(raw) > 0 {
 			line := strings.TrimSuffix(raw, "\n")
 			if ferr := fn(line, raw[len(line):]); ferr != nil {
@@ -333,6 +337,35 @@ func count(r io.Reader) (lines, words, size int, err error) {
 // grep supports -i -v -n -c -l -r -q -w -x -o -h -H -s -F -E, -e PATTERN and
 // the context options -A N, -B N and -C N. Patterns are POSIX ones, basic
 // unless -E is given, without backreferences.
+//
+// wordMatches returns the matches of grep -w in line, the first one only
+// unless all is set: those of the first group of re that no word character
+// precedes. re itself requires that none follows.
+func wordMatches(re *regexp.Regexp, line string, all bool) []string {
+	var found []string
+	for pos := 0; pos <= len(line); {
+		loc := re.FindStringSubmatchIndex(line[pos:])
+		if loc == nil {
+			break
+		}
+		start, end := pos+loc[2], pos+loc[3]
+		pos = start + 1
+		if start > 0 && isWordByte(line[start-1]) {
+			continue
+		}
+		found = append(found, line[start:end])
+		if !all {
+			break
+		}
+		pos = max(pos, end)
+	}
+	return found
+}
+
+func isWordByte(b byte) bool {
+	return b == '_' || b >= '0' && b <= '9' || b >= 'a' && b <= 'z' || b >= 'A' && b <= 'Z'
+}
+
 func grep(ctx context.Context, c *shell.Call) int {
 	f, err := parseFlags(c.Args[1:], "ivnclrRqFEe:wxohHsA:B:C:")
 	if err != nil {
@@ -355,7 +388,10 @@ func grep(ctx context.Context, c *shell.Call) int {
 	case f.has('x'):
 		expr = "^(?:" + expr + ")$"
 	case f.has('w'):
-		expr = `\b(?:` + expr + `)\b`
+		// What follows the word is part of the expression, so that the
+		// engine tries a shorter match; what precedes it is checked by
+		// wordMatches.
+		expr = "(" + expr + ")(?:[^0-9A-Za-z_]|$)"
 	}
 	if f.has('i') {
 		expr = "(?i)" + expr
@@ -364,6 +400,11 @@ func grep(ctx context.Context, c *shell.Call) int {
 	if err != nil {
 		c.Errorf("invalid pattern: %v", err)
 		return 2
+	}
+	matches, findAll := re.MatchString, func(line string) []string { return re.FindAllString(line, -1) }
+	if f.has('w') && !f.has('x') {
+		matches = func(line string) bool { return len(wordMatches(re, line, false)) > 0 }
+		findAll = func(line string) []string { return wordMatches(re, line, true) }
 	}
 	before, after := 0, 0
 	for flag, target := range map[byte][]*int{'A': {&after}, 'B': {&before}, 'C': {&before, &after}} {
@@ -413,7 +454,7 @@ func grep(ctx context.Context, c *shell.Call) int {
 		}
 		err := eachLine(r, func(line string) error {
 			lineNo++
-			if re.MatchString(line) == f.has('v') {
+			if matches(line) == f.has('v') {
 				switch {
 				case afterLeft > 0:
 					afterLeft--
@@ -434,7 +475,7 @@ func grep(ctx context.Context, c *shell.Call) int {
 				return nil
 			}
 			if f.has('o') {
-				for _, found := range re.FindAllString(line, -1) {
+				for _, found := range findAll(line) {
 					if found == "" || f.has('v') {
 						continue
 					}
@@ -685,18 +726,22 @@ func cut(ctx context.Context, c *shell.Call) int {
 				}
 				out = strings.Join(kept, delim)
 			case f.has('b'):
+				var kept strings.Builder
 				for i := 0; i < len(line); i++ {
 					if inSpans(spans, i+1) {
-						out += line[i : i+1]
+						kept.WriteByte(line[i])
 					}
 				}
+				out = kept.String()
 			default:
+				var kept strings.Builder
 				pos := 0
 				for _, r := range line {
 					if pos++; inSpans(spans, pos) {
-						out += string(r)
+						kept.WriteRune(r)
 					}
 				}
+				out = kept.String()
 			}
 			_, err := fmt.Fprintln(c.Stdout, out)
 			return err

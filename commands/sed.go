@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"regexp"
 	"strconv"
 	"strings"
@@ -39,6 +40,7 @@ type sedCommand struct {
 	from, to *sedAddress
 	negate   bool
 	name     byte // s, y, p, d, q, or { for a block
+	exit     int  // of q
 	block    []*sedCommand
 	from2to  map[rune]rune // of y
 
@@ -250,7 +252,8 @@ func (p *sedParser) commands(inBlock bool) ([]*sedCommand, error) {
 		switch cmd.name {
 		case 'p', 'd':
 		case 'q':
-			p.number()
+			p.skip(" \t")
+			cmd.exit, _ = p.number()
 		case 's':
 			if err := p.substitution(cmd); err != nil {
 				return nil, err
@@ -379,6 +382,7 @@ type sedRun struct {
 	pending, pendingEnd string
 	hasPending          bool
 	quit                bool
+	exit                int // of the q command that ended the run
 	// missingEnd is set once a line without a line end was printed: the
 	// end is added if something else follows.
 	missingEnd bool
@@ -445,7 +449,7 @@ func (s *sedRun) apply(cmds []*sedCommand, line *string, end string, last bool) 
 		case 'd':
 			return true, nil
 		case 'q':
-			s.quit = true
+			s.quit, s.exit = true, cmd.exit
 		case '{':
 			deleted, err = s.apply(cmd.block, line, end, last)
 		}
@@ -537,7 +541,7 @@ func sed(ctx context.Context, c *shell.Call) int {
 		if code != 0 {
 			return 2
 		}
-		return 0
+		return run.exit
 	}
 	code := 0
 	for _, name := range names {
@@ -560,7 +564,11 @@ func sed(ctx context.Context, c *shell.Call) int {
 			code = 2
 			continue
 		}
-		if err := vfs.WriteFile(c.FS, p, []byte(out.String()), 0o644); err != nil {
+		mode := fs.FileMode(0o644)
+		if info, err := c.FS.Stat(p); err == nil {
+			mode = info.Mode().Perm()
+		}
+		if err := vfs.WriteFile(c.FS, p, []byte(out.String()), mode); err != nil {
 			c.Errorf("can't write %s: %s", name, errText(err))
 			code = 2
 		}

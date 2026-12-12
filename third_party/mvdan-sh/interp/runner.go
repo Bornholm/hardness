@@ -1099,12 +1099,16 @@ func (r *Runner) call(ctx context.Context, pos syntax.Pos, args []string) {
 		origEnv := r.writeEnv
 		r.writeEnv = &overlayEnviron{parent: r.writeEnv, funcScope: true}
 
+		// Deferred by hardness: a panic in the body, which the host
+		// recovers, must not leave the scope of the function in place.
+		defer func() {
+			r.writeEnv = origEnv
+			r.Params = oldParams
+			r.inFunc = oldInFunc
+		}()
+
 		r.stmt(ctx, body)
 
-		r.writeEnv = origEnv
-
-		r.Params = oldParams
-		r.inFunc = oldInFunc
 		r.exit.returning = false
 		return
 	}

@@ -136,7 +136,7 @@ Chaque correction a un test de régression, sauf mention contraire.
 
 ## Phase 3 : qualité et outillage (faite)
 
-- **Tests des commandes.** `commands/testdata/scripts.txt` liste 358 lignes de
+- **Tests des commandes.** `commands/testdata/scripts.txt` liste 376 lignes de
   commande. Leur sortie et leur code de retour sont comparés à ceux de GNU
   coreutils, grep, sed et findutils, enregistrés dans `expected.json` pour que
   le test tourne sans eux. La comparaison a montré des sorties fausses

@@ -239,7 +239,22 @@ diff -ruN a/mvdan-sh/interp/builtin.go b/mvdan-sh/interp/builtin.go
  		exit = r.exit
  	case "source", ".":
  		if len(args) < 1 {
-@@ -488,7 +490,13 @@
+@@ -476,6 +478,14 @@
+ 		oldParams := r.Params
+ 		oldSourceSetParams := r.sourceSetParams
+ 		oldInSource := r.inSource
++		// added by hardness: a panic the host recovers leaves the
++		// parameters of the caller in place.
++		finished := false
++		defer func() {
++			if !finished {
++				r.Params = oldParams
++			}
++		}()
+ 
+ 		// If we run "source file args...", set said args as parameters.
+ 		// Otherwise, keep the current parameters.
+@@ -488,7 +498,13 @@
  		// parameters.
  		r.sourceSetParams = false
  		r.inSource = true // know that we're inside a sourced script.
@@ -253,7 +268,15 @@ diff -ruN a/mvdan-sh/interp/builtin.go b/mvdan-sh/interp/builtin.go
  
  		// If we modified the parameters and the sourced file didn't
  		// explicitly set them, we restore the old ones.
-@@ -699,8 +707,8 @@
+@@ -497,6 +513,7 @@
+ 		}
+ 		r.sourceSetParams = oldSourceSetParams
+ 		r.inSource = oldInSource
++		finished = true
+ 
+ 		exit = r.exit
+ 		exit.returning = false
+@@ -699,8 +716,8 @@
  		var line []byte
  		var err error
  		if silent {
@@ -264,7 +287,7 @@ diff -ruN a/mvdan-sh/interp/builtin.go b/mvdan-sh/interp/builtin.go
  		} else {
  			line, err = r.readLine(ctx, raw)
  		}
-@@ -1037,7 +1045,7 @@
+@@ -1037,7 +1054,7 @@
  
  	stopc := make(chan struct{})
  	stop := context.AfterFunc(ctx, func() {
@@ -273,7 +296,7 @@ diff -ruN a/mvdan-sh/interp/builtin.go b/mvdan-sh/interp/builtin.go
  		close(stopc)
  	})
  	defer func() {
-@@ -1045,7 +1053,7 @@
+@@ -1045,7 +1062,7 @@
  			// The AfterFunc was started.
  			// Wait for it to complete, and reset the file's deadline.
  			<-stopc
@@ -285,7 +308,7 @@ diff -ruN a/mvdan-sh/interp/builtin.go b/mvdan-sh/interp/builtin.go
 diff -ruN a/mvdan-sh/interp/limits_hardness.go b/mvdan-sh/interp/limits_hardness.go
 --- a/mvdan-sh/interp/limits_hardness.go
 +++ b/mvdan-sh/interp/limits_hardness.go
-@@ -0,0 +1,150 @@
+@@ -0,0 +1,153 @@
 +// Added by hardness: bounds on what a script can make the interpreter hold in
 +// memory. Upstream has none, since a real shell leaves that to the system.
 +
@@ -423,10 +446,13 @@ diff -ruN a/mvdan-sh/interp/limits_hardness.go b/mvdan-sh/interp/limits_hardness
 +
 +// EndScript forgets what upstream keeps from one Run to the next and that
 +// belongs to one script: the EXIT and ERR traps, and the options changed
-+// with set, among which -n would leave a runner that runs nothing.
++// with set, among which -n would leave a runner that runs nothing. It also
++// puts back what a script ended by a panic did not: the depth of calls, and
++// being in a function or a sourced file.
 +func (r *Runner) EndScript() {
 +	r.callbackExit, r.callbackErr = "", ""
 +	r.opts = r.origOpts
++	r.funcDepth, r.inFunc, r.inSource = 0, false, false
 +}
 +
 +// redirErr prints and returns the error of a redirection the interpreter does
@@ -752,6 +778,27 @@ diff -ruN a/mvdan-sh/interp/runner.go b/mvdan-sh/interp/runner.go
  		// stack them to support nested func calls
  		oldParams := r.Params
  		r.Params = args[1:]
+@@ -1075,12 +1099,16 @@
+ 		origEnv := r.writeEnv
+ 		r.writeEnv = &overlayEnviron{parent: r.writeEnv, funcScope: true}
+ 
+-		r.stmt(ctx, body)
++		// Deferred by hardness: a panic in the body, which the host
++		// recovers, must not leave the scope of the function in place.
++		defer func() {
++			r.writeEnv = origEnv
++			r.Params = oldParams
++			r.inFunc = oldInFunc
++		}()
+ 
+-		r.writeEnv = origEnv
++		r.stmt(ctx, body)
+ 
+-		r.Params = oldParams
+-		r.inFunc = oldInFunc
+ 		r.exit.returning = false
+ 		return
+ 	}
 diff -ruN a/mvdan-sh/interp/stdio_hardness.go b/mvdan-sh/interp/stdio_hardness.go
 --- a/mvdan-sh/interp/stdio_hardness.go
 +++ b/mvdan-sh/interp/stdio_hardness.go

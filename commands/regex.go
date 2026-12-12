@@ -54,6 +54,15 @@ func posixToGo(pattern string, extended bool) string {
 			out.WriteByte(ch)
 		case !extended && ch == '*' && atStart:
 			out.WriteString(`\*`)
+		case !extended && ch == '^' && !atStart:
+			// In a basic expression ^ anchors at the start only, and $ at
+			// the end only: elsewhere they are ordinary characters.
+			out.WriteString(`\^`)
+		case !extended && ch == '^':
+			out.WriteByte(ch)
+			continue // a * after the anchor is still an ordinary character
+		case !extended && ch == '$' && !basicEnd(pattern[i+1:]):
+			out.WriteString(`\$`)
 		default:
 			out.WriteByte(ch)
 			if extended && (ch == '(' || ch == '|') {
@@ -61,9 +70,15 @@ func posixToGo(pattern string, extended bool) string {
 				continue
 			}
 		}
-		atStart = ch == '^' && i == 0
+		atStart = false
 	}
 	return out.String()
+}
+
+// basicEnd reports whether a basic expression ends where rest starts, or one
+// of its alternatives or groups does.
+func basicEnd(rest string) bool {
+	return rest == "" || strings.HasPrefix(rest, `\)`) || strings.HasPrefix(rest, `\|`)
 }
 
 // bracketEnd returns the index of the ] that closes the bracket expression

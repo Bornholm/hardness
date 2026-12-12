@@ -478,6 +478,14 @@ func (r *Runner) builtin(ctx context.Context, pos syntax.Pos, name string, args 
 		oldParams := r.Params
 		oldSourceSetParams := r.sourceSetParams
 		oldInSource := r.inSource
+		// added by hardness: a panic the host recovers leaves the
+		// parameters of the caller in place.
+		finished := false
+		defer func() {
+			if !finished {
+				r.Params = oldParams
+			}
+		}()
 
 		// If we run "source file args...", set said args as parameters.
 		// Otherwise, keep the current parameters.
@@ -505,6 +513,7 @@ func (r *Runner) builtin(ctx context.Context, pos syntax.Pos, name string, args 
 		}
 		r.sourceSetParams = oldSourceSetParams
 		r.inSource = oldInSource
+		finished = true
 
 		exit = r.exit
 		exit.returning = false

@@ -363,3 +363,21 @@ sed -nE -e 's/(a)/<\1>/p' fruits
 sed -n '$p;$p' nonl
 sed 'p;p' nonl
 sed -n '1p;$p' fruits nonl
+printf 'a - b\nfoo- x\nfoo-bar\n+1 up\nx+1\n' | grep -w -- '-'
+printf 'a - b\nfoo- x\nfoo-bar\n+1 up\nx+1\n' | grep -w 'foo-'
+printf 'a - b\nfoo- x\nfoo-bar\n+1 up\nx+1\n' | grep -w '+1'
+printf 'ab a\na a_ a\n' | grep -ow 'a'
+printf 'abc ab\n' | grep -ow 'ab*c*'
+printf 'a^b\nab\na$b\n$b\nb^\n' | grep 'a^b'
+printf 'a^b\nab\na$b\n$b\nb^\n' | grep 'a$b'
+printf 'a^b\nab\na$b\n$b\nb^\n' | grep 'b^'
+printf 'a^b\nab\na$b\n$b\nb^\n' | grep '^$b'
+printf 'a^b\nab\na$b\n$b\nb^\n' | grep '\(^a\)\(b$\)'
+printf 'a^b\nab\na$b\n$b\nb^\n' | grep 'b$\|^\$'
+printf 'a^b\nab\na$b\n$b\nb^\n' | grep -E 'a\^b|b\^$'
+printf 'a^b\n' | sed 's/a^b/x/'
+sed -n '2q 3' fruits; echo $?
+sed '2q5' fruits; echo $?
+sed q fruits; echo $?
+cp fruits run.sh; chmod 755 run.sh; sed -i 's/a/b/' run.sh; ls -l run.sh | cut -c1-10; chmod 600 run.sh; sed -i 's/b/c/' run.sh; ls -l run.sh | cut -c1-10
+printf 'abcdef\n' | cut -b2,4-5

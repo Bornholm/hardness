@@ -1788,5 +1788,95 @@
   "script": "sed -n '1p;$p' fruits nonl",
   "stdout": "banana\nno newline",
   "code": 0
+ },
+ {
+  "script": "printf 'a - b\\nfoo- x\\nfoo-bar\\n+1 up\\nx+1\\n' | grep -w -- '-'",
+  "stdout": "a - b\n",
+  "code": 0
+ },
+ {
+  "script": "printf 'a - b\\nfoo- x\\nfoo-bar\\n+1 up\\nx+1\\n' | grep -w 'foo-'",
+  "stdout": "foo- x\n",
+  "code": 0
+ },
+ {
+  "script": "printf 'a - b\\nfoo- x\\nfoo-bar\\n+1 up\\nx+1\\n' | grep -w '+1'",
+  "stdout": "+1 up\n",
+  "code": 0
+ },
+ {
+  "script": "printf 'ab a\\na a_ a\\n' | grep -ow 'a'",
+  "stdout": "a\na\na\n",
+  "code": 0
+ },
+ {
+  "script": "printf 'abc ab\\n' | grep -ow 'ab*c*'",
+  "stdout": "abc\nab\n",
+  "code": 0
+ },
+ {
+  "script": "printf 'a^b\\nab\\na$b\\n$b\\nb^\\n' | grep 'a^b'",
+  "stdout": "a^b\n",
+  "code": 0
+ },
+ {
+  "script": "printf 'a^b\\nab\\na$b\\n$b\\nb^\\n' | grep 'a$b'",
+  "stdout": "a$b\n",
+  "code": 0
+ },
+ {
+  "script": "printf 'a^b\\nab\\na$b\\n$b\\nb^\\n' | grep 'b^'",
+  "stdout": "b^\n",
+  "code": 0
+ },
+ {
+  "script": "printf 'a^b\\nab\\na$b\\n$b\\nb^\\n' | grep '^$b'",
+  "stdout": "$b\n",
+  "code": 0
+ },
+ {
+  "script": "printf 'a^b\\nab\\na$b\\n$b\\nb^\\n' | grep '\\(^a\\)\\(b$\\)'",
+  "stdout": "ab\n",
+  "code": 0
+ },
+ {
+  "script": "printf 'a^b\\nab\\na$b\\n$b\\nb^\\n' | grep 'b$\\|^\\$'",
+  "stdout": "a^b\nab\na$b\n$b\n",
+  "code": 0
+ },
+ {
+  "script": "printf 'a^b\\nab\\na$b\\n$b\\nb^\\n' | grep -E 'a\\^b|b\\^$'",
+  "stdout": "a^b\nb^\n",
+  "code": 0
+ },
+ {
+  "script": "printf 'a^b\\n' | sed 's/a^b/x/'",
+  "stdout": "x\n",
+  "code": 0
+ },
+ {
+  "script": "sed -n '2q 3' fruits; echo $?",
+  "stdout": "3\n",
+  "code": 0
+ },
+ {
+  "script": "sed '2q5' fruits; echo $?",
+  "stdout": "banana\napple\n5\n",
+  "code": 0
+ },
+ {
+  "script": "sed q fruits; echo $?",
+  "stdout": "banana\n0\n",
+  "code": 0
+ },
+ {
+  "script": "cp fruits run.sh; chmod 755 run.sh; sed -i 's/a/b/' run.sh; ls -l run.sh | cut -c1-10; chmod 600 run.sh; sed -i 's/b/c/' run.sh; ls -l run.sh | cut -c1-10",
+  "stdout": "-rwxr-xr-x\n-rw-------\n",
+  "code": 0
+ },
+ {
+  "script": "printf 'abcdef\\n' | cut -b2,4-5",
+  "stdout": "bde\n",
+  "code": 0
  }
 ]

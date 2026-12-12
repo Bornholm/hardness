@@ -304,6 +304,23 @@ func TestPanicOfACommandEndsTheScriptOnly(t *testing.T) {
 	}
 }
 
+// A panic unwinds through the calls of the script: the next script must not
+// find itself in the function, the eval or the sourced file that panicked.
+func TestPanicLeavesNoCallBehind(t *testing.T) {
+	sh := newShell(t, shell.Options{MaxDepth: 8})
+	sh.Register("boom", func(ctx context.Context, c *shell.Call) int { panic("bug in a command") })
+	sh.Run(context.Background(), `set -- kept; echo 'boom' > lib; f() { local v=inside; boom; }; g() { eval 'source lib a b'; }`)
+	for i := 0; i < 20; i++ {
+		sh.Run(context.Background(), `f x y`)
+		sh.Run(context.Background(), `g`)
+		sh.Run(context.Background(), `eval boom`)
+	}
+	res := sh.Run(context.Background(), `h() { echo "depth ok"; }; h; echo "$# $1 [$v]"; return 2>/dev/null; echo "not in a function"`)
+	if res.Stdout != "depth ok\n1 kept []\nnot in a function\n" {
+		t.Fatalf("stdout=%q stderr=%q", res.Stdout, res.Stderr)
+	}
+}
+
 // Found by FuzzRun: the trap ran again at the end of every later script.
 func TestTrapsEndWithTheirScript(t *testing.T) {
 	sh := newShell(t, shell.Options{})

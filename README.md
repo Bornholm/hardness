@@ -263,7 +263,7 @@ can be followed by a store.
   go in, nothing comes back. A file that asks for another interpreter, python
   for instance, is refused.
 - Commands cover common options only. `commands/testdata/scripts.txt` lists
-  what is checked against GNU coreutils, grep, sed and findutils: 358 command
+  what is checked against GNU coreutils, grep, sed and findutils: 376 command
   lines whose output and exit code are the same. Patterns are POSIX ones,
   basic or extended, without backreferences. `sed` has the commands `s`, `y`,
   `p`, `d`, `q` and blocks, with line, `$`, regular expression and range
