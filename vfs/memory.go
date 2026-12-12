@@ -15,10 +15,18 @@ import (
 // DefaultMaxBytes is the quota applied when MemoryOptions.MaxBytes is zero.
 const DefaultMaxBytes = 64 << 20
 
+// DefaultMaxFiles is the number of files and directories allowed when
+// MemoryOptions.MaxFiles is zero. An empty file costs no content byte, so the
+// byte quota alone does not bound the memory a tree takes.
+const DefaultMaxFiles = 100_000
+
 // MemoryOptions configures an in-memory filesystem.
 type MemoryOptions struct {
 	// MaxBytes bounds the total size of file contents. Zero means DefaultMaxBytes.
 	MaxBytes int64
+	// MaxFiles bounds the number of files and directories, the root apart.
+	// Zero means DefaultMaxFiles.
+	MaxFiles int
 	// Now returns the current time. Nil means time.Now.
 	Now func() time.Time
 }
@@ -30,6 +38,8 @@ type Memory struct {
 	root     *node
 	used     int64
 	maxBytes int64
+	files    int
+	maxFiles int
 	now      func() time.Time
 
 	// generation counts the changes made to the tree and to file contents.
@@ -58,10 +68,14 @@ func NewMemory(opts MemoryOptions) *Memory {
 	if opts.MaxBytes <= 0 {
 		opts.MaxBytes = DefaultMaxBytes
 	}
+	if opts.MaxFiles <= 0 {
+		opts.MaxFiles = DefaultMaxFiles
+	}
 	if opts.Now == nil {
 		opts.Now = time.Now
 	}
 	return &Memory{
+		maxFiles: opts.MaxFiles,
 		root:     &node{name: "/", mode: fs.ModeDir | 0o755, mtime: opts.Now(), children: map[string]*node{}},
 		maxBytes: opts.MaxBytes,
 		now:      opts.Now,
@@ -74,6 +88,13 @@ func (m *Memory) Used() int64 {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	return m.used
+}
+
+// Files returns the number of files and directories, the root apart.
+func (m *Memory) Files() int {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.files
 }
 
 // Generation implements ChangeTracker.
@@ -211,6 +232,10 @@ func (m *Memory) Mkdir(p string, perm fs.FileMode) error {
 	if _, ok := parent.children[base]; ok {
 		return pathErr("mkdir", p, fs.ErrExist)
 	}
+	if m.files >= m.maxFiles {
+		return pathErr("mkdir", p, ErrTooManyFiles)
+	}
+	m.files++
 	now := m.now()
 	parent.children[base] = &node{name: base, mode: fs.ModeDir | perm.Perm(), mtime: now, children: map[string]*node{}}
 	parent.mtime = now
@@ -237,6 +262,7 @@ func (m *Memory) Remove(p string) error {
 	}
 	m.used -= int64(len(n.data))
 	delete(parent.children, base)
+	m.files--
 	parent.mtime = m.now()
 	m.touchParent(p)
 	m.touch(p)
@@ -279,6 +305,7 @@ func (m *Memory) Rename(oldPath, newPath string) error {
 			return pathErr("rename", newPath, fs.ErrExist)
 		}
 		m.used -= size(existing)
+		m.files--
 	}
 	delete(oldParent.children, oldBase)
 	n.name = newBase
@@ -337,6 +364,10 @@ func (m *Memory) OpenFile(p string, flag int, perm fs.FileMode) (File, error) {
 		if perr != nil {
 			return nil, pathErr("open", p, perr)
 		}
+		if m.files >= m.maxFiles {
+			return nil, pathErr("open", p, ErrTooManyFiles)
+		}
+		m.files++
 		now := m.now()
 		n = &node{name: base, mode: perm.Perm(), mtime: now}
 		parent.children[base] = n

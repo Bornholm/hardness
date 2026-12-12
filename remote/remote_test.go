@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -77,5 +78,50 @@ func TestRefusesWhatItShould(t *testing.T) {
 		if status, _ := post(t, server.URL+c.path, c.contentType, c.body); status != c.status {
 			t.Errorf("%s: status %d, want %d", c.name, status, c.status)
 		}
+	}
+}
+
+func TestAsksForItsTokenAndBoundsTheCallsOfAClient(t *testing.T) {
+	echo := remote.Command{Info: hostcmd.Info{Name: "echo2"}, Run: func(ctx context.Context, call hostcmd.Call) hostcmd.Result {
+		return hostcmd.Result{Stdout: []byte("ok")}
+	}}
+	client := "a"
+	server := httptest.NewServer(remote.NewHandler(remote.Options{
+		Commands:       []remote.Command{echo},
+		Authorize:      remote.BearerToken("s3cret"),
+		CallsPerMinute: 2,
+		Client:         func(*http.Request) string { return client },
+	}))
+	defer server.Close()
+	do := func(method, path, token string) int {
+		t.Helper()
+		req, _ := http.NewRequest(method, server.URL+path, strings.NewReader(`{"args":[]}`))
+		req.Header.Set("Content-Type", "application/json")
+		if token != "" {
+			req.Header.Set("Authorization", "Bearer "+token)
+		}
+		res, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		res.Body.Close()
+		return res.StatusCode
+	}
+	for _, token := range []string{"", "wrong", "s3cre", "s3cret2"} {
+		if code := do("GET", "/", token); code != http.StatusUnauthorized {
+			t.Errorf("list with the token %q: %d", token, code)
+		}
+		if code := do("POST", "/echo2", token); code != http.StatusUnauthorized {
+			t.Errorf("call with the token %q: %d", token, code)
+		}
+	}
+	// Refused requests cost nothing of the allowance.
+	codes := []int{do("GET", "/", "s3cret"), do("POST", "/echo2", "s3cret"), do("POST", "/echo2", "s3cret"), do("POST", "/echo2", "s3cret")}
+	if want := []int{200, 200, 200, 429}; !reflect.DeepEqual(codes, want) {
+		t.Errorf("codes = %v, want %v", codes, want)
+	}
+	client = "b"
+	if code := do("POST", "/echo2", "s3cret"); code != 200 {
+		t.Errorf("another client: %d", code)
 	}
 }

@@ -21,13 +21,18 @@ const DEFAULT_TIMEOUT = 30000;
 const inWorker = typeof WorkerGlobalScope !== "undefined" && globalThis instanceof WorkerGlobalScope;
 
 // remoteCommands asks the server for its commands and resolves to the
-// commands option of Hardness.load. remote is a URL or { url, timeout }.
+// commands option of Hardness.load. remote is a URL or { url, timeout, token }:
+// the token is sent as a bearer token, to a server that asks for one. A page
+// that holds a token shows it to whoever uses the page.
 export async function remoteCommands(remote) {
-  const { url, timeout = DEFAULT_TIMEOUT } = typeof remote === "string" || remote instanceof URL ? { url: remote } : remote;
+  const { url, timeout = DEFAULT_TIMEOUT, token = null } =
+    typeof remote === "string" || remote instanceof URL ? { url: remote } : remote;
   const base = String(url).replace(/\/+$/, "");
   let infos;
   try {
-    const response = await fetch(`${base}/`, { headers: { Accept: "application/json" } });
+    const headers = { Accept: "application/json" };
+    if (token) headers.Authorization = `Bearer ${token}`;
+    const response = await fetch(`${base}/`, { headers });
     if (!response.ok) throw new Error(`HTTP ${response.status}`);
     infos = await response.json();
   } catch (err) {
@@ -35,18 +40,19 @@ export async function remoteCommands(remote) {
   }
   const commands = {};
   for (const { name, description, stdin } of infos) {
-    commands[name] = { description, stdin, run: (call) => runRemote(base, timeout, call) };
+    commands[name] = { description, stdin, run: (call) => runRemote(base, timeout, token, call) };
   }
   return commands;
 }
 
-function runRemote(base, timeout, call) {
+function runRemote(base, timeout, token, call) {
   if (typeof XMLHttpRequest === "undefined") {
     return { error: "remote commands need a browser" };
   }
   const xhr = new XMLHttpRequest();
   xhr.open("POST", `${base}/${encodeURIComponent(call.name)}`, false);
   xhr.setRequestHeader("Content-Type", "application/json");
+  if (token) xhr.setRequestHeader("Authorization", `Bearer ${token}`);
   // Browsers only accept a timeout on a synchronous request in a worker.
   if (inWorker) xhr.timeout = timeout;
   try {

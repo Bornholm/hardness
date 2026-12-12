@@ -97,8 +97,10 @@ export class Hardness {
 
   // source is a URL, a Response, or the bytes of hardness.wasm. commands maps
   // the names of the commands the host adds to the shell to
-  // { description, stdin, run }, as described at the top of this file.
-  static async load(source, { commands = {} } = {}) {
+  // { description, stdin, run }, as described at the top of this file. config
+  // sets the limits and the policy of the session, for instance
+  // { timeout_ms: 30000, deny: ["rm"] }: see Config in hardness.d.ts.
+  static async load(source, { commands = {}, config = null } = {}) {
     let memory;
     // The last thing the Go runtime printed: the reason of a crash.
     const runtime = { said: "" };
@@ -213,6 +215,8 @@ export class Hardness {
       );
     }
     const hardness = new Hardness(instance.exports, runtime);
+    // The module takes its configuration with its first request only.
+    if (config) hardness.call({ op: "configure", config });
     const infos = Object.entries(commands).map(([name, { description, stdin }]) => ({ name, description, stdin }));
     if (infos.length > 0) hardness.call({ op: "register_commands", commands: infos });
     return hardness;

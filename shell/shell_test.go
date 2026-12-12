@@ -341,3 +341,22 @@ func TestOptionsEndWithTheirScript(t *testing.T) {
 		t.Fatalf("stdout=%q stderr=%q", res.Stdout, res.Stderr)
 	}
 }
+
+func TestPolicyBoundsAScript(t *testing.T) {
+	sh := newShell(t, shell.Options{MaxScriptBytes: 200, MaxCommands: 5, Blocked: []string{"/etc/passwd", ""}})
+	for name, c := range map[string]struct{ script, stderr string }{
+		"a long script":            {"echo " + strings.Repeat("a", 200), "the script is longer than 200 bytes"},
+		"a blocked text":           {"echo hi; cat /etc/passwd", `the script contains "/etc/passwd"`},
+		"too many commands":        {"for i in 1 2 3 4 5 6 7; do seq 1; done; echo not reached", "started more than 5 commands"},
+		"too many through scripts": {"echo 'seq 1; seq 1; seq 1' > s; sh s; sh s; echo not reached", "started more than 5 commands"},
+	} {
+		res := sh.Run(context.Background(), c.script)
+		if res.ExitCode != 126 || !strings.Contains(res.Stderr, c.stderr) || strings.Contains(res.Stdout, "not reached") {
+			t.Errorf("%s: exit=%d stdout=%q stderr=%q", name, res.ExitCode, res.Stdout, res.Stderr)
+		}
+	}
+	// The count is per script.
+	if res := sh.Run(context.Background(), "seq 1; seq 1; echo ok"); res.ExitCode != 0 || res.Stdout != "1\n1\nok\n" {
+		t.Errorf("a short script after a refused one: %+v", res)
+	}
+}

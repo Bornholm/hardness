@@ -249,3 +249,19 @@ test("reports a module that ran out of memory", async () => {
   assert.throws(() => hardness.exec(script), (err) => err instanceof HardnessError && /crashed: out of memory/.test(err.message));
   assert.throws(() => hardness.exec("echo alive"), (err) => err instanceof HardnessError && /crashed earlier/.test(err.message));
 });
+
+test("takes its limits and its policy from the host", async () => {
+  const wasm = await readFile(new URL("./hardness.wasm", import.meta.url));
+  const hardness = await Hardness.load(wasm, {
+    config: { timeout_ms: 300, max_commands: 3, max_files: 4, deny: ["rm"], blocked: ["secret"] },
+  });
+  const run = (script) => hardness.exec(script);
+  assert.match(run("rm -rf /").stderr, /rm: blocked by policy/);
+  assert.match(run("echo secret").stderr, /contains "secret"/);
+  assert.match(run("seq 1; seq 1; seq 1; seq 1").stderr, /more than 3 commands/);
+  assert.match(run(": > a; : > b; : > c").stderr, /too many files/);
+  const started = Date.now();
+  assert.equal(run("while :; do :; done").timed_out, true);
+  assert.ok(Date.now() - started < 3000, "the loop ended on the configured timeout");
+  assert.throws(() => hardness.call({ op: "configure", config: {} }), /exists already/);
+});

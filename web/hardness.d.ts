@@ -88,7 +88,40 @@ export type Request =
   | { op: "snapshot" }
   | { op: "restore"; snapshot: Snapshot }
   | { op: "changes"; since?: number }
-  | { op: "register_commands"; commands: CommandInfo[] };
+  | { op: "register_commands"; commands: CommandInfo[] }
+  | { op: "configure"; config: Config };
+
+/**
+ * Limits and policy of a session. A field left out keeps its default. The
+ * module takes it with its first request only: pass it to load or start.
+ */
+export interface Config {
+  /** Bounds one exec call, in milliseconds (default 10000). */
+  timeout_ms?: number;
+  /** Bounds each of stdout and stderr (default 262144). */
+  max_output_bytes?: number;
+  /** Quota of the files (default 64 MiB) and how many there may be (default 100000). */
+  max_file_bytes?: number;
+  max_files?: number;
+  /** Bounds one variable or command substitution (default 16 MiB). */
+  max_value_bytes?: number;
+  /** Bounds one brace expansion or array (default 200000). */
+  max_words?: number;
+  /** Bounds nested calls of functions, eval, source and scripts (default 64). */
+  max_depth?: number;
+  /** Bounds the size of a script (default: none). */
+  max_script_bytes?: number;
+  /** Bounds the commands one exec call starts, echo and test apart (default: none). */
+  max_commands?: number;
+  /** Bounds what sort and tail hold in memory (default 64 MiB). */
+  max_sort_bytes?: number;
+  /** The only commands a script may run, when not empty. */
+  allow?: string[];
+  /** Commands a script may not run. Wins over allow. */
+  deny?: string[];
+  /** Texts a script must not contain. A filter on the text: use deny to forbid a command. */
+  blocked?: string[];
+}
 
 export interface Response {
   v: number;
@@ -137,6 +170,7 @@ export type HostCommands = Record<string, HostCommand>;
 
 export interface LoadOptions {
   commands?: HostCommands;
+  config?: Config | null;
 }
 
 /**

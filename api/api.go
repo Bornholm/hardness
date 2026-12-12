@@ -52,6 +52,8 @@ type Request struct {
 	// Commands lists the host commands a register_commands request adds
 	// to the shell.
 	Commands []hostcmd.Info `json:"commands,omitempty"`
+	// Config holds the limits and the policy of the session, for configure.
+	Config *Config `json:"config,omitempty"`
 }
 
 // Snapshot is a copy of the filesystem and of the shell working directory.
@@ -134,6 +136,9 @@ type Options struct {
 	// MaxBytes is the quota of the in-memory filesystem created when FS is
 	// nil. Zero means vfs.DefaultMaxBytes.
 	MaxBytes int64
+	// MaxFiles bounds the files and directories of that filesystem. Zero
+	// means vfs.DefaultMaxFiles.
+	MaxFiles int
 	// Timeout bounds one exec request. Zero means shell.DefaultTimeout.
 	Timeout time.Duration
 	// Shell holds the other limits of the shell: output size, size of a
@@ -145,6 +150,67 @@ type Options struct {
 	// Host runs the commands added by register_commands requests. Nil
 	// makes those requests fail.
 	Host hostcmd.Func
+}
+
+// Config is what a host that only speaks the protocol can set of a session:
+// the configure request of the WebAssembly module carries one, before any
+// other request. A zero field keeps the default.
+type Config struct {
+	// TimeoutMs bounds one exec request, in milliseconds.
+	TimeoutMs int `json:"timeout_ms,omitempty"`
+	// MaxOutputBytes bounds each of stdout and stderr.
+	MaxOutputBytes int `json:"max_output_bytes,omitempty"`
+	// MaxFileBytes is the quota of the filesystem, MaxFiles the number of
+	// files and directories it may hold.
+	MaxFileBytes int64 `json:"max_file_bytes,omitempty"`
+	MaxFiles     int   `json:"max_files,omitempty"`
+	// See shell.Options for these.
+	MaxValueBytes  int `json:"max_value_bytes,omitempty"`
+	MaxWords       int `json:"max_words,omitempty"`
+	MaxDepth       int `json:"max_depth,omitempty"`
+	MaxScriptBytes int `json:"max_script_bytes,omitempty"`
+	MaxCommands    int `json:"max_commands,omitempty"`
+	// MaxSortBytes bounds what sort and tail hold in memory.
+	MaxSortBytes int `json:"max_sort_bytes,omitempty"`
+	// Allow lists the only commands a script may run, when not empty. Deny
+	// lists commands it may not run, and wins over Allow. Running a script
+	// file counts as running sh.
+	Allow []string `json:"allow,omitempty"`
+	Deny  []string `json:"deny,omitempty"`
+	// Blocked lists texts a script must not contain, see shell.Options.
+	Blocked []string `json:"blocked,omitempty"`
+}
+
+// Options returns the options of a session configured by c.
+func (c Config) Options() Options {
+	opts := Options{
+		MaxBytes: c.MaxFileBytes,
+		MaxFiles: c.MaxFiles,
+		Timeout:  time.Duration(c.TimeoutMs) * time.Millisecond,
+		Shell: shell.Options{
+			MaxOutput:      c.MaxOutputBytes,
+			MaxValueBytes:  c.MaxValueBytes,
+			MaxWords:       c.MaxWords,
+			MaxDepth:       c.MaxDepth,
+			MaxScriptBytes: c.MaxScriptBytes,
+			MaxCommands:    c.MaxCommands,
+			Blocked:        c.Blocked,
+		},
+		Commands: commands.Options{MaxSortBytes: c.MaxSortBytes},
+	}
+	if len(c.Allow) > 0 || len(c.Deny) > 0 {
+		allow, deny := map[string]bool{}, map[string]bool{}
+		for _, name := range c.Allow {
+			allow[name] = true
+		}
+		for _, name := range c.Deny {
+			deny[name] = true
+		}
+		opts.Shell.Allow = func(name string) bool {
+			return !deny[name] && (len(allow) == 0 || allow[name])
+		}
+	}
+	return opts
 }
 
 // MaxHostStdin bounds the input the shell reads for one host command.
@@ -166,7 +232,7 @@ type Session struct {
 // NewSession creates a session with the standard commands registered.
 func NewSession(opts Options) (*Session, error) {
 	if opts.FS == nil {
-		opts.FS = vfs.NewMemory(vfs.MemoryOptions{MaxBytes: opts.MaxBytes})
+		opts.FS = vfs.NewMemory(vfs.MemoryOptions{MaxBytes: opts.MaxBytes, MaxFiles: opts.MaxFiles})
 	}
 	opts.Shell.FS, opts.Shell.Timeout = opts.FS, opts.Timeout
 	sh, err := shell.New(opts.Shell)
@@ -241,6 +307,8 @@ func (s *Session) handle(ctx context.Context, req Request) (Response, error) {
 		return Response{Changes: changes}, err
 	case "register_commands":
 		return Response{}, s.registerCommands(req.Commands)
+	case "configure":
+		return Response{}, fmt.Errorf("configure: the session exists already, send it before any other request")
 	}
 	if req.Path == "" {
 		return Response{}, fmt.Errorf("%s: path is required", req.Op)

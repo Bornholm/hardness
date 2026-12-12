@@ -81,6 +81,9 @@ func (s *Shell) runScript(ctx context.Context, c *Call, name string, src io.Read
 			s.scriptTimedOut = true
 			s.mu.Unlock()
 			return 124
+		case errors.Is(err, errTooManyCommands):
+			// The shell that was given the script reports it.
+			return 126
 		default:
 			fmt.Fprintf(c.Stderr, "%s: %v\n", name, err)
 			return 1

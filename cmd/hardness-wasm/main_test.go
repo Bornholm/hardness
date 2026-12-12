@@ -41,3 +41,31 @@ func TestAnswerRefusesWhatIsNotARequestBuffer(t *testing.T) {
 		t.Errorf("empty request: %+v", res)
 	}
 }
+
+// The first request may configure the session; later ones cannot.
+func TestConfigureIsTheFirstRequestOrNone(t *testing.T) {
+	call := func(request string) api.Response {
+		t.Helper()
+		ptr := hardnessAlloc(uint32(len(request)))
+		defer hardnessFree(ptr)
+		copy(buffers[ptr], request)
+		return decode(t, answer(ptr, uint32(len(request))))
+	}
+	session = nil
+	defer func() { session = nil }()
+	if res := call(`{"v":1,"op":"configure","config":{"deny":["ls"]}}`); !res.OK || res.Dir == "" {
+		t.Fatalf("configure: %+v", res)
+	}
+	if res := call(`{"op":"exec","script":"ls; echo ok"}`); res.Result.Stdout != "ok\n" || !res.Result.Commands[0].Blocked {
+		t.Fatalf("the policy does not apply: %+v", res.Result)
+	}
+	if res := call(`{"op":"configure","config":{}}`); res.OK {
+		t.Fatalf("configured twice")
+	}
+
+	// A configure of another protocol version creates nothing with it.
+	session = nil
+	if res := call(`{"v":99,"op":"configure","config":{"deny":["ls"]}}`); res.OK {
+		t.Fatalf("configured by another version: %+v", res)
+	}
+}

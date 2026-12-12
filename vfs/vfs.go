@@ -19,10 +19,13 @@ import (
 // fs.ErrExist, fs.ErrInvalid, fs.ErrPermission, fs.ErrClosed).
 var (
 	// ErrQuota is returned when a write would exceed the filesystem quota.
-	ErrQuota    = errors.New("filesystem quota exceeded")
-	ErrIsDir    = errors.New("is a directory")
-	ErrNotDir   = errors.New("not a directory")
-	ErrNotEmpty = errors.New("directory not empty")
+	ErrQuota = errors.New("filesystem quota exceeded")
+	// ErrTooManyFiles is returned when a file or a directory would be one
+	// more than the filesystem allows.
+	ErrTooManyFiles = errors.New("too many files")
+	ErrIsDir        = errors.New("is a directory")
+	ErrNotDir       = errors.New("not a directory")
+	ErrNotEmpty     = errors.New("directory not empty")
 )
 
 // FileSystem is what the shell and its commands need from a filesystem.

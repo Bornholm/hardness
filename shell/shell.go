@@ -91,6 +91,18 @@ type Options struct {
 	MaxDepth      int
 	// Allow decides whether a registered command may run. Nil allows all.
 	Allow func(name string) bool
+	// MaxScriptBytes bounds the size of a script given to Run. Zero means
+	// no limit.
+	MaxScriptBytes int
+	// MaxCommands bounds the commands one Run call may start, the scripts
+	// it runs with sh included. The builtins of the interpreter, such as
+	// echo and test, are not counted: the timeout bounds them. Zero means
+	// no limit.
+	MaxCommands int
+	// Blocked lists texts a script must not contain. It is a filter on the
+	// text, before parsing: quoting or building a name from pieces gets
+	// around it, so use Allow to forbid a command.
+	Blocked []string
 }
 
 // CommandRecord describes one command the shell was asked to run.
@@ -129,7 +141,12 @@ type Shell struct {
 	writeErr error
 	// scriptTimedOut tells that a script run with sh hit the deadline.
 	scriptTimedOut bool
+	// started counts the commands of the current Run call.
+	started int
 }
+
+// errTooManyCommands ends a script that went over Options.MaxCommands.
+var errTooManyCommands = errors.New("too many commands")
 
 // New creates a shell. Its home directory is created if missing.
 func New(opts Options) (*Shell, error) {
@@ -217,6 +234,11 @@ func (s *Shell) Register(name string, cmd Command) {
 	delete(s.descriptions, name)
 }
 
+// Allowed reports whether the policy lets scripts run the command name.
+func (s *Shell) Allowed(name string) bool {
+	return s.opts.Allow == nil || s.opts.Allow(name)
+}
+
 // Describe attaches a one-line description to a registered command, for help.
 func (s *Shell) Describe(name, description string) {
 	if _, ok := s.commands[name]; ok && description != "" {
@@ -250,8 +272,19 @@ func (s *Shell) Commands() []string {
 func (s *Shell) Run(ctx context.Context, script string) Result {
 	stdout := &capWriter{max: s.opts.MaxOutput}
 	stderr := &capWriter{max: s.opts.MaxOutput}
-	s.records, s.writeErr, s.scriptTimedOut = nil, nil, false
+	s.records, s.writeErr, s.scriptTimedOut, s.started = nil, nil, false, 0
 	res := Result{}
+
+	if s.opts.MaxScriptBytes > 0 && len(script) > s.opts.MaxScriptBytes {
+		fmt.Fprintf(stderr, "hardness: the script is longer than %d bytes\n", s.opts.MaxScriptBytes)
+		return s.finish(res, stdout, stderr, 126)
+	}
+	for _, text := range s.opts.Blocked {
+		if text != "" && strings.Contains(script, text) {
+			fmt.Fprintf(stderr, "hardness: blocked by policy: the script contains %q\n", text)
+			return s.finish(res, stdout, stderr, 126)
+		}
+	}
 
 	file, err := syntax.NewParser().Parse(strings.NewReader(script), "")
 	if err != nil {
@@ -275,6 +308,8 @@ func (s *Shell) Run(ctx context.Context, script string) Result {
 			res.TimedOut = true
 		case errors.As(err, &status):
 			code = int(status)
+		case errors.Is(err, errTooManyCommands):
+			// Reported below, as when a script run with sh went over.
 		default:
 			code = 1
 			fmt.Fprintf(stderr, "hardness: %v\n", err)
@@ -282,7 +317,12 @@ func (s *Shell) Run(ctx context.Context, script string) Result {
 	}
 	s.mu.Lock()
 	writeErr, scriptTimedOut := s.writeErr, s.scriptTimedOut
+	tooMany := s.opts.MaxCommands > 0 && s.started > s.opts.MaxCommands
 	s.mu.Unlock()
+	if tooMany {
+		code = 126
+		fmt.Fprintf(stderr, "hardness: blocked by policy: the script started more than %d commands\n", s.opts.MaxCommands)
+	}
 	// The interpreter only reports the deadline when it notices it itself.
 	// A command that stopped early because of it, or a script run with sh,
 	// ends with a plain exit code, and what it printed so far is not the
@@ -359,6 +399,15 @@ func (s *Shell) execMiddleware(next interp.ExecHandlerFunc) interp.ExecHandlerFu
 		name := args[0]
 		record := CommandRecord{Args: append([]string(nil), args...)}
 
+		s.mu.Lock()
+		s.started++
+		over := s.opts.MaxCommands > 0 && s.started > s.opts.MaxCommands
+		s.mu.Unlock()
+		if over {
+			// Not an exit status: the interpreter stops the script.
+			return errTooManyCommands
+		}
+
 		cmd, ok := s.commands[name]
 		// A name with a slash is the path of a script, as in ./build.sh.
 		// Running one is running sh, as far as the policy goes.
@@ -390,7 +439,12 @@ func (s *Shell) execMiddleware(next interp.ExecHandlerFunc) interp.ExecHandlerFu
 		}
 		s.mu.Lock()
 		s.records = append(s.records, record)
+		// A script run with sh that went over the limit ends this one too.
+		over = s.opts.MaxCommands > 0 && s.started > s.opts.MaxCommands
 		s.mu.Unlock()
+		if over {
+			return errTooManyCommands
+		}
 		if record.ExitCode != 0 {
 			return interp.ExitStatus(record.ExitCode)
 		}

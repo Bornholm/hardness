@@ -95,3 +95,30 @@ func TestAppendAndRename(t *testing.T) {
 		t.Fatalf("old path still there: %v", err)
 	}
 }
+
+func TestMemoryBoundsTheNumberOfFiles(t *testing.T) {
+	m := vfs.NewMemory(vfs.MemoryOptions{MaxFiles: 3})
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	must(m.Mkdir("/d", 0o755))
+	must(vfs.WriteFile(m, "/d/a", nil, 0o644))
+	must(vfs.WriteFile(m, "/b", nil, 0o644))
+	if err := vfs.WriteFile(m, "/c", nil, 0o644); !errors.Is(err, vfs.ErrTooManyFiles) {
+		t.Fatalf("a fourth file: %v", err)
+	}
+	if err := m.Mkdir("/e", 0o755); !errors.Is(err, vfs.ErrTooManyFiles) {
+		t.Fatalf("a fourth directory: %v", err)
+	}
+	// Writing to a file that exists, renaming over one and removing make room.
+	must(vfs.WriteFile(m, "/b", []byte("x"), 0o644))
+	must(m.Rename("/b", "/d/a"))
+	must(vfs.WriteFile(m, "/c", nil, 0o644))
+	must(vfs.RemoveAll(m, "/d"))
+	if m.Files() != 1 {
+		t.Fatalf("files = %d", m.Files())
+	}
+}

@@ -12,10 +12,13 @@ const commands: HostCommands = {
     stdin: true,
     run: ({ stdin }) => ({ stdout: new TextDecoder().decode(stdin).toUpperCase() }),
   },
-  ...(await remoteCommands({ url: "/api/commands", timeout: 1000 })),
+  ...(await remoteCommands({ url: "/api/commands", timeout: 1000, token: "t" })),
 };
 
-const hardness = await Hardness.load(new URL("./hardness.wasm", import.meta.url), { commands });
+const hardness = await Hardness.load(new URL("./hardness.wasm", import.meta.url), {
+  commands,
+  config: { timeout_ms: 30000, max_commands: 1000, deny: ["rm"], blocked: ["/etc"] },
+});
 const result = hardness.exec("echo hello | upper");
 const code: number = result.exit_code;
 const names: string[] = hardness.listDir(".").map((entry) => entry.name);
@@ -26,6 +29,7 @@ const store: Store = new MemoryStore();
 const worker = await HardnessWorker.start({
   store: new IndexedDBStore("demo"),
   remoteCommands: "/api/commands",
+  config: { allow: ["cat", "grep"], max_files: 100 },
   onChanges: (changes) => console.log(changes.removed, changes.upserts.length),
 });
 try {

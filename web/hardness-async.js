@@ -23,8 +23,8 @@ export { HardnessError, HardnessInterrupted };
 // The worker resolves URLs against its own script: make this one absolute.
 function resolveRemote(remote) {
   if (!remote) return null;
-  const { url, timeout } = typeof remote === "string" || remote instanceof URL ? { url: remote } : remote;
-  return { url: new URL(url, globalThis.location?.href).href, timeout };
+  const { url, timeout, token } = typeof remote === "string" || remote instanceof URL ? { url: remote } : remote;
+  return { url: new URL(url, globalThis.location?.href).href, timeout, token };
 }
 
 export class HardnessWorker {
@@ -68,6 +68,9 @@ export class HardnessWorker {
   //                call. See remote-commands.js. While such a command runs,
   //                the worker waits for the server and the page stays
   //                responsive; interrupt() abandons the request.
+  //   config       limits and policy of the session, as in Hardness.load. It
+  //                applies again to the module that replaces a crashed or
+  //                interrupted one.
   //   onChanges    called with each set of changes: { cwd, removed, upserts }
   //   onStoreError called with the error of a failed write to the store. The
   //                next change triggers a full rewrite of the store.
@@ -78,6 +81,7 @@ export class HardnessWorker {
     snapshot = null,
     trackChanges = true,
     remoteCommands = null,
+    config = null,
     onChanges = null,
     onStoreError = null,
   } = {}) {
@@ -88,6 +92,7 @@ export class HardnessWorker {
       store,
       trackChanges,
       remoteCommands: resolveRemote(remoteCommands),
+      config,
       onChanges,
       onStoreError,
     });
@@ -143,6 +148,7 @@ export class HardnessWorker {
         wasmURL: this.#options.wasmURL,
         trackChanges: this.#options.trackChanges,
         remoteCommands: this.#options.remoteCommands,
+        config: this.#options.config,
         snapshot: this.#entries.size > 0 || this.#dir !== null ? this.snapshot() : null,
       });
     });

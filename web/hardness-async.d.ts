@@ -1,6 +1,6 @@
 // Types of hardness-async.js.
 
-import type { ChangeSet, Entry, ExecResult, Request, Response, Snapshot } from "./hardness.js";
+import type { ChangeSet, Config, Entry, ExecResult, Request, Response, Snapshot } from "./hardness.js";
 import type { Remote } from "./remote-commands.js";
 import type { Store } from "./stores.js";
 
@@ -22,6 +22,8 @@ export interface WorkerOptions {
   trackChanges?: boolean;
   /** A server that adds commands to the shell. */
   remoteCommands?: Remote | null;
+  /** Limits and policy of the session, see Config. */
+  config?: Config | null;
   onChanges?: ((changes: ChangeSet) => void) | null;
   /** Called when a write to the store failed. The next change rewrites the store. */
   onStoreError?: ((error: unknown) => void) | null;

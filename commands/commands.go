@@ -64,6 +64,10 @@ func RegisterWith(s *shell.Shell, o Options) {
 	s.Register("help", func(ctx context.Context, c *shell.Call) int {
 		var plain, described []string
 		for _, name := range s.Commands() {
+			// What the policy refuses is not on offer.
+			if !s.Allowed(name) {
+				continue
+			}
 			if s.Description(name) == "" {
 				plain = append(plain, name)
 			} else {

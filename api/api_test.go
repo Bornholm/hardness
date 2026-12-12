@@ -477,3 +477,54 @@ func TestSessionHandlesConcurrentRequests(t *testing.T) {
 		t.Fatalf("lines written: %q", res.Result.Stdout)
 	}
 }
+
+func TestConfigSetsThePolicyAndTheLimits(t *testing.T) {
+	config := api.Config{
+		TimeoutMs: 200, MaxFileBytes: 100, MaxFiles: 4, MaxCommands: 3,
+		Allow: []string{"cat", "seq", "sh"}, Deny: []string{"cat"}, Blocked: []string{"secret"},
+	}
+	s, err := api.NewSession(config.Options())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, c := range map[string]struct {
+		script string
+		code   int
+		stderr string
+	}{
+		"a command not allowed":      {"ls", 126, "ls: blocked by policy"},
+		"a denied command":           {"cat f", 126, "cat: blocked by policy"},
+		"a blocked text":             {"echo secret", 126, `contains "secret"`},
+		"too many commands":          {"seq 1; seq 1; seq 1; seq 1", 126, "more than 3 commands"},
+		"a file over the byte quota": {"seq 1 100 > f", 1, "quota"},
+		"too many files":             {": > a; : > b; : > c; : > d", 1, "too many files"},
+		"an endless loop":            {"while :; do :; done", 124, "timed out"},
+	} {
+		res := s.Handle(context.Background(), api.Request{Op: "exec", Script: c.script})
+		if !res.OK || res.Result.ExitCode != c.code || !strings.Contains(res.Result.Stderr, c.stderr) {
+			t.Errorf("%s: %+v", name, res.Result)
+		}
+	}
+	short, err := api.NewSession(api.Config{MaxOutputBytes: 10}.Options())
+	if err != nil {
+		t.Fatal(err)
+	}
+	res := short.Handle(context.Background(), api.Request{Op: "exec", Script: "seq 1 20"})
+	if !res.Result.Truncated || len(res.Result.Stdout) != 10 {
+		t.Errorf("output over the limit: %+v", res.Result)
+	}
+	if res := s.Handle(context.Background(), api.Request{Op: "configure", Config: &config}); res.OK {
+		t.Errorf("a session was configured after it was created")
+	}
+}
+
+func TestHelpLeavesOutWhatThePolicyRefuses(t *testing.T) {
+	s, err := api.NewSession(api.Config{Deny: []string{"rm", "sed"}}.Options())
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := s.Handle(context.Background(), api.Request{Op: "exec", Script: "help"}).Result.Stdout
+	if strings.Contains(out, " rm ") || strings.Contains(out, " sed ") || !strings.Contains(out, " cat ") {
+		t.Fatalf("help: %s", out)
+	}
+}

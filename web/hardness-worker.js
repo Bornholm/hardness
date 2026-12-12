@@ -33,7 +33,7 @@ self.onmessage = async ({ data }) => {
     try {
       trackChanges = data.trackChanges;
       const commands = data.remoteCommands ? await remoteCommands(data.remoteCommands) : {};
-      hardness = await Hardness.load(data.wasmURL, { commands });
+      hardness = await Hardness.load(data.wasmURL, { commands, config: data.config });
       if (data.snapshot) {
         // The page already holds these files: they are not changes to report.
         const restored = hardness.call({ op: "restore", snapshot: data.snapshot });

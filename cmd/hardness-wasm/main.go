@@ -67,11 +67,29 @@ func answer(ptr, size uint32) []byte {
 		return failure("the request is longer than its buffer")
 	}
 	if session == nil {
-		s, err := api.NewSession(api.Options{Host: host})
+		// The first request may configure the session, which then exists
+		// with these limits until the module is dropped.
+		var first struct {
+			Op      string      `json:"op"`
+			Version int         `json:"v"`
+			Config  *api.Config `json:"config"`
+		}
+		configure := json.Unmarshal(buf[:size], &first) == nil && first.Op == "configure" &&
+			(first.Version == 0 || first.Version == api.ProtocolVersion)
+		opts := api.Options{}
+		if configure && first.Config != nil {
+			opts = first.Config.Options()
+		}
+		opts.Host = host
+		s, err := api.NewSession(opts)
 		if err != nil {
 			return failure("could not create the session: " + err.Error())
 		}
 		session = s
+		if configure {
+			out, _ := json.Marshal(api.Response{Version: api.ProtocolVersion, OK: true, Dir: s.Shell().Dir()})
+			return out
+		}
 	}
 	return session.HandleJSON(buf[:size])
 }
