@@ -44,8 +44,7 @@ loopback address. Behind a tunnel or a proxy, name the host the browser uses:
 `HOSTS=my-tunnel.example make demo`.
 
 The demo reads the model provider from `.env`; copy `.env.dist` and fill it.
-It expects `../genai` next to this repository. Without a provider the page
-still works, minus the chat.
+Without a provider the page still works, minus the chat.
 
 From a page, with the module in a Web Worker:
 

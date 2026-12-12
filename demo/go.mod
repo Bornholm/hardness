@@ -3,7 +3,7 @@ module github.com/bornholm/hardness/demo
 go 1.25.5
 
 require (
-	github.com/bornholm/genai v0.0.0
+	github.com/bornholm/genai v0.50.0
 	github.com/bornholm/hardness v0.0.0
 	github.com/joho/godotenv v1.5.1
 )
@@ -28,7 +28,5 @@ require (
 	go.yaml.in/yaml/v4 v4.0.0-rc.2 // indirect
 	golang.org/x/sync v0.20.0 // indirect
 )
-
-replace github.com/bornholm/genai => ../../genai
 
 replace github.com/bornholm/hardness => ../

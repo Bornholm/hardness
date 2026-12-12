@@ -21,11 +21,8 @@ Prises le 12 décembre 2026 :
 3. **Licence.** MIT pour hardness. Le fork de mvdan/sh est sous BSD-3-Clause
    et garde sa licence, que le paquet npm embarque avec le module wasm.
 
-Encore ouverte :
-
-4. **Démo.** Elle dépend de `../../genai` par un `replace` local, donc elle ne
-   se construit pas sur un clone seul. Soit une version publiée de genai, soit
-   la démo sort du dépôt.
+4. **Démo.** Elle dépend de genai v0.50.0, une version publiée, au lieu d'un
+   `replace` vers `../../genai`. Elle se construit donc sur un clone seul.
 
 ## Phase 1 : défauts vérifiés (faite)
 
