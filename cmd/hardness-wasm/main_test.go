@@ -65,7 +65,10 @@ func TestConfigureIsTheFirstRequestOrNone(t *testing.T) {
 
 	// A configure of another protocol version creates nothing with it.
 	session = nil
-	if res := call(`{"v":99,"op":"configure","config":{"deny":["ls"]}}`); res.OK {
-		t.Fatalf("configured by another version: %+v", res)
+	if res := call(`{"v":99,"op":"configure","config":{"deny":["ls"]}}`); res.OK || session != nil {
+		t.Fatalf("configured by another version: %+v, session created: %v", res, session != nil)
+	}
+	if res := call(`{"op":"configure","config":{"deny":["ls"]}}`); !res.OK {
+		t.Fatalf("configure after a refused one: %+v", res)
 	}
 }

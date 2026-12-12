@@ -60,6 +60,8 @@ type Options struct {
 	CallsPerMinute int
 	// Client names who a request counts for in that limit. Nil means the
 	// address the request comes from, which is the proxy's behind a proxy.
+	// The limit remembers 4096 clients: a name the caller chooses freely,
+	// such as a header it sends, lets it start again with a full allowance.
 	Client func(r *http.Request) string
 }
 
@@ -100,6 +102,17 @@ func (l *limiter) allow(client string, now time.Time) bool {
 					delete(l.clients, name)
 				}
 			}
+		}
+		// Under a burst of new clients none is full again: the one that
+		// called longest ago goes, and gets a full allowance if it returns.
+		if len(l.clients) >= 4096 {
+			oldest, seen := "", now
+			for name, other := range l.clients {
+				if !other.last.After(seen) {
+					oldest, seen = name, other.last
+				}
+			}
+			delete(l.clients, oldest)
 		}
 		a = &allowance{tokens: l.perMinute, last: now}
 		l.clients[client] = a

@@ -37,6 +37,24 @@ func (s *Shell) runScript(ctx context.Context, c *Call, name string, src io.Read
 	}
 	ctx = context.WithValue(ctx, usedDepthKey{}, used)
 
+	if s.opts.MaxScriptBytes > 0 || len(s.opts.Blocked) > 0 {
+		// The policy reads the text, so the text is read first: one byte
+		// more than the limit tells a script that is over it.
+		limited := src
+		if s.opts.MaxScriptBytes > 0 {
+			limited = io.LimitReader(src, int64(s.opts.MaxScriptBytes)+1)
+		}
+		text, err := io.ReadAll(limited)
+		if err != nil {
+			fmt.Fprintf(c.Stderr, "%s: %v\n", name, err)
+			return 1
+		}
+		if reason := s.refused(string(text)); reason != "" {
+			fmt.Fprintf(c.Stderr, "hardness: %s: %s\n", name, reason)
+			return 126
+		}
+		src = bytes.NewReader(text)
+	}
 	file, err := syntax.NewParser().Parse(src, name)
 	if err != nil {
 		fmt.Fprintf(c.Stderr, "%s: syntax error: %v\n", name, err)

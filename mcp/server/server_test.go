@@ -159,9 +159,9 @@ func TestRateLimitAndAudit(t *testing.T) {
 	if !failed || !strings.Contains(text, "rate limit") {
 		t.Errorf("a third script in the minute: %q", text)
 	}
-	// Listing the commands is not running a script.
-	if res, err := client.CallTool(context.Background(), &mcp.CallToolParams{Name: "list_commands"}); err != nil || res.IsError {
-		t.Errorf("list_commands: %+v %v", res, err)
+	// Listing the commands runs a script too.
+	if res, err := client.CallTool(context.Background(), &mcp.CallToolParams{Name: "list_commands"}); err != nil || !res.IsError {
+		t.Errorf("list_commands over the limit: %+v %v", res, err)
 	}
 
 	var records []map[string]any

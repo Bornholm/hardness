@@ -47,8 +47,8 @@ type Options struct {
 	// MaxSessions bounds the sessions that have a shell at one time. Zero
 	// means DefaultMaxSessions.
 	MaxSessions int
-	// ExecPerMinute bounds the exec calls of one session, with bursts of up
-	// to that many. Zero means no limit.
+	// ExecPerMinute bounds the calls of one session to exec and
+	// list_commands, with bursts of up to that many. Zero means no limit.
 	ExecPerMinute int
 	// Audit receives one record for each exec call. Nil keeps none.
 	Audit *slog.Logger
@@ -244,7 +244,7 @@ func (s *Server) exec(ctx context.Context, req *mcp.CallToolRequest, in ExecInpu
 	}
 	if ok, wait := s.allow(sess); !ok {
 		s.audit(ctx, req, in.Script, 0, nil, "rate limited")
-		return nil, ExecOutput{}, fmt.Errorf("rate limit: this session may run %d scripts per minute, try again in %s", s.opts.ExecPerMinute, wait.Round(time.Second)+time.Second)
+		return nil, ExecOutput{}, s.limited(wait)
 	}
 	start := time.Now()
 	res, err := sess.instance.Do(ctx, api.Request{Op: "exec", Script: in.Script})
@@ -270,6 +270,10 @@ func (s *Server) exec(ctx context.Context, req *mcp.CallToolRequest, in ExecInpu
 		}
 	}
 	return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: render(out)}}}, out, nil
+}
+
+func (s *Server) limited(wait time.Duration) error {
+	return fmt.Errorf("rate limit: this session may make %d calls per minute, try again in %s", s.opts.ExecPerMinute, wait.Round(time.Second)+time.Second)
 }
 
 // render is the result as a model reads it: the output first, then what the
@@ -303,6 +307,10 @@ func (s *Server) list(ctx context.Context, req *mcp.CallToolRequest, _ ListInput
 	sess, err := s.session(ctx, req.Session)
 	if err != nil {
 		return nil, ListOutput{}, err
+	}
+	// Listing runs help in the shell: it counts as a script.
+	if ok, wait := s.allow(sess); !ok {
+		return nil, ListOutput{}, s.limited(wait)
 	}
 	res, err := sess.instance.Do(ctx, api.Request{Op: "exec", Script: "help"})
 	switch {

@@ -101,7 +101,9 @@ type Options struct {
 	MaxCommands int
 	// Blocked lists texts a script must not contain. It is a filter on the
 	// text, before parsing: quoting or building a name from pieces gets
-	// around it, so use Allow to forbid a command.
+	// around it, so use Allow to forbid a command. It and MaxScriptBytes
+	// apply to the scripts given to Run and to those run with sh, not to
+	// what eval and source read.
 	Blocked []string
 }
 
@@ -275,15 +277,9 @@ func (s *Shell) Run(ctx context.Context, script string) Result {
 	s.records, s.writeErr, s.scriptTimedOut, s.started = nil, nil, false, 0
 	res := Result{}
 
-	if s.opts.MaxScriptBytes > 0 && len(script) > s.opts.MaxScriptBytes {
-		fmt.Fprintf(stderr, "hardness: the script is longer than %d bytes\n", s.opts.MaxScriptBytes)
+	if reason := s.refused(script); reason != "" {
+		fmt.Fprintf(stderr, "hardness: %s\n", reason)
 		return s.finish(res, stdout, stderr, 126)
-	}
-	for _, text := range s.opts.Blocked {
-		if text != "" && strings.Contains(script, text) {
-			fmt.Fprintf(stderr, "hardness: blocked by policy: the script contains %q\n", text)
-			return s.finish(res, stdout, stderr, 126)
-		}
 	}
 
 	file, err := syntax.NewParser().Parse(strings.NewReader(script), "")
@@ -341,6 +337,21 @@ func (s *Shell) Run(ctx context.Context, script string) Result {
 		}
 	}
 	return s.finish(res, stdout, stderr, code)
+}
+
+// refused tells why the policy turns the text of a script away, or returns
+// "". It applies to the scripts given to Run and to those run with sh; what
+// eval and source read is not checked.
+func (s *Shell) refused(script string) string {
+	if s.opts.MaxScriptBytes > 0 && len(script) > s.opts.MaxScriptBytes {
+		return fmt.Sprintf("the script is longer than %d bytes", s.opts.MaxScriptBytes)
+	}
+	for _, text := range s.opts.Blocked {
+		if text != "" && strings.Contains(script, text) {
+			return fmt.Sprintf("blocked by policy: the script contains %q", text)
+		}
+	}
+	return ""
 }
 
 // run runs a parsed script. A panic of the interpreter or of a command ends

@@ -8,6 +8,7 @@ package main
 
 import (
 	"encoding/json"
+	"fmt"
 	"unsafe"
 
 	"github.com/bornholm/hardness/api"
@@ -74,8 +75,12 @@ func answer(ptr, size uint32) []byte {
 			Version int         `json:"v"`
 			Config  *api.Config `json:"config"`
 		}
-		configure := json.Unmarshal(buf[:size], &first) == nil && first.Op == "configure" &&
-			(first.Version == 0 || first.Version == api.ProtocolVersion)
+		configure := json.Unmarshal(buf[:size], &first) == nil && first.Op == "configure"
+		if configure && first.Version != 0 && first.Version != api.ProtocolVersion {
+			// Creating the session here would leave it with the default
+			// limits for a host that asked for others.
+			return failure(fmt.Sprintf("unsupported protocol version %d: this module speaks version %d", first.Version, api.ProtocolVersion))
+		}
 		opts := api.Options{}
 		if configure && first.Config != nil {
 			opts = first.Config.Options()

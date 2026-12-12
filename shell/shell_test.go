@@ -355,6 +355,19 @@ func TestPolicyBoundsAScript(t *testing.T) {
 			t.Errorf("%s: exit=%d stdout=%q stderr=%q", name, res.ExitCode, res.Stdout, res.Stderr)
 		}
 	}
+	// A script run with sh is held to the same text rules.
+	for name, script := range map[string]string{
+		"sh FILE":     `printf 'echo ran; cat /etc/%s\n' passwd > s; sh s`,
+		"./FILE":      `printf 'echo ran; cat /etc/%s\n' passwd > s; chmod +x s; ./s`,
+		"sh -c":       `p=/etc/; sh -c "echo ran; cat ${p}passwd"`,
+		"sh on stdin": `printf 'echo ran; cat /etc/%s\n' passwd | sh`,
+		"a long file": `seq 1 100 > s; sh s`,
+	} {
+		res := sh.Run(context.Background(), script)
+		if res.ExitCode != 126 || strings.Contains(res.Stdout, "ran") || !strings.Contains(res.Stderr, "hardness: ") {
+			t.Errorf("%s: exit=%d stdout=%q stderr=%q", name, res.ExitCode, res.Stdout, res.Stderr)
+		}
+	}
 	// The count is per script.
 	if res := sh.Run(context.Background(), "seq 1; seq 1; echo ok"); res.ExitCode != 0 || res.Stdout != "1\n1\nok\n" {
 		t.Errorf("a short script after a refused one: %+v", res)

@@ -57,8 +57,10 @@ script files and `sh -c`, not `eval` or functions, which are the interpreter
 itself.
 
 `blocked` is a filter on the text of the script. `c"a"t /etc/x` passes a
-filter on `cat /etc`. Use it to turn away obvious mistakes, never as the thing
-that protects a secret.
+filter on `cat /etc`. It and `max_script_bytes` are checked on the script of
+a call and on the scripts run with `sh`, not on what `eval` and `source` read.
+Use it to turn away obvious mistakes, never as the thing that protects a
+secret.
 
 `max_commands` counts the commands that go through the policy. The builtins of
 the interpreter, such as `echo`, `test` and `:`, are not counted. A loop of
