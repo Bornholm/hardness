@@ -11,7 +11,7 @@ or a Go function registered by the embedder. Anything else is refused.
 
 | Path | Role |
 |---|---|
-| `vfs/` | In-memory filesystem with a byte quota |
+| `vfs/` | The `FileSystem` interface the shell works on, and `Memory`, its in-memory implementation with a byte quota |
 | `shell/` | Shell session: runs scripts, routes commands, records what ran |
 | `commands/` | `cat`, `ls`, `grep`, `sed`, `find`… written in Go on top of `vfs` |
 | `api/` | JSON requests and responses around a session |
@@ -19,6 +19,10 @@ or a Go function registered by the embedder. Anything else is refused.
 | `web/leash.js` | JavaScript host for the module, on the calling thread (browsers and Node) |
 | `web/leash-async.js` | `LeashWorker`: the same API with promises, the module in a Web Worker |
 | `web/leash-worker.js` | The worker script started by `LeashWorker` |
+| `hostcmd/` | Types of the commands the shell hands to its host |
+| `remote/` | HTTP handler that serves such commands from a server |
+| `web/remote-commands.js` | Their client, for the browser |
+| `web/stores.js` | Stores that persist the files: `LocalStorageStore`, `IndexedDBStore`, `MemoryStore` |
 | `web/zip.js` | `zipDirectory`: a folder of the filesystem as a zip archive |
 | `web/tools.js` | Tool definitions for a model, and their mapping to the module |
 | `web/` | The demo page |
@@ -51,27 +55,117 @@ const result = await leash.exec("sort data.txt | head -n 1");
 await leash.interrupt(); // stops a running script
 ```
 
-`interrupt()` kills the worker and starts a new one from a snapshot: the files
-and the working directory come back as the last completed call left them, so
-the writes of the interrupted script are rolled back. Shell variables and
-functions are lost. The snapshot is refreshed after each call that changes the
-filesystem, which costs time and memory in proportion to the size of the
-files; `LeashWorker.start({ snapshots: false })` turns it off, and an
-interrupt then starts from an empty filesystem. `leash.snapshot()` returns the
-current snapshot, and `LeashWorker.start({ snapshot })` starts from one.
+`interrupt()` kills the worker and starts a new one. The files and the working
+directory come back as the last completed call left them, so the writes of the
+interrupted script are rolled back. Shell variables and functions are lost.
 
-A snapshot is plain JSON, so a page can keep the files between visits:
+### Keeping the files
+
+The in-memory filesystem records which paths change. After each call, the
+worker hands the page what that call changed, and `LeashWorker` forwards it to
+a store:
 
 ```js
-const leash = await LeashWorker.start({
-  snapshot: JSON.parse(localStorage.getItem("workspace")),
-  onSnapshot: (snapshot) => localStorage.setItem("workspace", JSON.stringify(snapshot)),
+import { LeashWorker } from "./leash-async.js";
+import { IndexedDBStore } from "./stores.js";
+
+const leash = await LeashWorker.start({ store: new IndexedDBStore("my-workspace") });
+```
+
+The files of the store are loaded at start, and each change is written as it
+happens. `stores.js` has three stores:
+
+| Store | Holds | Notes |
+|---|---|---|
+| `IndexedDBStore(name)` | the browser's quota for the site | one record per file, one transaction per set of changes |
+| `LocalStorageStore(prefix)` | about 5 MB | one key per file |
+| `MemoryStore()` | the page's memory | for tests |
+
+A store is any object with three methods, so another backend, a server for
+instance, is a matter of writing them:
+
+```js
+const store = {
+  async load() {},         // { cwd, entries } or null when nothing is saved
+  async apply(changes) {}, // { cwd, removed: [path], upserts: [entry] }
+  async clear() {},
+};
+```
+
+An entry is `{ path, is_dir, data, mod_time }`, `data` being base64. A removed
+path stands for everything below it, and removals come before upserts. The
+filesystem in memory stays the reference and the store follows it: a change is
+saved after the call that made it returns, not before. When a write fails,
+`onStoreError` is called and the store is rewritten in full at the next change.
+
+`LeashWorker` also keeps its own copy of the files, which is what `interrupt()`
+restarts from. `leash.snapshot()` returns it and
+`LeashWorker.start({ snapshot })` starts from one. `trackChanges: false` turns
+all of this off: no store, and an interrupt starts from an empty filesystem.
+
+### Adding commands
+
+The commands of `commands/` are compiled into the module. The host can add
+others: the shell calls the host and waits for the result. A host command gets
+its arguments and its standard input and returns what it printed. It does not
+see the files, so `cat data.csv | tool` works and `tool data.csv` does not.
+
+In JavaScript, with `Leash`:
+
+```js
+const leash = await Leash.load(wasmURL, {
+  commands: {
+    upper: {
+      description: "Upper-case the input", // shown by help
+      stdin: true,                         // the command reads its input
+      run: ({ args, stdin, cwd }) => ({ stdout: new TextDecoder().decode(stdin).toUpperCase() }),
+    },
+  },
 });
 ```
 
-The demo does this. To hand files to the user, `readBytes(path)` returns the
-content of any file as a `Uint8Array`, and `zipDirectory(leash, path)` from
-`zip.js` resolves to a `Blob` holding a folder as a zip archive.
+`run` must be synchronous. Leave `stdin` off for a command that does not read
+its input: the shell reads the input to the end before the call, which would
+empty the input of a `while read` loop around the command.
+
+On a server, package `remote` serves commands over HTTP:
+
+```go
+handler := remote.NewHandler(remote.Options{Commands: []remote.Command{{
+	Info: hostcmd.Info{Name: "upper", Description: "Upper-case the input", Stdin: true},
+	Run: func(ctx context.Context, call hostcmd.Call) hostcmd.Result {
+		return hostcmd.Result{Stdout: bytes.ToUpper(call.Stdin)}
+	},
+}}})
+mux.Handle("/api/commands/", http.StripPrefix("/api/commands", handler))
+```
+
+and `LeashWorker` adds them to the shell:
+
+```js
+const leash = await LeashWorker.start({ remoteCommands: "/api/commands" });
+```
+
+The worker sends a synchronous request and waits, so the page stays responsive
+and other calls to the shell queue behind it. A request is given up after 30
+seconds (`remoteCommands: { url, timeout }`), and `interrupt()` abandons it:
+the server sees the request end through the context of the call. The timeout
+of the shell cannot cut a request short, it only applies once the server has
+answered.
+
+Whoever drives the shell picks the arguments and the input of these commands.
+With a model in that seat, the server must treat them as untrusted. The demo
+server has two: `sha256sum`, and `fetch URL`, which downloads a public URL and
+refuses the addresses of the server's own machine and private network. `fetch`
+gives a model a way out of the sandbox: what it reads on a page can tell it to
+send the files elsewhere. Start the demo with `-fetch=false` to leave it out.
+
+A host command cannot take the name of a compiled-in command. It goes through
+the same `Allow` policy and shows up in the command records like any other.
+
+To hand files to the user, `readBytes(path)` returns the content of any file as
+a `Uint8Array`, and `zipDirectory(leash, path)` from `zip.js` resolves to a
+`Blob` holding a folder as a zip archive.
 
 `Leash` in `leash.js` has the same methods without promises and runs the
 module on the calling thread. It also works in Node:
@@ -91,6 +185,10 @@ commands.Register(sh)
 res := sh.Run(ctx, `echo hello | tr a-z A-Z`)
 ```
 
+`shell.Options.FS` takes any `vfs.FileSystem`. `vfs.Memory` is the only
+implementation so far. A filesystem that also implements `vfs.ChangeTracker`
+can be followed by a store.
+
 ## What the shell enforces
 
 - Unknown commands exit with 127, commands refused by `Options.Allow` with 126.
@@ -101,16 +199,24 @@ res := sh.Run(ctx, `echo hello | tr a-z A-Z`)
 
 ## Known limits
 
-- A snapshot is a JSON copy of every file, base64-encoded. It is fine for a
-  few megabytes and wasteful beyond.
+- The page holds a second copy of the files, in base64, next to the one in the
+  module. Fine for a few megabytes, wasteful beyond.
+- Host commands get their whole input before they start and return their
+  whole output when they end: no streaming. Running a separate WebAssembly
+  module as a command, with access to the files, is not done yet.
+- Script files run with `sh file`, `bash file` or, once `chmod +x`, by their
+  path. They run in this same interpreter as a child shell: exported variables
+  go in, nothing comes back. A file that asks for another interpreter, python
+  for instance, is refused.
 - Commands cover common options only. `sed` has the `s` command and nothing
   else, and patterns use Go's regular expression syntax.
 - There is no network, no process spawning and no way to add a command at run
   time. Running tools shipped as separate WASI modules is the intended next step.
-- The demo saves the files in `localStorage`, which holds about 5 MB per site.
-  Past that the files stay usable but are no longer saved, and the page says
-  so. Two tabs of the demo overwrite each other's files. The conversation is
-  not saved.
+- Two tabs of the demo on the same store overwrite each other's files. The
+  conversation is not saved.
+- A store cannot be the reference: the interpreter calls the filesystem
+  synchronously and browser storage is asynchronous. OPFS has synchronous
+  access from a worker and could back a `vfs.FileSystem` directly.
 - `read` cannot be interrupted while it waits on a pipe.
 
 ## Changes to mvdan.cc/sh

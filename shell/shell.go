@@ -1,8 +1,9 @@
 // Package shell runs POSIX shell scripts against a virtual filesystem.
 //
-// The shell never touches the host: files live in a vfs.FS, and a command is
-// either a shell builtin or a Go function registered with Register. Anything
-// else is refused with exit code 127.
+// The shell never touches the host: files live in a vfs.FileSystem, and a
+// command is a shell builtin, a Go function registered with Register, or a
+// shell script of that filesystem, run with sh or by its path. Anything else
+// is refused with exit code 127.
 package shell
 
 import (
@@ -44,7 +45,7 @@ type Call struct {
 	Stderr io.Writer
 	// Dir is the working directory of the shell.
 	Dir string
-	FS  *vfs.FS
+	FS  vfs.FileSystem
 	// Getenv returns the value of a shell variable.
 	Getenv func(name string) string
 }
@@ -64,8 +65,8 @@ func (c *Call) Errorf(format string, args ...any) {
 
 // Options configures a shell.
 type Options struct {
-	// FS is the filesystem to work on. Nil creates an empty one.
-	FS *vfs.FS
+	// FS is the filesystem to work on. Nil creates an empty in-memory one.
+	FS vfs.FileSystem
 	// Home is the initial working directory and $HOME.
 	Home string
 	// Env lists extra NAME=value variables.
@@ -100,22 +101,26 @@ type Result struct {
 // Shell is a persistent shell session: the working directory, variables and
 // functions survive from one Run call to the next.
 type Shell struct {
-	fs       *vfs.FS
+	fs       vfs.FileSystem
 	opts     Options
 	commands map[string]Command
-	runner   *interp.Runner
+	// descriptions holds the help line of the commands that have one.
+	descriptions map[string]string
+	runner       *interp.Runner
 
 	mu      sync.Mutex // guards records and writeErr: pipeline stages run concurrently
 	records []CommandRecord
 	// writeErr is the first failed write to a redirection target. Shell
 	// builtins such as echo ignore write errors, so Run reports it itself.
 	writeErr error
+	// scriptTimedOut tells that a script run with sh hit the deadline.
+	scriptTimedOut bool
 }
 
 // New creates a shell. Its home directory is created if missing.
 func New(opts Options) (*Shell, error) {
 	if opts.FS == nil {
-		opts.FS = vfs.New(vfs.Options{})
+		opts.FS = vfs.NewMemory(vfs.MemoryOptions{})
 	}
 	if opts.Home == "" {
 		opts.Home = DefaultHome
@@ -127,13 +132,16 @@ func New(opts Options) (*Shell, error) {
 		opts.MaxOutput = DefaultMaxOutput
 	}
 	opts.Home = vfs.Clean(opts.Home)
-	if err := opts.FS.MkdirAll(opts.Home, 0o755); err != nil {
+	if err := vfs.MkdirAll(opts.FS, opts.Home, 0o755); err != nil {
 		return nil, err
 	}
-	if err := opts.FS.MkdirAll("/tmp", 0o777); err != nil {
+	if err := vfs.MkdirAll(opts.FS, "/tmp", 0o777); err != nil {
 		return nil, err
 	}
-	s := &Shell{fs: opts.FS, opts: opts, commands: map[string]Command{}}
+	s := &Shell{fs: opts.FS, opts: opts, commands: map[string]Command{}, descriptions: map[string]string{}}
+	// Scripts run in this same interpreter, whatever shell they ask for.
+	s.commands["sh"] = s.sh
+	s.commands["bash"] = s.sh
 
 	env := append([]string{
 		"HOME=" + opts.Home,
@@ -158,7 +166,7 @@ func New(opts Options) (*Shell, error) {
 }
 
 // FS returns the filesystem the shell works on.
-func (s *Shell) FS() *vfs.FS { return s.fs }
+func (s *Shell) FS() vfs.FileSystem { return s.fs }
 
 // Dir returns the current working directory.
 func (s *Shell) Dir() string { return s.runner.Dir }
@@ -178,6 +186,25 @@ func (s *Shell) Chdir(ctx context.Context, dir string) error {
 // Register adds or replaces a command.
 func (s *Shell) Register(name string, cmd Command) {
 	s.commands[name] = cmd
+	delete(s.descriptions, name)
+}
+
+// Describe attaches a one-line description to a registered command, for help.
+func (s *Shell) Describe(name, description string) {
+	if _, ok := s.commands[name]; ok && description != "" {
+		s.descriptions[name] = description
+	}
+}
+
+// Description returns the description of a command, or "" when it has none.
+func (s *Shell) Description(name string) string {
+	return s.descriptions[name]
+}
+
+// Has tells whether a command is registered under that name.
+func (s *Shell) Has(name string) bool {
+	_, ok := s.commands[name]
+	return ok
 }
 
 // Commands returns the sorted names of the registered commands.
@@ -195,7 +222,7 @@ func (s *Shell) Commands() []string {
 func (s *Shell) Run(ctx context.Context, script string) Result {
 	stdout := &capWriter{max: s.opts.MaxOutput}
 	stderr := &capWriter{max: s.opts.MaxOutput}
-	s.records, s.writeErr = nil, nil
+	s.records, s.writeErr, s.scriptTimedOut = nil, nil, false
 	res := Result{}
 
 	file, err := syntax.NewParser().Parse(strings.NewReader(script), "")
@@ -228,8 +255,14 @@ func (s *Shell) Run(ctx context.Context, script string) Result {
 		}
 	}
 	s.mu.Lock()
-	writeErr := s.writeErr
+	writeErr, scriptTimedOut := s.writeErr, s.scriptTimedOut
 	s.mu.Unlock()
+	// A script run with sh ends with a plain exit code when the time is up.
+	if scriptTimedOut && !res.TimedOut {
+		res.TimedOut = true
+		code = 124
+		fmt.Fprintf(stderr, "leash: timed out after %s\n", s.opts.Timeout)
+	}
 	if writeErr != nil {
 		fmt.Fprintf(stderr, "leash: write error: %v\n", writeErr)
 		if code == 0 {
@@ -270,11 +303,17 @@ func (s *Shell) execMiddleware(next interp.ExecHandlerFunc) interp.ExecHandlerFu
 		record := CommandRecord{Args: append([]string(nil), args...)}
 
 		cmd, ok := s.commands[name]
+		// A name with a slash is the path of a script, as in ./build.sh.
+		// Running one is running sh, as far as the policy goes.
+		policyName := name
+		if !ok && strings.Contains(name, "/") {
+			cmd, ok, policyName = s.runFile, true, "sh"
+		}
 		switch {
 		case !ok:
 			fmt.Fprintf(hc.Stderr, "leash: %s: command not found\n", name)
 			record.Blocked, record.ExitCode = true, 127
-		case s.opts.Allow != nil && !s.opts.Allow(name):
+		case s.opts.Allow != nil && !s.opts.Allow(policyName):
 			fmt.Fprintf(hc.Stderr, "leash: %s: blocked by policy\n", name)
 			record.Blocked, record.ExitCode = true, 126
 		default:
@@ -323,7 +362,7 @@ func (s *Shell) open(ctx context.Context, p string, flag int, perm os.FileMode) 
 
 // trackedFile remembers the first write error of a redirection target.
 type trackedFile struct {
-	*vfs.File
+	vfs.File
 	shell *Shell
 }
 

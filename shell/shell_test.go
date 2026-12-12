@@ -120,7 +120,7 @@ func TestOutputCap(t *testing.T) {
 }
 
 func TestQuota(t *testing.T) {
-	s := newShell(t, shell.Options{FS: vfs.New(vfs.Options{MaxBytes: 16})})
+	s := newShell(t, shell.Options{FS: vfs.NewMemory(vfs.MemoryOptions{MaxBytes: 16})})
 	res := s.Run(context.Background(), `echo 0123456789 > a; echo 0123456789 > b`)
 	if res.ExitCode != 1 || !strings.Contains(res.Stderr, "quota") {
 		t.Fatalf("res=%+v", res)
@@ -131,5 +131,69 @@ func TestHelpListsCommands(t *testing.T) {
 	res := newShell(t, shell.Options{}).Run(context.Background(), `help`)
 	if res.ExitCode != 0 || !strings.Contains(res.Stdout, "grep") {
 		t.Fatalf("res=%+v", res)
+	}
+}
+
+func TestScriptFiles(t *testing.T) {
+	cases := []struct {
+		name, script, stdout, stderr string
+		code                         int
+	}{
+		{"sh file with arguments", `printf 'echo "$1-$2 ($#)"\n' > s.sh; sh s.sh a "b c"`, "a-b c (2)\n", "", 0},
+		{"bash is the same shell", `echo 'echo hi' > s.sh; bash s.sh`, "hi\n", "", 0},
+		{"sh -c", `sh -c 'echo "$1"' name arg`, "arg\n", "", 0},
+		{"script on stdin", `echo 'echo piped' | sh`, "piped\n", "", 0},
+		{"exit code", `echo 'exit 7' > s.sh; sh s.sh; echo "code=$?"`, "code=7\n", "", 0},
+		{"sh -e stops at the first failure", `printf 'false\necho not reached\n' > s.sh; sh -e s.sh; echo "code=$?"`, "code=1\n", "", 0},
+		{"a script does not change its parent", `printf 'cd /tmp\nx=changed\n' > s.sh; x=kept; sh s.sh; echo "$x $PWD"`, "kept /home/user\n", "", 0},
+		{"only exported variables are inherited", `echo 'echo "[$a][$b]"' > s.sh; a=1; export b=2; sh s.sh`, "[][2]\n", "", 0},
+		{"functions are not inherited", `f() { echo f; }; echo 'f' > s.sh; sh s.sh 2>/dev/null; echo "code=$?"`, "code=127\n", "", 0},
+		{"by path, once executable", `printf '#!/bin/bash\necho "ran $1"\n' > s.sh; chmod +x s.sh; ./s.sh x; /home/user/s.sh y`, "ran x\nran y\n", "", 0},
+		{"by path, not executable", `echo 'echo no' > s.sh; ./s.sh`, "", "leash: ./s.sh: permission denied (run chmod +x ./s.sh, or sh ./s.sh)\n", 126},
+		{"by path, missing", `./nope.sh`, "", "leash: ./nope.sh: no such file or directory\n", 127},
+		{"by path, other interpreter", `printf '#!/usr/bin/env python3\nprint(1)\n' > s.py; chmod 755 s.py; ./s.py`, "", "leash: ./s.py: there is no python3 here, only shell scripts can run\n", 126},
+		{"in a pipeline", `printf 'while read l; do echo "<$l>"; done\n' > s.sh; seq 1 2 | sh s.sh | tr '<' '['`, "[1>\n[2>\n", "", 0},
+		{"a script runs another", `echo 'sh inner.sh' > outer.sh; echo 'echo inner' > inner.sh; sh outer.sh`, "inner\n", "", 0},
+		{"missing file", `sh nope.sh`, "", "sh: nope.sh: cannot open the script\n", 127},
+		{"syntax error", `echo 'if then' > s.sh; sh s.sh >/dev/null 2>&1; echo "code=$?"`, "code=2\n", "", 0},
+		{"chmod modes", `touch f; chmod 600 f; ls -l f | sed 's/ .*//'; chmod u+x,go+r f; ls -l f | sed 's/ .*//'; chmod a-x f; ls -l f | sed 's/ .*//'`, "-rw-------\n-rwxr--r--\n-rw-r--r--\n", "", 0},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			sh := newShell(t, shell.Options{})
+			res := sh.Run(context.Background(), c.script)
+			if res.Stdout != c.stdout || res.Stderr != c.stderr || res.ExitCode != c.code {
+				t.Fatalf("stdout=%q stderr=%q code=%d", res.Stdout, res.Stderr, res.ExitCode)
+			}
+		})
+	}
+}
+
+func TestScriptCallingItselfEnds(t *testing.T) {
+	sh := newShell(t, shell.Options{})
+	res := sh.Run(context.Background(), `echo 'sh loop.sh' > loop.sh; sh loop.sh`)
+	if res.ExitCode != 126 || !strings.Contains(res.Stderr, "too many nested scripts") {
+		t.Fatalf("stderr=%q code=%d", res.Stderr, res.ExitCode)
+	}
+}
+
+func TestScriptsFollowThePolicyAndTheTimeout(t *testing.T) {
+	sh, err := shell.New(shell.Options{Allow: func(name string) bool { return name != "sh" && name != "rm" }, Timeout: 300 * time.Millisecond})
+	if err != nil {
+		t.Fatal(err)
+	}
+	commands.Register(sh)
+	res := sh.Run(context.Background(), `echo 'echo ran' > s.sh; chmod +x s.sh; ./s.sh; sh s.sh`)
+	if res.Stdout != "" || strings.Count(res.Stderr, "blocked by policy") != 2 {
+		t.Fatalf("a blocked sh still ran: stdout=%q stderr=%q", res.Stdout, res.Stderr)
+	}
+	// A command blocked for the shell is blocked inside a script too.
+	res = sh.Run(context.Background(), `touch f; echo 'rm f' > s.sh; bash s.sh; ls f`)
+	if res.Stdout != "f\n" || !strings.Contains(res.Stderr, "rm: blocked by policy") {
+		t.Fatalf("stdout=%q stderr=%q", res.Stdout, res.Stderr)
+	}
+	res = sh.Run(context.Background(), `echo 'while true; do :; done' > s.sh; bash s.sh`)
+	if !res.TimedOut {
+		t.Fatalf("a script that loops was not stopped: %+v", res)
 	}
 }

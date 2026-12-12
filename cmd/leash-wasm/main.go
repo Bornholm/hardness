@@ -48,7 +48,7 @@ func leashFree(ptr uint32) {
 //go:wasmexport leash_call
 func leashCall(ptr, size uint32) uint64 {
 	if session == nil {
-		s, err := api.NewSession(api.Options{})
+		s, err := api.NewSession(api.Options{Host: host})
 		if err != nil {
 			response = []byte(`{"ok":false,"error":"could not create the session"}`)
 			return locate(response)

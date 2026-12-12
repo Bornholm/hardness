@@ -15,6 +15,7 @@ func All() map[string]shell.Command {
 	return map[string]shell.Command{
 		"basename": basename,
 		"cat":      cat,
+		"chmod":    chmod,
 		"cp":       cp,
 		"cut":      cut,
 		"dirname":  dirname,
@@ -43,8 +44,22 @@ func Register(s *shell.Shell) {
 		s.Register(name, cmd)
 	}
 	s.Register("help", func(ctx context.Context, c *shell.Call) int {
-		fmt.Fprintln(c.Stdout, "Commands:", strings.Join(s.Commands(), " "))
+		var plain, described []string
+		for _, name := range s.Commands() {
+			if s.Description(name) == "" {
+				plain = append(plain, name)
+			} else {
+				described = append(described, name)
+			}
+		}
+		fmt.Fprintln(c.Stdout, "Commands:", strings.Join(plain, " "))
 		fmt.Fprintln(c.Stdout, "Shell builtins: cd pwd echo printf test read export set unset exit true false")
+		if len(described) > 0 {
+			fmt.Fprintln(c.Stdout, "More commands:")
+			for _, name := range described {
+				fmt.Fprintf(c.Stdout, "  %s: %s\n", name, s.Description(name))
+			}
+		}
 		return 0
 	})
 }

@@ -10,6 +10,7 @@ build:
 # Go tests run natively, then the built module is tested under Node.
 test: build
 	go test ./...
+	cd demo && go test ./...
 	node --test web/
 
 # Tests the Web Worker mode in a headless Chromium (CHROMIUM=path to override).

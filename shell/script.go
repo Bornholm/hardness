@@ -1,0 +1,190 @@
+package shell
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"path"
+	"strings"
+
+	"github.com/bornholm/leash2/vfs"
+	"mvdan.cc/sh/v3/expand"
+	"mvdan.cc/sh/v3/interp"
+	"mvdan.cc/sh/v3/syntax"
+)
+
+// maxScriptDepth bounds how deep scripts can run other scripts, so that one
+// calling itself ends with an error instead of exhausting the memory.
+const maxScriptDepth = 16
+
+type depthKey struct{}
+
+// runScript runs a script the way a child shell would: it gets the exported
+// variables and the working directory of its parent, its own positional
+// parameters, and whatever it sets or defines is gone when it ends. options
+// are set-style options such as -e.
+func (s *Shell) runScript(ctx context.Context, c *Call, name string, src io.Reader, options, args []string) int {
+	depth, _ := ctx.Value(depthKey{}).(int)
+	if depth >= maxScriptDepth {
+		fmt.Fprintf(c.Stderr, "leash: %s: too many nested scripts\n", name)
+		return 126
+	}
+	ctx = context.WithValue(ctx, depthKey{}, depth+1)
+
+	file, err := syntax.NewParser().Parse(src, name)
+	if err != nil {
+		fmt.Fprintf(c.Stderr, "%s: syntax error: %v\n", name, err)
+		return 2
+	}
+	if findBackground(file) {
+		fmt.Fprintf(c.Stderr, "leash: %s: background jobs (&) are not supported\n", name)
+		return 2
+	}
+
+	var env []string
+	interp.HandlerCtx(ctx).Env.Each(func(name string, vr expand.Variable) bool {
+		if vr.Exported && vr.IsSet() && vr.Kind == expand.String {
+			env = append(env, name+"="+vr.Str)
+		}
+		return true
+	})
+	params := append(append(append([]string{}, options...), "--"), args...)
+	runner, err := interp.New(
+		interp.Env(expand.ListEnviron(env...)),
+		interp.Dir(c.Dir),
+		interp.Params(params...),
+		interp.StdIO(c.Stdin, c.Stdout, c.Stderr),
+		interp.ExecHandlers(s.execMiddleware),
+		interp.OpenHandler(s.open),
+		interp.ReadDirHandler2(s.readDir),
+		interp.StatHandler(s.stat),
+	)
+	if err != nil {
+		fmt.Fprintf(c.Stderr, "%s: %v\n", name, err)
+		return 2
+	}
+	if err := runner.Run(ctx, file); err != nil {
+		var status interp.ExitStatus
+		switch {
+		case errors.As(err, &status):
+			return int(status)
+		case errors.Is(err, context.DeadlineExceeded), errors.Is(err, context.Canceled):
+			// The parent shell reports the timeout.
+			s.mu.Lock()
+			s.scriptTimedOut = true
+			s.mu.Unlock()
+			return 124
+		default:
+			fmt.Fprintf(c.Stderr, "%s: %v\n", name, err)
+			return 1
+		}
+	}
+	return 0
+}
+
+// sh is the sh and bash command: sh FILE [ARG...], sh -c SCRIPT [NAME ARG...],
+// or a script on the standard input.
+func (s *Shell) sh(ctx context.Context, c *Call) int {
+	args := c.Args[1:]
+	var options []string
+	command := false
+	for len(args) > 0 && len(args[0]) > 1 && args[0][0] == '-' {
+		option := args[0]
+		args = args[1:]
+		if option == "--" {
+			break
+		}
+		if option == "-c" {
+			command = true
+			continue
+		}
+		options = append(options, option)
+		if option == "-o" && len(args) > 0 {
+			options = append(options, args[0])
+			args = args[1:]
+		}
+	}
+	switch {
+	case command:
+		if len(args) == 0 {
+			c.Errorf("-c: option requires an argument")
+			return 2
+		}
+		// What follows the script is $0, then the positional parameters.
+		rest := args[1:]
+		if len(rest) > 0 {
+			rest = rest[1:]
+		}
+		return s.runScript(ctx, c, c.Args[0], strings.NewReader(args[0]), options, rest)
+	case len(args) == 0:
+		return s.runScript(ctx, c, c.Args[0], c.Stdin, options, nil)
+	}
+	data, err := vfs.ReadFile(c.FS, c.Path(args[0]))
+	if err != nil {
+		c.Errorf("%s: cannot open the script", args[0])
+		return 127
+	}
+	return s.runScript(ctx, c, args[0], bytes.NewReader(data), options, args[1:])
+}
+
+// runFile runs a script named by its path, as in ./build.sh. The file must be
+// executable and, if it names an interpreter, that must be a shell.
+func (s *Shell) runFile(ctx context.Context, c *Call) int {
+	name := c.Args[0]
+	p := c.Path(name)
+	info, err := c.FS.Stat(p)
+	switch {
+	case err != nil:
+		fmt.Fprintf(c.Stderr, "leash: %s: no such file or directory\n", name)
+		return 127
+	case info.IsDir():
+		fmt.Fprintf(c.Stderr, "leash: %s: is a directory\n", name)
+		return 126
+	case info.Mode()&0o111 == 0:
+		fmt.Fprintf(c.Stderr, "leash: %s: permission denied (run chmod +x %s, or sh %s)\n", name, name, name)
+		return 126
+	}
+	data, err := vfs.ReadFile(c.FS, p)
+	if err != nil {
+		fmt.Fprintf(c.Stderr, "leash: %s: %v\n", name, err)
+		return 126
+	}
+	if interpreter := shebang(data); interpreter != "" && !isShell(interpreter) {
+		fmt.Fprintf(c.Stderr, "leash: %s: there is no %s here, only shell scripts can run\n", name, interpreter)
+		return 126
+	}
+	return s.runScript(ctx, c, name, bytes.NewReader(data), nil, c.Args[1:])
+}
+
+// shebang returns the name of the interpreter a script asks for, or "".
+func shebang(data []byte) string {
+	if !bytes.HasPrefix(data, []byte("#!")) {
+		return ""
+	}
+	line, _ := bufio.NewReader(bytes.NewReader(data[2:])).ReadString('\n')
+	fields := strings.Fields(line)
+	if len(fields) == 0 {
+		return ""
+	}
+	// "#!/usr/bin/env bash" names bash.
+	if path.Base(fields[0]) == "env" {
+		for _, field := range fields[1:] {
+			if !strings.HasPrefix(field, "-") {
+				return path.Base(field)
+			}
+		}
+		return ""
+	}
+	return path.Base(fields[0])
+}
+
+func isShell(name string) bool {
+	switch name {
+	case "sh", "bash", "dash", "ash":
+		return true
+	}
+	return false
+}

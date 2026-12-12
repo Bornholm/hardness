@@ -9,6 +9,24 @@
 //
 // The module keeps its filesystem in its own memory, so the WASI imports below
 // only provide a clock, randomness and a place to print runtime panics.
+//
+// The host can add commands to the shell. The shell calls them and waits for
+// their result, so run must be synchronous:
+//
+//   const leash = await Leash.load(source, {
+//     commands: {
+//       upper: {
+//         description: "Upper-case the input",
+//         stdin: true, // the command reads its standard input
+//         run: ({ args, stdin, cwd }) => ({ stdout: new TextDecoder().decode(stdin).toUpperCase() }),
+//       },
+//     },
+//   });
+//
+// run receives stdin as a Uint8Array and returns { stdout, stderr, exit_code },
+// stdout and stderr being strings or Uint8Arrays. Throwing fails the command.
+// A command does not see the files of the shell. See remote-commands.js for
+// commands that run on a server.
 
 const ERRNO_BADF = 8;
 const ERRNO_NOSYS = 52;
@@ -26,6 +44,39 @@ export function decodeBase64(text) {
   return bytes;
 }
 
+// encodeBase64 is the reverse of decodeBase64.
+export function encodeBase64(bytes) {
+  let binary = "";
+  for (let off = 0; off < bytes.length; off += 0x8000) {
+    binary += String.fromCharCode(...bytes.subarray(off, off + 0x8000));
+  }
+  return btoa(binary);
+}
+
+const textEncoder = new TextEncoder();
+const toBase64 = (value) => {
+  if (value === undefined || value === null) return undefined;
+  return encodeBase64(typeof value === "string" ? textEncoder.encode(value) : value);
+};
+
+// runHostCommand answers one call of the shell to a command of the host.
+function runHostCommand(commands, call) {
+  const command = commands[call.name];
+  if (!command) return { error: "the host has no such command" };
+  try {
+    const result =
+      command.run({ name: call.name, args: call.args ?? [], stdin: decodeBase64(call.stdin), cwd: call.cwd }) ?? {};
+    return {
+      stdout: toBase64(result.stdout),
+      stderr: toBase64(result.stderr),
+      exit_code: result.exit_code ?? 0,
+      error: result.error,
+    };
+  } catch (err) {
+    return { error: err.message };
+  }
+}
+
 export class Leash {
   #exports;
   #encoder = new TextEncoder();
@@ -35,8 +86,10 @@ export class Leash {
     this.#exports = exports;
   }
 
-  // source is a URL, a Response, or the bytes of leash.wasm.
-  static async load(source) {
+  // source is a URL, a Response, or the bytes of leash.wasm. commands maps
+  // the names of the commands the host adds to the shell to
+  // { description, stdin, run }, as described at the top of this file.
+  static async load(source, { commands = {} } = {}) {
     let memory;
     const view = () => new DataView(memory.buffer);
     const bytes = (ptr, len) => new Uint8Array(memory.buffer, ptr, len);
@@ -110,8 +163,21 @@ export class Leash {
         throw new LeashError(`leash.wasm exited with code ${code}`);
       },
     };
+    // The result of the host command being run, until the module has read it.
+    let hostResult = new Uint8Array(0);
+    const host = {
+      host_call(ptr, len) {
+        const call = JSON.parse(decoder.decode(bytes(ptr, len).slice()));
+        hostResult = textEncoder.encode(JSON.stringify(runHostCommand(commands, call)));
+        return hostResult.length;
+      },
+      host_read(ptr) {
+        bytes(ptr, hostResult.length).set(hostResult);
+      },
+    };
     // Anything else the runtime imports is reported as unsupported.
     const imports = {
+      leash: host,
       wasi_snapshot_preview1: new Proxy(wasi, {
         get: (target, name) => target[name] ?? nosys,
       }),
@@ -126,7 +192,10 @@ export class Leash {
     }
     memory = instance.exports.memory;
     instance.exports._initialize();
-    return new Leash(instance.exports);
+    const leash = new Leash(instance.exports);
+    const infos = Object.entries(commands).map(([name, { description, stdin }]) => ({ name, description, stdin }));
+    if (infos.length > 0) leash.call({ op: "register_commands", commands: infos });
+    return leash;
   }
 
   // callRaw sends one request object and returns the response object, whether

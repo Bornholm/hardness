@@ -1,37 +1,44 @@
 // Web Worker that owns one leash module. Started by LeashWorker, see
 // leash-async.js. It must be loaded as a module worker.
 //
-// Messages in:  { type: "init", wasmURL, snapshot, snapshots }
+// Messages in:  { type: "init", wasmURL, snapshot, trackChanges, remoteCommands }
 //               { type: "call", id, request }
 // Messages out: { type: "ready" } | { type: "failed", error }
-//               { type: "result", id, response, snapshot? }
+//               { type: "result", id, response, changes? }
 //               { type: "crashed", id, error }
 
 import { Leash } from "./leash.js";
+import { remoteCommands } from "./remote-commands.js";
 
 let leash;
-let takeSnapshots = true;
-// Generation of the filesystem when the last snapshot was posted.
-let snapshotGeneration = null;
+let trackChanges = true;
+// State of the session when the page was last told about it.
+let syncedGeneration = 0;
+let syncedDir = null;
 
-// snapshotIfChanged returns a new snapshot when the filesystem changed since
-// the last one, undefined otherwise.
-function snapshotIfChanged(generation) {
-  if (!takeSnapshots || generation === snapshotGeneration) return undefined;
-  const response = leash.callRaw({ op: "snapshot" });
-  if (!response.ok) return undefined;
-  snapshotGeneration = response.generation;
-  return response.snapshot;
+// changesSince returns what happened to the files since the last time the
+// page was told, or undefined when nothing did.
+function changesSince(response) {
+  if (!trackChanges) return undefined;
+  if (response.generation === syncedGeneration && response.cwd === syncedDir) return undefined;
+  const answer = leash.callRaw({ op: "changes", since: syncedGeneration });
+  if (!answer.ok) return undefined;
+  syncedGeneration = answer.changes.generation;
+  syncedDir = answer.changes.cwd;
+  return answer.changes;
 }
 
 self.onmessage = async ({ data }) => {
   if (data.type === "init") {
     try {
-      takeSnapshots = data.snapshots;
-      leash = await Leash.load(data.wasmURL);
+      trackChanges = data.trackChanges;
+      const commands = data.remoteCommands ? await remoteCommands(data.remoteCommands) : {};
+      leash = await Leash.load(data.wasmURL, { commands });
       if (data.snapshot) {
-        // The page already holds this snapshot: no need to post it back.
-        snapshotGeneration = leash.call({ op: "restore", snapshot: data.snapshot }).generation;
+        // The page already holds these files: they are not changes to report.
+        const restored = leash.call({ op: "restore", snapshot: data.snapshot });
+        syncedGeneration = restored.generation;
+        syncedDir = restored.cwd;
       }
       self.postMessage({ type: "ready" });
     } catch (err) {
@@ -48,7 +55,7 @@ self.onmessage = async ({ data }) => {
     self.postMessage({ type: "crashed", id: data.id, error: err.message });
     return;
   }
-  // The snapshot travels with the result: once a call has resolved, the page
-  // holds the files that call left behind.
-  self.postMessage({ type: "result", id: data.id, response, snapshot: snapshotIfChanged(response.generation) });
+  // The changes travel with the result: once a call has resolved, the page
+  // knows the files that call left behind.
+  self.postMessage({ type: "result", id: data.id, response, changes: changesSince(response) });
 };

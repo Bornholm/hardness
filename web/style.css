@@ -27,6 +27,7 @@
 * { box-sizing: border-box; }
 
 html, body { height: 100%; }
+body { height: 100dvh; }
 
 body {
   margin: 0;
@@ -50,6 +51,7 @@ header p { margin: 0; color: var(--muted); flex: 1; }
 .status { font: 12px var(--mono); color: var(--muted); }
 .status.error, .status.warning { color: var(--error); }
 .stop { padding: 0.15rem 0.7rem; background: var(--error); font-size: 0.85rem; }
+.tabs { display: none; }
 
 main {
   flex: 1;
@@ -136,7 +138,7 @@ button:disabled { opacity: 0.5; cursor: default; }
 .sandbox {
   min-height: 0;
   display: grid;
-  grid-template-columns: 14rem minmax(0, 1fr);
+  grid-template-columns: 17rem minmax(0, 1fr);
   grid-template-rows: minmax(0, 1fr) minmax(0, 1fr);
 }
 .panel { min-height: 0; display: flex; flex-direction: column; }
@@ -163,6 +165,7 @@ button:disabled { opacity: 0.5; cursor: default; }
   line-height: 1.5;
 }
 .mini:hover { color: var(--text); border-color: var(--muted); }
+select.mini { padding: 0 0.1rem; }
 .files { border-right: 1px solid var(--line); grid-row: 1 / span 2; }
 .terminal { border-top: 1px solid var(--line); }
 
@@ -219,4 +222,65 @@ button:disabled { opacity: 0.5; cursor: default; }
 @media (max-width: 900px) {
   main { grid-template-columns: 1fr; grid-template-rows: minmax(0, 1fr) minmax(0, 1fr); }
   .chat { border-right: 0; border-bottom: 1px solid var(--line); }
+}
+
+/* Touch screens have no hover: the zip buttons of the folders stay visible. */
+@media (hover: none) {
+  .tree .dir .mini { visibility: visible; }
+}
+
+/* Phones, upright or on their side: one panel at a time, chosen with the tabs
+   under the header. */
+@media (max-width: 700px), (max-height: 500px) {
+  header { gap: 0.6rem; padding: 0.5rem max(0.75rem, env(safe-area-inset-right)) 0.5rem max(0.75rem, env(safe-area-inset-left)); }
+  header p { display: none; }
+  header h1 { flex: 1; }
+  .status { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+
+  .tabs { display: flex; border-bottom: 1px solid var(--line); }
+  .tabs button {
+    flex: 1;
+    padding: 0.55rem 0;
+    border-radius: 0;
+    border-bottom: 2px solid transparent;
+    background: none;
+    color: var(--muted);
+    font: 600 13px var(--mono);
+  }
+  .tabs button[aria-pressed="true"] { color: var(--accent); border-bottom-color: var(--accent); }
+  /* Something happened in a panel that is not on screen. */
+  .tabs button.unseen::after { content: " •"; color: var(--accent); }
+
+  main { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); }
+  .chat { border-bottom: 0; }
+  main:not([data-tab="chat"]) .chat,
+  main[data-tab="chat"] .sandbox,
+  main[data-tab="files"] .terminal,
+  main[data-tab="shell"] .files,
+  main[data-tab="shell"] .viewer { display: none; }
+
+  .sandbox { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 2fr) minmax(0, 3fr); }
+  main[data-tab="shell"] .sandbox { grid-template-rows: minmax(0, 1fr); }
+  .files { grid-row: auto; border-right: 0; border-bottom: 1px solid var(--line); }
+  .terminal { border-top: 0; }
+
+  /* Room for a finger. */
+  .tree { font-size: 14px; }
+  .tree .file, .tree .dir { padding-top: 0.45rem; padding-bottom: 0.45rem; }
+  .mini { font-size: 12px; padding: 0.2rem 0.55rem; }
+  .panel h2 { padding-top: 0.5rem; padding-bottom: 0.5rem; }
+  .messages { padding: 0.75rem; }
+  .composer { padding: 0.5rem 0.75rem calc(0.5rem + env(safe-area-inset-bottom)); }
+  .term-form { padding: 0.6rem 0.75rem calc(0.6rem + env(safe-area-inset-bottom)); }
+  /* iOS zooms into a field whose text is smaller than 16px. */
+  .composer textarea, .term-form, .term-form input { font-size: 16px; }
+}
+
+/* A phone on its side: the files and the viewer fit next to each other. */
+@media (max-height: 500px) and (min-width: 600px) {
+  header { padding-top: 0.3rem; padding-bottom: 0.3rem; }
+  .tabs button { padding: 0.35rem 0; }
+  main[data-tab="files"] .sandbox { grid-template-columns: 19rem minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); }
+  .files { border-bottom: 0; border-right: 1px solid var(--line); }
+  .composer textarea { height: 2.6rem; }
 }

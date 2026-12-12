@@ -4,6 +4,7 @@ go 1.25.5
 
 require (
 	github.com/bornholm/genai v0.0.0
+	github.com/bornholm/leash2 v0.0.0
 	github.com/joho/godotenv v1.5.1
 )
 
@@ -29,3 +30,5 @@ require (
 )
 
 replace github.com/bornholm/genai => ../../genai
+
+replace github.com/bornholm/leash2 => ../

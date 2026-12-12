@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"os"
 	"path"
+	"strconv"
 	"strings"
 
 	"github.com/bornholm/leash2/shell"
@@ -197,7 +198,7 @@ func mkdir(ctx context.Context, c *shell.Call) int {
 	for _, name := range f.rest {
 		p := c.Path(name)
 		if f.has('p') {
-			err = c.FS.MkdirAll(p, 0o755)
+			err = vfs.MkdirAll(c.FS, p, 0o755)
 		} else {
 			err = c.FS.Mkdir(p, 0o755)
 		}
@@ -236,7 +237,7 @@ func rm(ctx context.Context, c *shell.Call) int {
 			code = 1
 			continue
 		}
-		if err := c.FS.RemoveAll(p); err != nil {
+		if err := vfs.RemoveAll(c.FS, p); err != nil {
 			c.Errorf("cannot remove '%s': %s", name, errText(err))
 			code = 1
 		}
@@ -247,12 +248,121 @@ func rm(ctx context.Context, c *shell.Call) int {
 func touch(ctx context.Context, c *shell.Call) int {
 	code := 0
 	for _, name := range c.Args[1:] {
-		if err := c.FS.Touch(c.Path(name)); err != nil {
+		if err := vfs.Touch(c.FS, c.Path(name)); err != nil {
 			c.Errorf("cannot touch '%s': %s", name, errText(err))
 			code = 1
 		}
 	}
 	return code
+}
+
+// chmod MODE FILE... with an octal mode or clauses such as +x, u+rw, go-w, a=r.
+func chmod(ctx context.Context, c *shell.Call) int {
+	args := c.Args[1:]
+	recursive := false
+	for len(args) > 0 && (args[0] == "-R" || args[0] == "--") {
+		recursive = recursive || args[0] == "-R"
+		args = args[1:]
+	}
+	if len(args) < 2 {
+		c.Errorf("usage: chmod [-R] MODE FILE...")
+		return 2
+	}
+	code := 0
+	var apply func(p, name string)
+	apply = func(p, name string) {
+		info, err := c.FS.Stat(p)
+		if err != nil {
+			c.Errorf("cannot access '%s': %s", name, errText(err))
+			code = 1
+			return
+		}
+		mode, ok := changeMode(info.Mode().Perm(), args[0], info.IsDir())
+		if !ok {
+			c.Errorf("invalid mode: '%s'", args[0])
+			code = 2
+			return
+		}
+		if err := c.FS.Chmod(p, mode); err != nil {
+			c.Errorf("changing permissions of '%s': %s", name, errText(err))
+			code = 1
+		}
+		if !recursive || !info.IsDir() {
+			return
+		}
+		entries, err := c.FS.ReadDir(p)
+		if err != nil {
+			c.Errorf("cannot read directory '%s': %s", name, errText(err))
+			code = 1
+			return
+		}
+		for _, entry := range entries {
+			apply(path.Join(p, entry.Name()), path.Join(name, entry.Name()))
+		}
+	}
+	for _, name := range args[1:] {
+		if apply(c.Path(name), name); code == 2 {
+			break
+		}
+	}
+	return code
+}
+
+// changeMode applies a chmod mode to permission bits.
+func changeMode(current fs.FileMode, spec string, isDir bool) (fs.FileMode, bool) {
+	if octal, err := strconv.ParseUint(spec, 8, 32); err == nil {
+		return fs.FileMode(octal) & fs.ModePerm, octal <= 0o777
+	}
+	for _, clause := range strings.Split(spec, ",") {
+		i := strings.IndexAny(clause, "+-=")
+		if i < 0 {
+			return 0, false
+		}
+		who := fs.FileMode(0)
+		for _, r := range clause[:i] {
+			switch r {
+			case 'u':
+				who |= 0o700
+			case 'g':
+				who |= 0o070
+			case 'o':
+				who |= 0o007
+			case 'a':
+				who |= 0o777
+			default:
+				return 0, false
+			}
+		}
+		if who == 0 {
+			who = 0o777
+		}
+		bits := fs.FileMode(0)
+		for _, r := range clause[i+1:] {
+			switch r {
+			case 'r':
+				bits |= 0o444
+			case 'w':
+				bits |= 0o222
+			case 'x':
+				bits |= 0o111
+			case 'X':
+				if isDir || current&0o111 != 0 {
+					bits |= 0o111
+				}
+			default:
+				return 0, false
+			}
+		}
+		switch clause[i] {
+		case '+':
+			current |= bits & who
+		case '-':
+			current &^= bits & who
+		case '=':
+			current = current&^who | bits&who
+		}
+	}
+	return current, true
 }
 
 // destination returns where src lands when copied or moved to dst: inside dst
@@ -264,19 +374,19 @@ func destination(c *shell.Call, src, dst string) string {
 	return dst
 }
 
-func copyTree(fsys *vfs.FS, src, dst string) error {
+func copyTree(fsys vfs.FileSystem, src, dst string) error {
 	info, err := fsys.Stat(src)
 	if err != nil {
 		return err
 	}
 	if !info.IsDir() {
-		data, err := fsys.ReadFile(src)
+		data, err := vfs.ReadFile(fsys, src)
 		if err != nil {
 			return err
 		}
-		return fsys.WriteFile(dst, data, info.Mode())
+		return vfs.WriteFile(fsys, dst, data, info.Mode())
 	}
-	if err := fsys.MkdirAll(dst, info.Mode()); err != nil {
+	if err := vfs.MkdirAll(fsys, dst, info.Mode()); err != nil {
 		return err
 	}
 	entries, err := fsys.ReadDir(src)

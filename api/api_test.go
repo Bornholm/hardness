@@ -1,10 +1,15 @@
 package api_test
 
 import (
+	"bytes"
+	"context"
 	"encoding/json"
+	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/bornholm/leash2/api"
+	"github.com/bornholm/leash2/hostcmd"
 )
 
 func call(t *testing.T, s *api.Session, req api.Request) api.Response {
@@ -91,5 +96,191 @@ func TestReadBytes(t *testing.T) {
 	}
 	if res := call(t, s, api.Request{Op: "read_bytes", Path: "empty"}); !res.OK || res.Data == nil || len(*res.Data) != 0 {
 		t.Fatalf("read_bytes of an empty file: %+v", res)
+	}
+}
+
+// applyChanges replays a change set on a copy of the files, the way a store does.
+func applyChanges(files map[string]string, set *api.ChangeSet) {
+	for _, removed := range set.Removed {
+		for p := range files {
+			if p == removed || strings.HasPrefix(p, removed+"/") {
+				delete(files, p)
+			}
+		}
+	}
+	for _, entry := range set.Upserts {
+		if entry.IsDir {
+			files[entry.Path] = "<dir>"
+		} else {
+			files[entry.Path] = string(entry.Data)
+		}
+	}
+}
+
+func TestChangesKeepACopyInSync(t *testing.T) {
+	s := newSession(t)
+	mirror := map[string]string{}
+	var since uint64
+	sync := func() *api.ChangeSet {
+		t.Helper()
+		res := call(t, s, api.Request{Op: "changes", Since: since})
+		if !res.OK {
+			t.Fatalf("changes failed: %s", res.Error)
+		}
+		applyChanges(mirror, res.Changes)
+		since = res.Changes.Generation
+		return res.Changes
+	}
+	// expect compares the mirror with a full snapshot of the session.
+	expect := func(step string) {
+		t.Helper()
+		want := map[string]string{}
+		for _, entry := range call(t, s, api.Request{Op: "snapshot"}).Snapshot.Entries {
+			if entry.IsDir {
+				want[entry.Path] = "<dir>"
+			} else {
+				want[entry.Path] = string(entry.Data)
+			}
+		}
+		if !reflect.DeepEqual(mirror, want) {
+			t.Fatalf("%s: mirror=%v\nwant %v", step, mirror, want)
+		}
+	}
+
+	sync()
+	expect("initial")
+
+	steps := []string{
+		`mkdir -p a/b && echo one > a/b/f.txt && echo two > a/g.txt`,
+		`echo more >> a/g.txt`,
+		`mv a/b a/c`,
+		`mv a z`,
+		`rm z/g.txt && touch z/empty`,
+		`cp -r z y && rm -r z`,
+		`mkdir -p deep/1/2/3 && rm -r deep`,
+		`echo x > y/c/f.txt; sed -i 's/x/replaced/' y/c/f.txt`,
+		`echo file > swap; rm swap; mkdir swap; echo in > swap/f`,
+		`rm -r swap; echo now-a-file > swap`,
+	}
+	for _, script := range steps {
+		if res := call(t, s, api.Request{Op: "exec", Script: script}); res.Result.ExitCode != 0 {
+			t.Fatalf("%s: %s", script, res.Result.Stderr)
+		}
+		sync()
+		expect(script)
+	}
+
+	if set := sync(); len(set.Upserts) != 0 || len(set.Removed) != 0 {
+		t.Fatalf("a second sync without changes is not empty: %+v", set)
+	}
+	call(t, s, api.Request{Op: "exec", Script: `echo small > y/new.txt`})
+	set := sync()
+	if len(set.Upserts) != 1 || set.Upserts[0].Path != "/home/user/y/new.txt" || len(set.Removed) != 0 {
+		t.Fatalf("one write should yield one upsert: %+v", set)
+	}
+}
+
+func TestRestoreKeepsModificationTimes(t *testing.T) {
+	first := newSession(t)
+	call(t, first, api.Request{Op: "exec", Script: `mkdir d && echo a > d/f`})
+	snap := call(t, first, api.Request{Op: "snapshot"}).Snapshot
+	second := newSession(t)
+	if res := call(t, second, api.Request{Op: "restore", Snapshot: snap}); !res.OK {
+		t.Fatal(res.Error)
+	}
+	for _, p := range []string{"/home/user/d", "/home/user/d/f"} {
+		before := call(t, first, api.Request{Op: "stat", Path: p}).Entry.ModTime
+		after := call(t, second, api.Request{Op: "stat", Path: p}).Entry.ModTime
+		if before != after {
+			t.Errorf("%s: mod time %s became %s", p, before, after)
+		}
+	}
+}
+
+func TestHostCommands(t *testing.T) {
+	var calls []hostcmd.Call
+	host := func(ctx context.Context, call hostcmd.Call) hostcmd.Result {
+		calls = append(calls, call)
+		switch call.Name {
+		case "upper":
+			return hostcmd.Result{Stdout: bytes.ToUpper(call.Stdin)}
+		case "greet":
+			return hostcmd.Result{Stdout: []byte("hello " + strings.Join(call.Args, "+") + "\n")}
+		case "fail":
+			return hostcmd.Result{Stderr: []byte("no\n"), ExitCode: 3}
+		}
+		return hostcmd.Result{Error: "the server is away"}
+	}
+	s, err := api.NewSession(api.Options{Host: host})
+	if err != nil {
+		t.Fatal(err)
+	}
+	res := call(t, s, api.Request{Op: "register_commands", Commands: []hostcmd.Info{
+		{Name: "upper", Description: "Upper-case the input", Stdin: true},
+		{Name: "greet"},
+		{Name: "fail"},
+		{Name: "away"},
+	}})
+	if !res.OK {
+		t.Fatal(res.Error)
+	}
+
+	cases := []struct {
+		script, stdout, stderr string
+		code                   int
+	}{
+		{`echo abc | upper | tr B x`, "AxC\n", "", 0},
+		{`greet a "b c"`, "hello a+b c\n", "", 0},
+		{`fail; echo "code=$?"`, "code=3\n", "no\n", 0},
+		{`away || echo recovered`, "recovered\n", "away: the server is away\n", 0},
+		// A command that does not read its input leaves it to the loop.
+		{`printf 'a\nb\n' | while read name; do greet "$name"; done`, "hello a\nhello b\n", "", 0},
+		{`mkdir -p d && cd d && greet here > out.txt && cat out.txt`, "hello here\n", "", 0},
+		{`help | grep upper`, "  upper: Upper-case the input\n", "", 0},
+	}
+	for _, c := range cases {
+		result := call(t, s, api.Request{Op: "exec", Script: c.script}).Result
+		if result.Stdout != c.stdout || result.Stderr != c.stderr || result.ExitCode != c.code {
+			t.Errorf("%s: stdout=%q stderr=%q code=%d", c.script, result.Stdout, result.Stderr, result.ExitCode)
+		}
+	}
+	if last := calls[len(calls)-1]; last.Dir != "/home/user/d" {
+		t.Errorf("the call does not carry the working directory: %+v", last)
+	}
+
+	for _, name := range []string{"cat", "help", "", "a/b", "two words"} {
+		res := call(t, s, api.Request{Op: "register_commands", Commands: []hostcmd.Info{{Name: name}}})
+		if res.OK {
+			t.Errorf("registering %q should fail", name)
+		}
+	}
+	if out := call(t, s, api.Request{Op: "exec", Script: `echo ok | cat`}).Result.Stdout; out != "ok\n" {
+		t.Errorf("cat was replaced: %q", out)
+	}
+	if res := call(t, newSession(t), api.Request{Op: "register_commands", Commands: []hostcmd.Info{{Name: "x"}}}); res.OK {
+		t.Error("registering without a host should fail")
+	}
+}
+
+func TestExecutableBitSurvivesSnapshotsAndChanges(t *testing.T) {
+	first := newSession(t)
+	call(t, first, api.Request{Op: "changes"})
+	since := call(t, first, api.Request{Op: "exec", Script: `echo 'echo ran' > run.sh`}).Generation
+	call(t, first, api.Request{Op: "changes", Since: since})
+	call(t, first, api.Request{Op: "exec", Script: `chmod +x run.sh`})
+
+	// chmod alone is a change a store must hear about.
+	set := call(t, first, api.Request{Op: "changes", Since: since}).Changes
+	if len(set.Upserts) != 1 || set.Upserts[0].Path != "/home/user/run.sh" || set.Upserts[0].Mode != 0o755 {
+		t.Fatalf("chmod is not reported: %+v", set.Upserts)
+	}
+
+	second := newSession(t)
+	snap := call(t, first, api.Request{Op: "snapshot"}).Snapshot
+	if res := call(t, second, api.Request{Op: "restore", Snapshot: snap}); !res.OK {
+		t.Fatal(res.Error)
+	}
+	if out := call(t, second, api.Request{Op: "exec", Script: `./run.sh`}).Result; out.Stdout != "ran\n" {
+		t.Fatalf("the restored script does not run: %+v", out)
 	}
 }

@@ -13,6 +13,41 @@ import { fileURLToPath } from "node:url";
 const webDir = fileURLToPath(new URL("../web/", import.meta.url));
 const types = { ".js": "text/javascript", ".wasm": "application/wasm", ".html": "text/html" };
 
+// A server of remote commands, speaking the protocol of package remote.
+const base64 = (text) => Buffer.from(text).toString("base64");
+let slowCallsAborted = 0;
+async function remoteCommand(req, res, name) {
+  res.setHeader("Content-Type", "application/json");
+  if (req.method === "GET" && name === "") {
+    res.end(
+      JSON.stringify([
+        { name: "upper", description: "Upper-case the input", stdin: true },
+        { name: "slow", description: "Answer after the given milliseconds" },
+        { name: "aborted", description: "Count the slow calls the client gave up on" },
+      ]),
+    );
+    return;
+  }
+  let body = "";
+  for await (const chunk of req) body += chunk;
+  const call = JSON.parse(body);
+  if (name === "upper") {
+    const text = Buffer.from(call.stdin ?? "", "base64").toString();
+    res.end(JSON.stringify({ stdout: base64(text.toUpperCase()), exit_code: 0 }));
+  } else if (name === "slow") {
+    const timer = setTimeout(() => res.end(JSON.stringify({ stdout: base64("done\n"), exit_code: 0 })), Number(call.args[0]));
+    res.on("close", () => {
+      if (!res.writableEnded) slowCallsAborted++;
+      clearTimeout(timer);
+    });
+  } else if (name === "aborted") {
+    res.end(JSON.stringify({ stdout: base64(`${slowCallsAborted}\n`), exit_code: 0 }));
+  } else {
+    res.statusCode = 404;
+    res.end(JSON.stringify({ error: `unknown command "${name}"` }));
+  }
+}
+
 const server = http.createServer(async (req, res) => {
   const path = new URL(req.url, "http://localhost").pathname;
   if (path === "/blank") {
@@ -20,6 +55,7 @@ const server = http.createServer(async (req, res) => {
     res.end("<!doctype html><title>leash test</title>");
     return;
   }
+  if (path.startsWith("/api/commands/")) return remoteCommand(req, res, path.slice("/api/commands/".length));
   try {
     const data = await readFile(join(webDir, path));
     res.setHeader("Content-Type", types[extname(path)] ?? "application/octet-stream");
@@ -86,6 +122,7 @@ try {
   const run = (body) =>
     evaluate(`(async () => {
       const { LeashWorker, LeashInterrupted, LeashError } = await import("${origin}/leash-async.js");
+      const { IndexedDBStore, LocalStorageStore, MemoryStore } = await import("${origin}/stores.js");
       const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
       ${body}
     })()`);
@@ -188,13 +225,135 @@ try {
   );
 
   await test(
-    "takes no snapshot when asked not to",
-    `const leash = await LeashWorker.start({ snapshots: false });
+    "starts empty after an interrupt when changes are not tracked",
+    `const leash = await LeashWorker.start({ trackChanges: false });
      await leash.exec("echo x > f");
-     const before = leash.snapshot();
+     const before = leash.snapshot().entries.length;
      await leash.interrupt();
      return [before, (await leash.exec("ls")).stdout];`,
-    equal([null, ""]),
+    equal([0, ""]),
+  );
+
+  await test(
+    "reports each set of changes, and only what changed",
+    `const seen = [];
+     const leash = await LeashWorker.start({ onChanges: (c) => seen.push(c) });
+     await leash.exec("seq 1 50 > big.txt; echo a > small.txt");
+     await leash.exec("echo b > small.txt; rm big.txt");
+     await leash.exec("cd /tmp");
+     await leash.exec("echo nothing changes");
+     return seen.slice(1).map((c) => [c.cwd, c.removed, c.upserts.map((e) => e.path)]);`,
+    equal([
+      ["/home/user", ["/home/user/big.txt"], ["/home/user/small.txt"]],
+      ["/tmp", [], []],
+    ]),
+  );
+
+  for (const [name, create] of [
+    ["IndexedDBStore", `new IndexedDBStore("test-" + crypto.randomUUID())`],
+    ["LocalStorageStore", `new LocalStorageStore("test-" + crypto.randomUUID())`],
+  ]) {
+    await test(
+      `${name}: brings the files back in a new worker`,
+      `const store = ${create};
+       const first = await LeashWorker.start({ store });
+       await first.exec("mkdir -p proj/lib && cd proj && echo one > lib/a.txt && printf '\\x00\\xff' > bin");
+       await first.exec("echo two >> lib/a.txt; mv lib src; mkdir gone; echo x > gone/f; rm -r gone");
+       await first.flush();
+       first.terminate();
+       const second = await LeashWorker.start({ store });
+       const result = await second.exec("pwd; find . | sort; cat src/a.txt; wc -c < bin");
+       await store.clear();
+       return [result.stdout, await store.load()];`,
+      equal(["/home/user/proj\n.\n./bin\n./src\n./src/a.txt\none\ntwo\n2\n", null]),
+    );
+  }
+
+  await test(
+    "does not save what an interrupted script wrote",
+    `const store = new MemoryStore();
+     const leash = await LeashWorker.start({ store });
+     await leash.exec("echo kept > kept.txt");
+     const running = leash.exec("echo partial > partial.txt; while true; do :; done").catch(() => {});
+     await sleep(300);
+     await leash.interrupt();
+     await running;
+     await leash.exec("echo after > after.txt");
+     await leash.flush();
+     return (await store.load()).entries.map((e) => e.path).filter((p) => p.startsWith("/home/user/"));`,
+    equal(["/home/user/after.txt", "/home/user/kept.txt"]),
+  );
+
+  await test(
+    "rewrites the store after a failed write",
+    `const inner = new MemoryStore();
+     let failures = 1;
+     const errors = [];
+     const store = {
+       load: () => inner.load(),
+       clear: () => inner.clear(),
+       apply: async (changes) => { if (failures-- > 0) throw new Error("disk full"); return inner.apply(changes); },
+     };
+     const leash = await LeashWorker.start({ store, onStoreError: (err) => errors.push(err.message) });
+     await leash.exec("echo lost-unless-rewritten > first.txt");
+     await leash.flush();
+     const afterFailure = await inner.load();
+     await leash.exec("echo b > second.txt");
+     await leash.flush();
+     const paths = (await inner.load()).entries.map((e) => e.path).filter((p) => p.startsWith("/home/user/"));
+     return [errors, afterFailure, paths];`,
+    equal([["disk full"], null, ["/home/user/first.txt", "/home/user/second.txt"]]),
+  );
+
+  await test(
+    "runs remote commands and lists them in help",
+    `const leash = await LeashWorker.start({ remoteCommands: "/api/commands" });
+     const piped = await leash.exec("echo héllo | upper | tr L l");
+     const help = await leash.exec("help | grep upper");
+     return [piped.stdout, piped.exit_code, help.stdout];`,
+    equal(["HÉllO\n", 0, "  upper: Upper-case the input\n"]),
+  );
+
+  await test(
+    "keeps the page responsive while a remote command runs",
+    `const leash = await LeashWorker.start({ remoteCommands: "/api/commands" });
+     let ticks = 0;
+     const timer = setInterval(() => ticks++, 20);
+     const result = await leash.exec("slow 600");
+     clearInterval(timer);
+     return [result.stdout, ticks > 15];`,
+    equal(["done\n", true]),
+  );
+
+  await test(
+    "gives up on a remote command after the timeout",
+    `const leash = await LeashWorker.start({ remoteCommands: { url: "/api/commands", timeout: 300 } });
+     const started = performance.now();
+     const result = await leash.exec("slow 5000; echo after");
+     return [result.stderr, result.stdout, performance.now() - started < 2000];`,
+    equal(["slow: no answer after 0.3 s\n", "after\n", true]),
+  );
+
+  await test(
+    "interrupts a remote command, and the server sees the request end",
+    `const leash = await LeashWorker.start({ remoteCommands: "/api/commands" });
+     const before = Number((await leash.exec("aborted")).stdout);
+     const running = leash.exec("slow 8000").then(() => "finished", (err) => err.constructor.name);
+     await sleep(300);
+     const started = performance.now();
+     await leash.interrupt();
+     const outcome = await running;
+     const usable = (await leash.exec("echo x | upper")).stdout;
+     await sleep(200);
+     const after = Number((await leash.exec("aborted")).stdout);
+     return [outcome, usable, performance.now() - started < 3000, after - before];`,
+    equal(["LeashInterrupted", "X\n", true, 1]),
+  );
+
+  await test(
+    "fails to start when the server of remote commands is missing",
+    `return LeashWorker.start({ remoteCommands: "/nowhere" }).then(() => "started", (err) => err.message);`,
+    (value) => (/could not list the remote commands/.test(value) ? null : `got ${JSON.stringify(value)}`),
   );
 
   ws.close();
@@ -202,7 +361,7 @@ try {
   browser.kill();
   server.close();
   await new Promise((resolve) => browser.once("exit", resolve));
-  await rm(profile, { recursive: true, force: true });
+  await rm(profile, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
 }
 console.log(failed === 0 ? "all browser tests passed" : `${failed} browser test(s) failed`);
 process.exit(failed === 0 ? 0 : 1);

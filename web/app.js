@@ -1,12 +1,14 @@
 import { LeashInterrupted, LeashWorker } from "./leash-async.js";
 import { runTool, tools } from "./tools.js";
+import { IndexedDBStore, LocalStorageStore, snapshotToChanges } from "./stores.js";
 import { zipDirectory } from "./zip.js";
 
 const SYSTEM_PROMPT =
   "You are a helpful assistant with access to a sandbox: a POSIX shell and an in-memory filesystem that " +
   "run in the user's browser. Use the tools to do what the user asks, then tell them what you did. " +
   "The user sees the files of the sandbox next to this conversation. " +
-  "The shell only has the commands listed by `help`. Work under /home/user.";
+  "The shell only has the commands listed by `help`. Some of them run on the server and only see their " +
+  "arguments and their standard input, not the files: pipe a file into them. Work under /home/user.";
 
 // A model that keeps calling tools without answering is stopped here.
 const MAX_TURNS = 30;
@@ -31,6 +33,32 @@ let activity = 0;
 // Set by Stop, read by the model loop. Reset when a new turn starts.
 let stopRequested = false;
 let abortRequest = null;
+
+// --- Tabs (narrow screens) ----------------------------------------------------
+
+// On a phone one panel is visible at a time. On a wide screen the tabs are
+// hidden and data-tab has no effect.
+function showTab(tab) {
+  $("main").dataset.tab = tab;
+  for (const button of $("tabs").querySelectorAll("button")) {
+    const current = button.dataset.tab === tab;
+    button.setAttribute("aria-pressed", String(current));
+    if (current) button.classList.remove("unseen");
+  }
+  // A hidden panel could not scroll to its last line.
+  for (const id of ["messages", "term-output"]) $(id).scrollTop = $(id).scrollHeight;
+}
+
+// markUnseen flags the tab of a panel that changed while another was shown.
+function markUnseen(tab) {
+  if ($("main").dataset.tab === tab) return;
+  $("tabs").querySelector(`[data-tab="${tab}"]`).classList.add("unseen");
+}
+
+$("tabs").addEventListener("click", (event) => {
+  const tab = event.target.closest("button")?.dataset.tab;
+  if (tab) showTab(tab);
+});
 
 function setBusy(delta) {
   activity += delta;
@@ -58,35 +86,78 @@ function showFatal(err) {
 
 // --- Persistence and downloads ----------------------------------------------
 
-// The files are saved in localStorage after each change and loaded at startup.
-// localStorage holds about 5 MB per site, and a snapshot is base64 text, so
-// this fits a few megabytes of files. The conversation is not saved.
-const STORAGE_KEY = "leash2:workspace";
+// The files are saved in the browser after each change and loaded at startup.
+// The store is chosen in the page; the conversation is not saved.
 const HOME = "/home/user";
+const STORE_PREFERENCE = "leash2:store";
+// Where the first version of the demo kept the files, as one JSON document.
+const LEGACY_KEY = "leash2:workspace";
 
-function loadWorkspace() {
-  try {
-    return JSON.parse(localStorage.getItem(STORAGE_KEY));
-  } catch {
-    return null;
-  }
+const STORES = {
+  indexeddb: () => new IndexedDBStore("leash2-demo"),
+  localstorage: () => new LocalStorageStore("leash2:fs"),
+  none: () => null,
+};
+
+function storeKind() {
+  const kind = localStorage.getItem(STORE_PREFERENCE);
+  return kind in STORES ? kind : "indexeddb";
 }
 
-function saveWorkspace(snapshot) {
-  const status = $("status");
-  try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(snapshot));
-    if (status.classList.contains("warning")) {
-      status.classList.remove("warning");
-      status.textContent = "sandbox ready";
+let store = null;
+// Set by a failed write to the store, cleared by the next change.
+let storeError = null;
+
+function onStoreError(err) {
+  console.warn("could not save the files", err);
+  storeError = err;
+  $("status").classList.add("warning");
+  $("status").textContent = `files not saved: ${err.message || err.name}`;
+}
+
+function onChanges(changes) {
+  if (changes.removed.length > 0 || changes.upserts.length > 0) markUnseen("files");
+  storeError = null;
+  // The write to the store is queued right after this callback.
+  setTimeout(async () => {
+    await leash?.flush();
+    if (storeError === null && $("status").classList.contains("warning")) {
+      $("status").classList.remove("warning");
+      $("status").textContent = "sandbox ready";
     }
-  } catch (err) {
-    // Most likely the quota: the files stay usable, they just are not saved.
-    console.warn("could not save the workspace", err);
-    status.classList.add("warning");
-    status.textContent = "files too large to be saved in this browser";
-  }
+  });
 }
+
+// moveLegacyFiles copies the files of the first version of the demo into the
+// current store, once.
+async function moveLegacyFiles() {
+  const saved = localStorage.getItem(LEGACY_KEY);
+  if (saved === null) return;
+  try {
+    if (store && (await store.load()) === null) await store.apply(snapshotToChanges(JSON.parse(saved)));
+  } catch (err) {
+    console.warn("could not move the files of the previous version", err);
+  }
+  localStorage.removeItem(LEGACY_KEY);
+}
+
+$("store").addEventListener("change", async (event) => {
+  const next = STORES[event.target.value]();
+  try {
+    await leash.flush();
+    if (next) {
+      await next.clear();
+      await next.apply(snapshotToChanges(leash.snapshot()));
+    }
+    await store?.clear();
+  } catch (err) {
+    event.target.value = storeKind();
+    onStoreError(err);
+    return;
+  }
+  localStorage.setItem(STORE_PREFERENCE, event.target.value);
+  location.reload();
+});
 
 function download(blob, filename) {
   const link = el("a");
@@ -119,7 +190,8 @@ $("download-file").addEventListener("click", async () => {
 
 $("reset").addEventListener("click", async () => {
   if (!confirm("Delete every file of the sandbox?")) return;
-  localStorage.removeItem(STORAGE_KEY);
+  leash.terminate();
+  await store?.clear();
   location.reload();
 });
 
@@ -186,6 +258,7 @@ function printToTerminal(script, result) {
   if (result.stdout) output.append(result.stdout);
   if (result.stderr) output.append(el("span", "err", result.stderr));
   output.scrollTop = output.scrollHeight;
+  markUnseen("shell");
 }
 
 $("term-form").addEventListener("submit", async (event) => {
@@ -211,6 +284,7 @@ function addMessage(kind, text) {
   const node = el("div", `message ${kind}`, text);
   $("messages").append(node);
   node.scrollIntoView({ block: "end" });
+  if (kind !== "user") markUnseen("chat");
   return node;
 }
 
@@ -315,20 +389,26 @@ $("chat-input").addEventListener("keydown", (event) => {
 // --- Startup ----------------------------------------------------------------
 
 try {
-  const saved = loadWorkspace();
+  $("store").value = storeKind();
+  store = STORES[storeKind()]();
+  await moveLegacyFiles();
+  // The server adds its own commands to the shell, fetch for instance.
+  const options = { store, onChanges, onStoreError, remoteCommands: "/api/commands" };
+  let restored = true;
   try {
-    leash = await LeashWorker.start({ snapshot: saved, onSnapshot: saveWorkspace });
+    leash = await LeashWorker.start(options);
   } catch (err) {
-    if (saved === null) throw err;
+    if (!store) throw err;
     // The saved files could not be loaded: start empty rather than not at all.
-    console.error("could not restore the saved workspace", err);
-    localStorage.removeItem(STORAGE_KEY);
-    leash = await LeashWorker.start({ onSnapshot: saveWorkspace });
+    console.error("could not load the saved files", err);
+    await store.clear();
+    leash = await LeashWorker.start(options);
+    restored = false;
   }
-  if (saved === null) {
+  if (!restored || leash.snapshot().entries.every((entry) => !entry.path.startsWith(HOME + "/"))) {
     await leash.writeFile(
       `${HOME}/README.md`,
-      "# Sandbox\n\nThese files live in this browser: they are saved in its local storage\nand come back when the page is reopened.\nThe model and the shell on the right see the same ones.\n",
+      "# Sandbox\n\nThese files live in this browser: they are saved after each change\nand come back when the page is reopened.\nThe model and the shell on the right see the same ones.\n",
     );
   }
   const result = await leash.exec("help");

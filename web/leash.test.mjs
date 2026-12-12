@@ -121,3 +121,65 @@ print(json.dumps({i.filename: [i.file_size, i.compress_type, z.read(i).hex() if 
     await rm(dir, { recursive: true, force: true });
   }
 });
+
+test("runs commands provided by the host", async () => {
+  const seen = [];
+  const leash = await Leash.load(wasm, {
+    commands: {
+      upper: {
+        description: "Upper-case the input",
+        stdin: true,
+        run: ({ stdin }) => ({ stdout: new TextDecoder().decode(stdin).toUpperCase() }),
+      },
+      bytes: { run: () => ({ stdout: new Uint8Array([0, 255, 10]) }) },
+      fail: { run: ({ args }) => ({ stderr: `no ${args.join(" ")}\n`, exit_code: 4 }) },
+      boom: {
+        run: (call) => {
+          seen.push(call);
+          throw new Error("exploded");
+        },
+      },
+    },
+  });
+  assert.equal(leash.exec("echo héllo | upper | tr L l").stdout, "HÉllO\n");
+  assert.equal(leash.exec("bytes | wc -c").stdout.trim(), "3");
+  assert.deepEqual(
+    (({ stdout, stderr, exit_code }) => ({ stdout, stderr, exit_code }))(leash.exec("fail a 'b c'; echo $?")),
+    { stdout: "4\n", stderr: "no a b c\n", exit_code: 0 },
+  );
+  const boom = leash.exec("cd /tmp && boom x");
+  assert.equal(boom.exit_code, 1);
+  assert.equal(boom.stderr, "boom: exploded\n");
+  assert.deepEqual(seen.map(({ name, args, cwd }) => ({ name, args, cwd })), [{ name: "boom", args: ["x"], cwd: "/tmp" }]);
+  assert.match(leash.exec("help").stdout, /  upper: Upper-case the input\n/);
+  // A large input and output cross the boundary whole.
+  assert.equal(leash.exec("seq 1 20000 | upper | wc -l").stdout.trim(), "20000");
+});
+
+test("refuses a host command named like a command of the shell", async () => {
+  await assert.rejects(Leash.load(wasm, { commands: { cat: { run: () => ({}) } } }), /already a command/);
+});
+
+test("runs script files with sh, bash and by path", async () => {
+  const leash = await load();
+  leash.writeFile(
+    "fibonacci.sh",
+    '#!/bin/sh\nn=${1:-5}; a=0; b=1; i=0\nwhile [ "$i" -lt "$n" ]; do printf "%s " "$a"; next=$((a + b)); a=$b; b=$next; i=$((i + 1)); done\necho\n',
+  );
+  const viaSh = leash.exec('cd /home/user && sh fibonacci.sh && echo "--- N=10 ---" && bash fibonacci.sh 10');
+  assert.equal(viaSh.stdout, "0 1 1 2 3 \n--- N=10 ---\n0 1 1 2 3 5 8 13 21 34 \n");
+  assert.equal(viaSh.exit_code, 0);
+
+  assert.equal(leash.exec("./fibonacci.sh").exit_code, 126);
+  const viaPath = leash.exec("chmod +x fibonacci.sh; ./fibonacci.sh 7");
+  assert.equal(viaPath.stdout, "0 1 1 2 3 5 8 \n");
+  assert.equal(viaPath.stderr, "");
+});
+
+test("stops a script file that loops", async () => {
+  const leash = await load();
+  leash.writeFile("loop.sh", "while true; do :; done\n");
+  const result = leash.exec("sh loop.sh");
+  assert.equal(result.timed_out, true);
+  assert.equal(result.exit_code, 124);
+});

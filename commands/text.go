@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	"github.com/bornholm/leash2/shell"
+	"github.com/bornholm/leash2/vfs"
 )
 
 // eachLine calls fn for every line of r, without its line terminator.
@@ -526,7 +527,7 @@ func sed(ctx context.Context, c *shell.Call) int {
 	code := 0
 	for _, name := range names {
 		p := c.Path(name)
-		data, err := c.FS.ReadFile(p)
+		data, err := vfs.ReadFile(c.FS, p)
 		if err != nil {
 			c.Errorf("can't read %s: %s", name, errText(err))
 			code = 1
@@ -534,7 +535,7 @@ func sed(ctx context.Context, c *shell.Call) int {
 		}
 		var out strings.Builder
 		apply(strings.NewReader(string(data)), &out)
-		if err := c.FS.WriteFile(p, []byte(out.String()), 0o644); err != nil {
+		if err := vfs.WriteFile(c.FS, p, []byte(out.String()), 0o644); err != nil {
 			c.Errorf("can't write %s: %s", name, errText(err))
 			code = 1
 		}

@@ -10,8 +10,9 @@ export const tools = [
     description:
       "Run a POSIX shell script in a sandbox with its own in-memory filesystem. " +
       "The session keeps its working directory, variables and functions between calls. " +
-      "Pipes, redirections, loops, functions and globs work. There is no network and no way to install programs: " +
-      "run `help` to list the available commands. Background jobs (&) are refused. " +
+      "Pipes, redirections, loops, functions and globs work. Shell scripts saved as files run with `sh file` " +
+      "or, once made executable, by their path. There is no other interpreter and no way to install programs: " +
+      "run `help` to list the available commands and what they do. Background jobs (&) are refused. " +
       "Returns stdout, stderr and the exit code.",
     parameters: {
       type: "object",

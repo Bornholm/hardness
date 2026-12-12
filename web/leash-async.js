@@ -2,18 +2,30 @@
 // Leash, each returning a promise, and the page stays responsive while a
 // script runs.
 //
-//   const leash = await LeashWorker.start();
+//   const leash = await LeashWorker.start({ store: new IndexedDBStore("demo") });
 //   const result = await leash.exec("seq 1 5 | sort -r");
 //   await leash.interrupt(); // stops whatever is running
 //
-// interrupt() kills the worker and starts a new one. The new worker gets the
-// files as they were after the last call that completed, so whatever the
-// interrupted script wrote is rolled back. The working directory comes back
-// too; shell variables and functions do not.
+// The page keeps a copy of the files, updated after each call with what that
+// call changed. The copy serves two purposes:
+//
+// - interrupt() kills the worker and starts a new one from it, so the files
+//   come back as the last completed call left them: what the interrupted
+//   script wrote is rolled back. The working directory comes back too; shell
+//   variables and functions do not.
+// - a store (see stores.js) receives the same changes and persists them.
 
 import { decodeBase64, LeashError, LeashInterrupted } from "./leash.js";
+import { snapshotToChanges } from "./stores.js";
 
 export { LeashError, LeashInterrupted };
+
+// The worker resolves URLs against its own script: make this one absolute.
+function resolveRemote(remote) {
+  if (!remote) return null;
+  const { url, timeout } = typeof remote === "string" || remote instanceof URL ? { url: remote } : remote;
+  return { url: new URL(url, globalThis.location?.href).href, timeout };
+}
 
 export class LeashWorker {
   #options;
@@ -21,29 +33,69 @@ export class LeashWorker {
   #ready;
   #nextID = 1;
   #pending = new Map();
-  #snapshot = null;
+
+  // Copy of the files, by path, and of the working directory.
+  #entries = new Map();
+  #dir = null;
+
+  // Writes to the store run one after the other, in the order of the calls.
+  #storeQueue = Promise.resolve();
+  // Set when a write failed: the store no longer matches the files.
+  #storeStale = false;
 
   constructor(options) {
     this.#options = options;
   }
 
   // Options:
-  //   wasmURL    URL of leash.wasm (default: next to this file)
-  //   workerURL  URL of leash-worker.js (default: next to this file)
-  //   snapshots  keep a copy of the files after each change, so that
-  //              interrupt() can bring them back (default: true). The copy
-  //              costs time and memory in proportion to the size of the files.
-  //   snapshot   a snapshot to start from, as returned by snapshot()
-  //   onSnapshot called with each new snapshot, to save it somewhere. A
-  //              snapshot is plain JSON data.
-  static async start({ wasmURL, workerURL, snapshots = true, snapshot = null, onSnapshot = null } = {}) {
+  //   wasmURL      URL of leash.wasm (default: next to this file)
+  //   workerURL    URL of leash-worker.js (default: next to this file)
+  //   store        where to persist the files: an object with load(), apply()
+  //                and clear(), see stores.js. The files it holds are loaded
+  //                at start, unless snapshot is given.
+  //   snapshot     files to start from, as returned by snapshot()
+  //   trackChanges keep the copy of the files described above (default: true).
+  //                It costs memory in proportion to the size of the files.
+  //                Without it there is no store, and interrupt() starts from
+  //                an empty filesystem.
+  //   remoteCommands  URL of a server that adds commands to the shell, or
+  //                { url, timeout } with a timeout in milliseconds for one
+  //                call. See remote-commands.js. While such a command runs,
+  //                the worker waits for the server and the page stays
+  //                responsive; interrupt() abandons the request.
+  //   onChanges    called with each set of changes: { cwd, removed, upserts }
+  //   onStoreError called with the error of a failed write to the store. The
+  //                next change triggers a full rewrite of the store.
+  static async start({
+    wasmURL,
+    workerURL,
+    store = null,
+    snapshot = null,
+    trackChanges = true,
+    remoteCommands = null,
+    onChanges = null,
+    onStoreError = null,
+  } = {}) {
+    if (store && !trackChanges) throw new LeashError("a store needs trackChanges");
     const leash = new LeashWorker({
       wasmURL: String(wasmURL ?? new URL("./leash.wasm", import.meta.url)),
       workerURL: workerURL ?? new URL("./leash-worker.js", import.meta.url),
-      snapshots,
-      onSnapshot,
+      store,
+      trackChanges,
+      remoteCommands: resolveRemote(remoteCommands),
+      onChanges,
+      onStoreError,
     });
-    leash.#snapshot = snapshot;
+    if (snapshot) {
+      // The store may hold other files: it is rewritten at the first change.
+      leash.#storeStale = store !== null;
+    } else if (store) {
+      snapshot = await store.load();
+    }
+    if (snapshot) {
+      leash.#dir = snapshot.cwd ?? null;
+      for (const entry of snapshot.entries ?? []) leash.#entries.set(entry.path, entry);
+    }
     await leash.#spawn();
     return leash;
   }
@@ -61,10 +113,7 @@ export class LeashWorker {
             reject(new LeashError(`could not start the leash worker: ${data.error}`));
             break;
           case "result":
-            if (data.snapshot) {
-              this.#snapshot = data.snapshot;
-              this.#options.onSnapshot?.(data.snapshot);
-            }
+            if (data.changes) this.#applyChanges(data.changes);
             this.#settle(data.id, (call) => call.resolve(data.response));
             break;
           case "crashed":
@@ -78,11 +127,41 @@ export class LeashWorker {
       worker.postMessage({
         type: "init",
         wasmURL: this.#options.wasmURL,
-        snapshots: this.#options.snapshots,
-        snapshot: this.#snapshot,
+        trackChanges: this.#options.trackChanges,
+        remoteCommands: this.#options.remoteCommands,
+        snapshot: this.#entries.size > 0 || this.#dir !== null ? this.snapshot() : null,
       });
     });
     return this.#ready;
+  }
+
+  #applyChanges(changes) {
+    for (const removed of changes.removed) {
+      for (const path of this.#entries.keys()) {
+        if (path === removed || path.startsWith(removed + "/")) this.#entries.delete(path);
+      }
+    }
+    for (const entry of changes.upserts) this.#entries.set(entry.path, entry);
+    this.#dir = changes.cwd;
+    this.#options.onChanges?.(changes);
+
+    const store = this.#options.store;
+    if (!store) return;
+    this.#storeQueue = this.#storeQueue.then(async () => {
+      try {
+        if (this.#storeStale) {
+          // An earlier write failed, so this set alone would leave gaps.
+          await store.clear();
+          await store.apply(snapshotToChanges(this.snapshot()));
+          this.#storeStale = false;
+        } else {
+          await store.apply(changes);
+        }
+      } catch (err) {
+        this.#storeStale = true;
+        this.#options.onStoreError?.(err);
+      }
+    });
   }
 
   #settle(id, fn) {
@@ -113,10 +192,17 @@ export class LeashWorker {
     this.#worker.terminate();
   }
 
-  // snapshot returns the files as they were after the last completed call that
-  // changed them, or null when nothing changed yet or snapshots are off.
+  // snapshot returns the files as the last completed call left them:
+  // { cwd, entries }, each directory before what it contains. It is empty
+  // when trackChanges is off.
   snapshot() {
-    return this.#snapshot;
+    const entries = [...this.#entries.values()].sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
+    return { cwd: this.#dir ?? "", entries };
+  }
+
+  // flush resolves once every change made so far has reached the store.
+  async flush() {
+    await this.#storeQueue;
   }
 
   // busy tells whether a call is waiting for its answer.

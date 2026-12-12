@@ -1,0 +1,453 @@
+package vfs
+
+import (
+	"errors"
+	"io"
+	"io/fs"
+	"os"
+	"path"
+	"sort"
+	"strings"
+	"sync"
+	"time"
+)
+
+// DefaultMaxBytes is the quota applied when MemoryOptions.MaxBytes is zero.
+const DefaultMaxBytes = 64 << 20
+
+// MemoryOptions configures an in-memory filesystem.
+type MemoryOptions struct {
+	// MaxBytes bounds the total size of file contents. Zero means DefaultMaxBytes.
+	MaxBytes int64
+	// Now returns the current time. Nil means time.Now.
+	Now func() time.Time
+}
+
+// Memory is a FileSystem held in memory, with a byte quota. It also is a
+// ChangeTracker.
+type Memory struct {
+	mu       sync.Mutex
+	root     *node
+	used     int64
+	maxBytes int64
+	now      func() time.Time
+
+	// generation counts the changes made to the tree and to file contents.
+	generation uint64
+	// changed maps a path to the generation of its last change.
+	changed map[string]uint64
+}
+
+var (
+	_ FileSystem    = (*Memory)(nil)
+	_ ChangeTracker = (*Memory)(nil)
+)
+
+type node struct {
+	name     string
+	mode     fs.FileMode
+	mtime    time.Time
+	data     []byte
+	children map[string]*node
+}
+
+func (n *node) isDir() bool { return n.mode.IsDir() }
+
+// NewMemory returns an empty filesystem holding only the root directory.
+func NewMemory(opts MemoryOptions) *Memory {
+	if opts.MaxBytes <= 0 {
+		opts.MaxBytes = DefaultMaxBytes
+	}
+	if opts.Now == nil {
+		opts.Now = time.Now
+	}
+	return &Memory{
+		root:     &node{name: "/", mode: fs.ModeDir | 0o755, mtime: opts.Now(), children: map[string]*node{}},
+		maxBytes: opts.MaxBytes,
+		now:      opts.Now,
+		changed:  map[string]uint64{},
+	}
+}
+
+// Used returns the number of content bytes stored.
+func (m *Memory) Used() int64 {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.used
+}
+
+// Generation implements ChangeTracker.
+func (m *Memory) Generation() uint64 {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.generation
+}
+
+// ChangedSince implements ChangeTracker.
+func (m *Memory) ChangedSince(since uint64) []string {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	paths := make([]string, 0, len(m.changed))
+	for p, generation := range m.changed {
+		if generation <= since {
+			delete(m.changed, p)
+			continue
+		}
+		paths = append(paths, p)
+	}
+	sort.Strings(paths)
+	return paths
+}
+
+// touch records a change of p. The caller holds the lock.
+func (m *Memory) touch(p string) {
+	m.generation++
+	m.changed[p] = m.generation
+}
+
+// touchTree records a change of p and of everything below it.
+func (m *Memory) touchTree(p string, n *node) {
+	m.touch(p)
+	for name, child := range n.children {
+		m.touchTree(path.Join(p, name), child)
+	}
+}
+
+func pathErr(op, p string, err error) error {
+	return &fs.PathError{Op: op, Path: p, Err: err}
+}
+
+func split(p string) []string {
+	p = strings.Trim(Clean(p), "/")
+	if p == "" {
+		return nil
+	}
+	return strings.Split(p, "/")
+}
+
+// lookup returns the node at p. The caller holds the lock.
+func (m *Memory) lookup(p string) (*node, error) {
+	n := m.root
+	for _, part := range split(p) {
+		if !n.isDir() {
+			return nil, ErrNotDir
+		}
+		child, ok := n.children[part]
+		if !ok {
+			return nil, fs.ErrNotExist
+		}
+		n = child
+	}
+	return n, nil
+}
+
+// lookupParent returns the directory holding p and the base name of p.
+func (m *Memory) lookupParent(p string) (*node, string, error) {
+	p = Clean(p)
+	if p == "/" {
+		return nil, "", fs.ErrInvalid
+	}
+	dir, base := path.Split(p)
+	parent, err := m.lookup(dir)
+	if err != nil {
+		return nil, "", err
+	}
+	if !parent.isDir() {
+		return nil, "", ErrNotDir
+	}
+	return parent, base, nil
+}
+
+// Stat implements FileSystem.
+func (m *Memory) Stat(p string) (fs.FileInfo, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	n, err := m.lookup(p)
+	if err != nil {
+		return nil, pathErr("stat", p, err)
+	}
+	return infoOf(n), nil
+}
+
+// ReadDir implements FileSystem.
+func (m *Memory) ReadDir(p string) ([]fs.DirEntry, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	n, err := m.lookup(p)
+	if err != nil {
+		return nil, pathErr("readdir", p, err)
+	}
+	if !n.isDir() {
+		return nil, pathErr("readdir", p, ErrNotDir)
+	}
+	entries := make([]fs.DirEntry, 0, len(n.children))
+	for _, child := range n.children {
+		entries = append(entries, infoOf(child))
+	}
+	sort.Slice(entries, func(i, j int) bool { return entries[i].Name() < entries[j].Name() })
+	return entries, nil
+}
+
+// Mkdir implements FileSystem.
+func (m *Memory) Mkdir(p string, perm fs.FileMode) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	p = Clean(p)
+	parent, base, err := m.lookupParent(p)
+	if err != nil {
+		return pathErr("mkdir", p, err)
+	}
+	if _, ok := parent.children[base]; ok {
+		return pathErr("mkdir", p, fs.ErrExist)
+	}
+	now := m.now()
+	parent.children[base] = &node{name: base, mode: fs.ModeDir | perm.Perm(), mtime: now, children: map[string]*node{}}
+	parent.mtime = now
+	m.touch(p)
+	return nil
+}
+
+// Remove implements FileSystem.
+func (m *Memory) Remove(p string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	p = Clean(p)
+	parent, base, err := m.lookupParent(p)
+	if err != nil {
+		return pathErr("remove", p, err)
+	}
+	n, ok := parent.children[base]
+	if !ok {
+		return pathErr("remove", p, fs.ErrNotExist)
+	}
+	if n.isDir() && len(n.children) > 0 {
+		return pathErr("remove", p, ErrNotEmpty)
+	}
+	m.used -= int64(len(n.data))
+	delete(parent.children, base)
+	parent.mtime = m.now()
+	m.touch(p)
+	return nil
+}
+
+func size(n *node) int64 {
+	total := int64(len(n.data))
+	for _, child := range n.children {
+		total += size(child)
+	}
+	return total
+}
+
+// Rename implements FileSystem.
+func (m *Memory) Rename(oldPath, newPath string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	oldPath, newPath = Clean(oldPath), Clean(newPath)
+	if oldPath == newPath {
+		return nil
+	}
+	if strings.HasPrefix(newPath, oldPath+"/") {
+		return pathErr("rename", newPath, fs.ErrInvalid)
+	}
+	oldParent, oldBase, err := m.lookupParent(oldPath)
+	if err != nil {
+		return pathErr("rename", oldPath, err)
+	}
+	n, ok := oldParent.children[oldBase]
+	if !ok {
+		return pathErr("rename", oldPath, fs.ErrNotExist)
+	}
+	newParent, newBase, err := m.lookupParent(newPath)
+	if err != nil {
+		return pathErr("rename", newPath, err)
+	}
+	if existing, ok := newParent.children[newBase]; ok {
+		if existing.isDir() {
+			return pathErr("rename", newPath, fs.ErrExist)
+		}
+		m.used -= size(existing)
+	}
+	delete(oldParent.children, oldBase)
+	n.name = newBase
+	newParent.children[newBase] = n
+	now := m.now()
+	oldParent.mtime, newParent.mtime = now, now
+	// The old path is gone as a whole; everything at the new one is new.
+	m.touch(oldPath)
+	m.touchTree(newPath, n)
+	return nil
+}
+
+// Chtimes implements FileSystem.
+func (m *Memory) Chtimes(p string, mtime time.Time) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	p = Clean(p)
+	n, err := m.lookup(p)
+	if err != nil {
+		return pathErr("chtimes", p, err)
+	}
+	n.mtime = mtime
+	m.touch(p)
+	return nil
+}
+
+// Chmod implements FileSystem.
+func (m *Memory) Chmod(p string, mode fs.FileMode) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	p = Clean(p)
+	n, err := m.lookup(p)
+	if err != nil {
+		return pathErr("chmod", p, err)
+	}
+	n.mode = n.mode&^fs.ModePerm | mode.Perm()
+	m.touch(p)
+	return nil
+}
+
+// OpenFile implements FileSystem.
+func (m *Memory) OpenFile(p string, flag int, perm fs.FileMode) (File, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	p = Clean(p)
+	n, err := m.lookup(p)
+	switch {
+	case err == nil:
+		if flag&os.O_CREATE != 0 && flag&os.O_EXCL != 0 {
+			return nil, pathErr("open", p, fs.ErrExist)
+		}
+	case errors.Is(err, fs.ErrNotExist) && flag&os.O_CREATE != 0:
+		parent, base, perr := m.lookupParent(p)
+		if perr != nil {
+			return nil, pathErr("open", p, perr)
+		}
+		now := m.now()
+		n = &node{name: base, mode: perm.Perm(), mtime: now}
+		parent.children[base] = n
+		parent.mtime = now
+		m.touch(p)
+	default:
+		return nil, pathErr("open", p, err)
+	}
+	access := flag & (os.O_RDONLY | os.O_WRONLY | os.O_RDWR)
+	writable := access == os.O_WRONLY || access == os.O_RDWR
+	if n.isDir() && writable {
+		return nil, pathErr("open", p, ErrIsDir)
+	}
+	if writable && flag&os.O_TRUNC != 0 && len(n.data) > 0 {
+		m.used -= int64(len(n.data))
+		n.data = nil
+		n.mtime = m.now()
+		m.touch(p)
+	}
+	return &memoryFile{
+		fs:       m,
+		n:        n,
+		path:     p,
+		readable: access == os.O_RDONLY || access == os.O_RDWR,
+		writable: writable,
+		append:   flag&os.O_APPEND != 0,
+	}, nil
+}
+
+// memoryFile is an open file. Reads and writes go straight to the filesystem.
+type memoryFile struct {
+	fs       *Memory
+	n        *node
+	path     string
+	off      int
+	readable bool
+	writable bool
+	append   bool
+	closed   bool
+}
+
+func (f *memoryFile) Read(p []byte) (int, error) {
+	f.fs.mu.Lock()
+	defer f.fs.mu.Unlock()
+	if f.closed {
+		return 0, pathErr("read", f.path, fs.ErrClosed)
+	}
+	if f.n.isDir() {
+		return 0, pathErr("read", f.path, ErrIsDir)
+	}
+	if !f.readable {
+		return 0, pathErr("read", f.path, fs.ErrPermission)
+	}
+	if f.off >= len(f.n.data) {
+		return 0, io.EOF
+	}
+	n := copy(p, f.n.data[f.off:])
+	f.off += n
+	return n, nil
+}
+
+func (f *memoryFile) Write(p []byte) (int, error) {
+	f.fs.mu.Lock()
+	defer f.fs.mu.Unlock()
+	if f.closed {
+		return 0, pathErr("write", f.path, fs.ErrClosed)
+	}
+	if !f.writable {
+		return 0, pathErr("write", f.path, fs.ErrPermission)
+	}
+	if len(p) == 0 {
+		return 0, nil
+	}
+	if f.append {
+		f.off = len(f.n.data)
+	}
+	end := f.off + len(p)
+	grow := int64(end - len(f.n.data))
+	if grow > 0 {
+		if f.fs.used+grow > f.fs.maxBytes {
+			return 0, pathErr("write", f.path, ErrQuota)
+		}
+		f.fs.used += grow
+		f.n.data = append(f.n.data, make([]byte, grow)...)
+	}
+	copy(f.n.data[f.off:], p)
+	f.off = end
+	f.n.mtime = f.fs.now()
+	f.fs.touch(f.path)
+	return len(p), nil
+}
+
+func (f *memoryFile) Close() error {
+	f.fs.mu.Lock()
+	defer f.fs.mu.Unlock()
+	f.closed = true
+	return nil
+}
+
+func (f *memoryFile) Stat() (fs.FileInfo, error) {
+	f.fs.mu.Lock()
+	defer f.fs.mu.Unlock()
+	return infoOf(f.n), nil
+}
+
+// info is a snapshot of a node. It implements fs.FileInfo and fs.DirEntry.
+type info struct {
+	n     *node
+	name  string
+	size  int64
+	mode  fs.FileMode
+	mtime time.Time
+}
+
+func infoOf(n *node) *info {
+	return &info{n: n, name: n.name, size: int64(len(n.data)), mode: n.mode, mtime: n.mtime}
+}
+
+func (i *info) Name() string               { return i.name }
+func (i *info) Size() int64                { return i.size }
+func (i *info) Mode() fs.FileMode          { return i.mode }
+func (i *info) ModTime() time.Time         { return i.mtime }
+func (i *info) IsDir() bool                { return i.mode.IsDir() }
+func (i *info) Type() fs.FileMode          { return i.mode.Type() }
+func (i *info) Info() (fs.FileInfo, error) { return i, nil }
+
+// Sys returns an identity for the file: two infos of the same file return the
+// same value.
+func (i *info) Sys() any { return i.n }

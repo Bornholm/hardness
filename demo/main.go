@@ -1,9 +1,12 @@
 // Command demo serves the web demo and relays chat completions to an LLM.
 //
-// The shell and its filesystem run in the browser. This server only holds the
+// The shell and its filesystem run in the browser. This server holds the
 // provider credentials: the browser sends the conversation and the tool
 // definitions, the server asks the model for the next message, and the browser
 // runs the tool calls it gets back.
+//
+// The server also adds a few commands to the shell of the page, which it runs
+// itself: see commands.go.
 package main
 
 import (
@@ -20,6 +23,7 @@ import (
 	"github.com/bornholm/genai/llm/provider"
 	_ "github.com/bornholm/genai/llm/provider/all"
 	"github.com/bornholm/genai/llm/provider/env"
+	"github.com/bornholm/leash2/remote"
 	"github.com/joho/godotenv"
 )
 
@@ -30,6 +34,7 @@ func main() {
 	addr := flag.String("addr", "127.0.0.1:8787", "listening address")
 	webDir := flag.String("web", "../web", "directory of the static files")
 	envFile := flag.String("env-file", "../.env", "provider configuration file (GENAI_* variables)")
+	withFetch := flag.Bool("fetch", true, "give the shell a fetch command that downloads public URLs from this server")
 	flag.Parse()
 
 	if err := godotenv.Load(*envFile); err != nil && !errors.Is(err, os.ErrNotExist) {
@@ -46,6 +51,9 @@ func main() {
 
 	mux := http.NewServeMux()
 	mux.Handle("POST /api/chat", chatHandler(client))
+	mux.Handle("/api/commands/", http.StripPrefix("/api/commands", remote.NewHandler(remote.Options{
+		Commands: demoCommands(*withFetch),
+	})))
 	mux.Handle("/", http.FileServer(http.Dir(*webDir)))
 
 	server := &http.Server{Addr: *addr, Handler: mux, ReadHeaderTimeout: 10 * time.Second}

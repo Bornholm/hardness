@@ -7,11 +7,16 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
+	"io/fs"
+	"strings"
 	"time"
 	"unicode/utf8"
 
 	"github.com/bornholm/leash2/commands"
+	"github.com/bornholm/leash2/hostcmd"
 	"github.com/bornholm/leash2/shell"
 	"github.com/bornholm/leash2/vfs"
 )
@@ -19,7 +24,7 @@ import (
 // Request is one operation on the session. Op selects which fields are read.
 type Request struct {
 	// Op is one of: exec, read_file, read_bytes, write_file, list_dir, stat,
-	// mkdir, remove, snapshot, restore.
+	// mkdir, remove, snapshot, restore, changes, register_commands.
 	Op string `json:"op"`
 	// Script is the shell script of an exec request.
 	Script string `json:"script,omitempty"`
@@ -30,22 +35,51 @@ type Request struct {
 	Recursive bool `json:"recursive,omitempty"`
 	// Snapshot is the state a restore request brings back.
 	Snapshot *Snapshot `json:"snapshot,omitempty"`
+	// Since is the generation a changes request starts after: the one of
+	// the last ChangeSet or Snapshot the host has dealt with, or 0 for
+	// everything.
+	Since uint64 `json:"since,omitempty"`
+	// Commands lists the host commands a register_commands request adds
+	// to the shell.
+	Commands []hostcmd.Info `json:"commands,omitempty"`
 }
 
 // Snapshot is a copy of the filesystem and of the shell working directory.
 // It does not hold shell variables or functions.
 type Snapshot struct {
 	Dir string `json:"cwd"`
+	// Generation is set by a snapshot request: a changes request sent with
+	// it as Since returns what happened after the snapshot.
+	Generation uint64 `json:"generation,omitempty"`
 	// Entries lists every directory before the entries it contains.
 	Entries []SnapshotEntry `json:"entries"`
 }
 
-// SnapshotEntry is one file or directory of a Snapshot.
+// SnapshotEntry is one file or directory of a Snapshot or of a ChangeSet.
 type SnapshotEntry struct {
 	Path  string `json:"path"`
 	IsDir bool   `json:"is_dir,omitempty"`
 	// Data is the file content, base64-encoded in JSON.
 	Data []byte `json:"data,omitempty"`
+	// ModTime is the modification time, in RFC 3339 format.
+	ModTime string `json:"mod_time,omitempty"`
+	// Mode holds the permission bits. Zero leaves the default ones.
+	Mode uint32 `json:"mode,omitempty"`
+}
+
+// ChangeSet lists what changed in the filesystem after a given generation.
+// Applying it to a copy of the files as they were at that generation, removals
+// first, yields the files as they are at Generation.
+type ChangeSet struct {
+	// Generation is the value to send as Since in the next changes request.
+	Generation uint64 `json:"generation"`
+	Dir        string `json:"cwd"`
+	// Removed lists paths that no longer exist. A removed directory stands
+	// for everything it contained.
+	Removed []string `json:"removed"`
+	// Upserts lists the files and directories created or modified, each
+	// directory before the entries it contains.
+	Upserts []SnapshotEntry `json:"upserts"`
 }
 
 // Entry describes a file or a directory.
@@ -70,35 +104,52 @@ type Response struct {
 	Entry   *Entry  `json:"entry,omitempty"`
 	// Snapshot answers a snapshot request.
 	Snapshot *Snapshot `json:"snapshot,omitempty"`
+	// Changes answers a changes request.
+	Changes *ChangeSet `json:"changes,omitempty"`
 	// Generation changes whenever the filesystem does. A host compares it
-	// between two responses to know whether a new snapshot is worth taking.
+	// between two responses to know whether a changes request is worth
+	// sending. It stays 0 when the filesystem does not track changes.
 	Generation uint64 `json:"generation"`
+	// Dir is the working directory of the shell after the request.
+	Dir string `json:"cwd"`
 }
 
 // Options configures a session.
 type Options struct {
-	// MaxBytes is the filesystem quota. Zero means vfs.DefaultMaxBytes.
+	// FS is the filesystem of the session. Nil creates an in-memory one.
+	FS vfs.FileSystem
+	// MaxBytes is the quota of the in-memory filesystem created when FS is
+	// nil. Zero means vfs.DefaultMaxBytes.
 	MaxBytes int64
 	// Timeout bounds one exec request. Zero means shell.DefaultTimeout.
 	Timeout time.Duration
+	// Host runs the commands added by register_commands requests. Nil
+	// makes those requests fail.
+	Host hostcmd.Func
 }
 
-// Session is a shell and its filesystem.
+// MaxHostStdin bounds the input the shell reads for one host command.
+const MaxHostStdin = 4 << 20
+
+// Session is a shell and its filesystem. It handles one request at a time.
 type Session struct {
-	sh *shell.Shell
+	sh   *shell.Shell
+	host hostcmd.Func
+	// hostCommands holds the names added by register_commands.
+	hostCommands map[string]bool
 }
 
 // NewSession creates a session with the standard commands registered.
 func NewSession(opts Options) (*Session, error) {
-	sh, err := shell.New(shell.Options{
-		FS:      vfs.New(vfs.Options{MaxBytes: opts.MaxBytes}),
-		Timeout: opts.Timeout,
-	})
+	if opts.FS == nil {
+		opts.FS = vfs.NewMemory(vfs.MemoryOptions{MaxBytes: opts.MaxBytes})
+	}
+	sh, err := shell.New(shell.Options{FS: opts.FS, Timeout: opts.Timeout})
 	if err != nil {
 		return nil, err
 	}
 	commands.Register(sh)
-	return &Session{sh: sh}, nil
+	return &Session{sh: sh, host: opts.Host, hostCommands: map[string]bool{}}, nil
 }
 
 // Shell returns the underlying shell, to register more commands.
@@ -128,7 +179,10 @@ func (s *Session) Handle(ctx context.Context, req Request) Response {
 	} else {
 		res.OK = true
 	}
-	res.Generation = s.sh.FS().Generation()
+	if tracker, ok := s.sh.FS().(vfs.ChangeTracker); ok {
+		res.Generation = tracker.Generation()
+	}
+	res.Dir = s.sh.Dir()
 	return res
 }
 
@@ -146,6 +200,11 @@ func (s *Session) handle(ctx context.Context, req Request) (Response, error) {
 			return Response{}, fmt.Errorf("restore: snapshot is required")
 		}
 		return Response{}, s.restore(ctx, req.Snapshot)
+	case "changes":
+		changes, err := s.changes(req.Since)
+		return Response{Changes: changes}, err
+	case "register_commands":
+		return Response{}, s.registerCommands(req.Commands)
 	}
 	if req.Path == "" {
 		return Response{}, fmt.Errorf("%s: path is required", req.Op)
@@ -154,7 +213,7 @@ func (s *Session) handle(ctx context.Context, req Request) (Response, error) {
 
 	switch req.Op {
 	case "read_file":
-		data, err := fsys.ReadFile(p)
+		data, err := vfs.ReadFile(fsys, p)
 		if err != nil {
 			return Response{}, err
 		}
@@ -165,7 +224,7 @@ func (s *Session) handle(ctx context.Context, req Request) (Response, error) {
 		return Response{Content: &content}, nil
 
 	case "read_bytes":
-		data, err := fsys.ReadFile(p)
+		data, err := vfs.ReadFile(fsys, p)
 		if err != nil {
 			return Response{}, err
 		}
@@ -176,10 +235,10 @@ func (s *Session) handle(ctx context.Context, req Request) (Response, error) {
 		return Response{Data: &data}, nil
 
 	case "write_file":
-		if err := fsys.MkdirAll(dirOf(p), 0o755); err != nil {
+		if err := vfs.MkdirAll(fsys, dirOf(p), 0o755); err != nil {
 			return Response{}, err
 		}
-		if err := fsys.WriteFile(p, []byte(req.Content), 0o644); err != nil {
+		if err := vfs.WriteFile(fsys, p, []byte(req.Content), 0o644); err != nil {
 			return Response{}, err
 		}
 		return s.statResponse(p)
@@ -191,14 +250,11 @@ func (s *Session) handle(ctx context.Context, req Request) (Response, error) {
 		}
 		res := Response{Entries: make([]Entry, 0, len(entries))}
 		for _, entry := range entries {
-			info, _ := entry.Info()
-			res.Entries = append(res.Entries, Entry{
-				Name:    entry.Name(),
-				Path:    vfs.Clean(p + "/" + entry.Name()),
-				IsDir:   entry.IsDir(),
-				Size:    info.Size(),
-				ModTime: info.ModTime().UTC().Format(time.RFC3339),
-			})
+			info, err := entry.Info()
+			if err != nil {
+				return Response{}, err
+			}
+			res.Entries = append(res.Entries, describe(vfs.Clean(p+"/"+entry.Name()), info))
 		}
 		return res, nil
 
@@ -206,7 +262,7 @@ func (s *Session) handle(ctx context.Context, req Request) (Response, error) {
 		return s.statResponse(p)
 
 	case "mkdir":
-		if err := fsys.MkdirAll(p, 0o755); err != nil {
+		if err := vfs.MkdirAll(fsys, p, 0o755); err != nil {
 			return Response{}, err
 		}
 		return s.statResponse(p)
@@ -216,17 +272,110 @@ func (s *Session) handle(ctx context.Context, req Request) (Response, error) {
 			return Response{}, fmt.Errorf("remove: refusing to remove /")
 		}
 		if req.Recursive {
-			return Response{}, fsys.RemoveAll(p)
+			return Response{}, vfs.RemoveAll(fsys, p)
 		}
 		return Response{}, fsys.Remove(p)
 	}
 	return Response{}, fmt.Errorf("unknown op %q", req.Op)
 }
 
+// registerCommands adds host commands to the shell. A host command cannot
+// take the name of a command of the shell itself, or it could stand in for
+// cat or rm.
+func (s *Session) registerCommands(infos []hostcmd.Info) error {
+	if s.host == nil {
+		return errors.New("register_commands: this session has no host to run commands")
+	}
+	for _, info := range infos {
+		if info.Name == "" || strings.ContainsAny(info.Name, "/ \t\n") {
+			return fmt.Errorf("register_commands: invalid command name %q", info.Name)
+		}
+		if s.sh.Has(info.Name) && !s.hostCommands[info.Name] {
+			return fmt.Errorf("register_commands: %s is already a command of the shell", info.Name)
+		}
+	}
+	for _, info := range infos {
+		s.hostCommands[info.Name] = true
+		s.sh.Register(info.Name, s.hostCommand(info))
+		s.sh.Describe(info.Name, info.Description)
+	}
+	return nil
+}
+
+// hostCommand returns the shell command that hands its call to the host.
+func (s *Session) hostCommand(info hostcmd.Info) shell.Command {
+	return func(ctx context.Context, c *shell.Call) int {
+		call := hostcmd.Call{Name: info.Name, Args: c.Args[1:], Dir: c.Dir}
+		if info.Stdin {
+			stdin, err := io.ReadAll(io.LimitReader(c.Stdin, MaxHostStdin+1))
+			if err != nil {
+				c.Errorf("could not read the input: %v", err)
+				return 1
+			}
+			if len(stdin) > MaxHostStdin {
+				c.Errorf("the input is larger than %d bytes", MaxHostStdin)
+				return 1
+			}
+			call.Stdin = stdin
+		}
+		result := s.host(ctx, call)
+		c.Stdout.Write(result.Stdout)
+		c.Stderr.Write(result.Stderr)
+		if result.Error != "" {
+			c.Errorf("%s", result.Error)
+			if result.ExitCode == 0 {
+				return 1
+			}
+		}
+		if result.ExitCode < 0 || result.ExitCode > 255 {
+			return 1
+		}
+		return result.ExitCode
+	}
+}
+
+func describe(p string, info fs.FileInfo) Entry {
+	return Entry{
+		Name:    info.Name(),
+		Path:    p,
+		IsDir:   info.IsDir(),
+		Size:    info.Size(),
+		ModTime: info.ModTime().UTC().Format(time.RFC3339),
+	}
+}
+
+func (s *Session) statResponse(p string) (Response, error) {
+	info, err := s.sh.FS().Stat(p)
+	if err != nil {
+		return Response{}, err
+	}
+	entry := describe(p, info)
+	return Response{Entry: &entry}, nil
+}
+
+// copyEntry copies one file or directory.
+func (s *Session) copyEntry(p string, info fs.FileInfo) (SnapshotEntry, error) {
+	item := SnapshotEntry{
+		Path:    p,
+		IsDir:   info.IsDir(),
+		ModTime: info.ModTime().UTC().Format(time.RFC3339Nano),
+		Mode:    uint32(info.Mode().Perm()),
+	}
+	if info.IsDir() {
+		return item, nil
+	}
+	data, err := vfs.ReadFile(s.sh.FS(), p)
+	item.Data = data
+	return item, err
+}
+
 // snapshot copies the whole filesystem.
 func (s *Session) snapshot() (*Snapshot, error) {
 	fsys := s.sh.FS()
 	snapshot := &Snapshot{Dir: s.sh.Dir(), Entries: []SnapshotEntry{}}
+	if tracker, ok := fsys.(vfs.ChangeTracker); ok {
+		snapshot.Generation = tracker.Generation()
+	}
 	var walk func(dir string) error
 	walk = func(dir string) error {
 		entries, err := fsys.ReadDir(dir)
@@ -235,22 +384,56 @@ func (s *Session) snapshot() (*Snapshot, error) {
 		}
 		for _, entry := range entries {
 			p := vfs.Clean(dir + "/" + entry.Name())
-			if entry.IsDir() {
-				snapshot.Entries = append(snapshot.Entries, SnapshotEntry{Path: p, IsDir: true})
-				if err := walk(p); err != nil {
-					return err
-				}
-				continue
-			}
-			data, err := fsys.ReadFile(p)
+			info, err := entry.Info()
 			if err != nil {
 				return err
 			}
-			snapshot.Entries = append(snapshot.Entries, SnapshotEntry{Path: p, Data: data})
+			item, err := s.copyEntry(p, info)
+			if err != nil {
+				return err
+			}
+			snapshot.Entries = append(snapshot.Entries, item)
+			if entry.IsDir() {
+				if err := walk(p); err != nil {
+					return err
+				}
+			}
 		}
 		return nil
 	}
 	return snapshot, walk("/")
+}
+
+// changes describes what happened to the filesystem after generation since.
+func (s *Session) changes(since uint64) (*ChangeSet, error) {
+	fsys := s.sh.FS()
+	tracker, ok := fsys.(vfs.ChangeTracker)
+	if !ok {
+		return nil, errors.New("changes: this filesystem does not track changes")
+	}
+	set := &ChangeSet{
+		Generation: tracker.Generation(),
+		Dir:        s.sh.Dir(),
+		Removed:    []string{},
+		Upserts:    []SnapshotEntry{},
+	}
+	// Paths come sorted, so a directory precedes what it contains.
+	for _, p := range tracker.ChangedSince(since) {
+		info, err := fsys.Stat(p)
+		if errors.Is(err, fs.ErrNotExist) || errors.Is(err, vfs.ErrNotDir) {
+			set.Removed = append(set.Removed, p)
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		item, err := s.copyEntry(p, info)
+		if err != nil {
+			return nil, err
+		}
+		set.Upserts = append(set.Upserts, item)
+	}
+	return set, nil
 }
 
 // restore writes the entries of a snapshot over the current filesystem and
@@ -261,15 +444,30 @@ func (s *Session) restore(ctx context.Context, snapshot *Snapshot) error {
 	for _, entry := range snapshot.Entries {
 		p := vfs.Clean(entry.Path)
 		if entry.IsDir {
-			if err := fsys.MkdirAll(p, 0o755); err != nil {
+			if err := vfs.MkdirAll(fsys, p, 0o755); err != nil {
 				return err
 			}
 			continue
 		}
-		if err := fsys.MkdirAll(dirOf(p), 0o755); err != nil {
+		if err := vfs.MkdirAll(fsys, dirOf(p), 0o755); err != nil {
 			return err
 		}
-		if err := fsys.WriteFile(p, entry.Data, 0o644); err != nil {
+		if err := vfs.WriteFile(fsys, p, entry.Data, 0o644); err != nil {
+			return err
+		}
+	}
+	// Times go last: writing into a directory changes its own.
+	for _, entry := range snapshot.Entries {
+		if entry.Mode != 0 {
+			if err := fsys.Chmod(vfs.Clean(entry.Path), fs.FileMode(entry.Mode)); err != nil {
+				return err
+			}
+		}
+		mtime, err := time.Parse(time.RFC3339Nano, entry.ModTime)
+		if err != nil {
+			continue
+		}
+		if err := fsys.Chtimes(vfs.Clean(entry.Path), mtime); err != nil {
 			return err
 		}
 	}
@@ -277,20 +475,6 @@ func (s *Session) restore(ctx context.Context, snapshot *Snapshot) error {
 		return nil
 	}
 	return s.sh.Chdir(ctx, snapshot.Dir)
-}
-
-func (s *Session) statResponse(p string) (Response, error) {
-	info, err := s.sh.FS().Stat(p)
-	if err != nil {
-		return Response{}, err
-	}
-	return Response{Entry: &Entry{
-		Name:    info.Name(),
-		Path:    p,
-		IsDir:   info.IsDir(),
-		Size:    info.Size(),
-		ModTime: info.ModTime().UTC().Format(time.RFC3339),
-	}}, nil
 }
 
 func dirOf(p string) string {

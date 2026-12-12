@@ -2,7 +2,7 @@
 <html lang="en">
   <head>
     <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content" />
     <title>leash2 demo</title>
     <link rel="stylesheet" href="style.css" />
   </head>
@@ -14,7 +14,14 @@
       <span id="status" class="status">loading…</span>
     </header>
 
-    <main>
+    <!-- Shown on narrow screens only, where one panel is visible at a time. -->
+    <nav id="tabs" class="tabs" aria-label="Panels">
+      <button type="button" data-tab="chat" aria-pressed="true">Chat</button>
+      <button type="button" data-tab="files" aria-pressed="false">Files</button>
+      <button type="button" data-tab="shell" aria-pressed="false">Shell</button>
+    </nav>
+
+    <main id="main" data-tab="chat">
       <section class="chat" aria-label="Conversation">
         <div id="messages" class="messages" aria-live="polite"></div>
         <form id="chat-form" class="composer">
@@ -28,6 +35,11 @@
           <h2>
             Files
             <span class="actions">
+              <select id="store" class="mini" title="Where the files are saved in this browser" aria-label="Storage">
+                <option value="indexeddb">IndexedDB</option>
+                <option value="localstorage">localStorage</option>
+                <option value="none">not saved</option>
+              </select>
               <button id="download-all" class="mini" type="button" title="Download /home/user as a zip archive">zip</button>
               <button id="reset" class="mini" type="button" title="Delete every file and start again">reset</button>
             </span>
@@ -48,7 +60,7 @@
           <pre id="term-output" class="term-output"></pre>
           <form id="term-form" class="term-form">
             <span aria-hidden="true">$</span>
-            <input id="term-input" autocomplete="off" spellcheck="false" aria-label="Shell command" />
+            <input id="term-input" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" enterkeyhint="go" aria-label="Shell command" />
           </form>
         </div>
       </section>

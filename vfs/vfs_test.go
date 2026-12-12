@@ -10,14 +10,14 @@ import (
 )
 
 func TestWriteReadAndList(t *testing.T) {
-	f := vfs.New(vfs.Options{})
-	if err := f.MkdirAll("/a/b", 0o755); err != nil {
+	f := vfs.NewMemory(vfs.MemoryOptions{})
+	if err := vfs.MkdirAll(f, "/a/b", 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := f.WriteFile("/a/b/file.txt", []byte("hello"), 0o644); err != nil {
+	if err := vfs.WriteFile(f, "/a/b/file.txt", []byte("hello"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	data, err := f.ReadFile("a/b/../b/file.txt")
+	data, err := vfs.ReadFile(f, "a/b/../b/file.txt")
 	if err != nil || string(data) != "hello" {
 		t.Fatalf("data=%q err=%v", data, err)
 	}
@@ -28,20 +28,20 @@ func TestWriteReadAndList(t *testing.T) {
 }
 
 func TestErrors(t *testing.T) {
-	f := vfs.New(vfs.Options{})
-	f.WriteFile("/file", []byte("x"), 0o644)
-	f.MkdirAll("/dir/sub", 0o755)
+	f := vfs.NewMemory(vfs.MemoryOptions{})
+	vfs.WriteFile(f, "/file", []byte("x"), 0o644)
+	vfs.MkdirAll(f, "/dir/sub", 0o755)
 
-	if _, err := f.ReadFile("/missing"); !errors.Is(err, fs.ErrNotExist) {
+	if _, err := vfs.ReadFile(f, "/missing"); !errors.Is(err, fs.ErrNotExist) {
 		t.Errorf("missing file: %v", err)
 	}
-	if err := f.WriteFile("/missing/file", nil, 0o644); !errors.Is(err, fs.ErrNotExist) {
+	if err := vfs.WriteFile(f, "/missing/file", nil, 0o644); !errors.Is(err, fs.ErrNotExist) {
 		t.Errorf("missing parent: %v", err)
 	}
-	if err := f.WriteFile("/file/child", nil, 0o644); !errors.Is(err, vfs.ErrNotDir) {
+	if err := vfs.WriteFile(f, "/file/child", nil, 0o644); !errors.Is(err, vfs.ErrNotDir) {
 		t.Errorf("file as directory: %v", err)
 	}
-	if _, err := f.ReadFile("/dir"); !errors.Is(err, vfs.ErrIsDir) {
+	if _, err := vfs.ReadFile(f, "/dir"); !errors.Is(err, vfs.ErrIsDir) {
 		t.Errorf("read a directory: %v", err)
 	}
 	if err := f.Remove("/dir"); !errors.Is(err, vfs.ErrNotEmpty) {
@@ -56,29 +56,29 @@ func TestErrors(t *testing.T) {
 }
 
 func TestQuota(t *testing.T) {
-	f := vfs.New(vfs.Options{MaxBytes: 10})
-	if err := f.WriteFile("/a", []byte("12345678"), 0o644); err != nil {
+	f := vfs.NewMemory(vfs.MemoryOptions{MaxBytes: 10})
+	if err := vfs.WriteFile(f, "/a", []byte("12345678"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := f.WriteFile("/b", []byte("123"), 0o644); !errors.Is(err, vfs.ErrQuota) {
+	if err := vfs.WriteFile(f, "/b", []byte("123"), 0o644); !errors.Is(err, vfs.ErrQuota) {
 		t.Fatalf("over quota: %v", err)
 	}
 	// Replacing and removing files gives the space back.
-	if err := f.WriteFile("/a", []byte("12"), 0o644); err != nil {
+	if err := vfs.WriteFile(f, "/a", []byte("12"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := f.WriteFile("/b", []byte("12345678"), 0o644); err != nil {
+	if err := vfs.WriteFile(f, "/b", []byte("12345678"), 0o644); err != nil {
 		t.Fatalf("after shrinking /a: %v", err)
 	}
-	f.RemoveAll("/b")
+	vfs.RemoveAll(f, "/b")
 	if used := f.Used(); used != 2 {
 		t.Fatalf("used=%d, want 2", used)
 	}
 }
 
 func TestAppendAndRename(t *testing.T) {
-	f := vfs.New(vfs.Options{})
-	f.WriteFile("/log", []byte("a"), 0o644)
+	f := vfs.NewMemory(vfs.MemoryOptions{})
+	vfs.WriteFile(f, "/log", []byte("a"), 0o644)
 	file, err := f.OpenFile("/log", os.O_WRONLY|os.O_APPEND, 0)
 	if err != nil {
 		t.Fatal(err)
@@ -88,7 +88,7 @@ func TestAppendAndRename(t *testing.T) {
 	if err := f.Rename("/log", "/moved"); err != nil {
 		t.Fatal(err)
 	}
-	if data, _ := f.ReadFile("/moved"); string(data) != "ab" {
+	if data, _ := vfs.ReadFile(f, "/moved"); string(data) != "ab" {
 		t.Fatalf("data=%q", data)
 	}
 	if _, err := f.Stat("/log"); !errors.Is(err, fs.ErrNotExist) {
