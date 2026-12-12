@@ -1,0 +1,56 @@
+// Types of hardness-async.js.
+
+import type { ChangeSet, Entry, ExecResult, Request, Response, Snapshot } from "./hardness.js";
+import type { Remote } from "./remote-commands.js";
+import type { Store } from "./stores.js";
+
+export { HardnessError, HardnessInterrupted } from "./hardness.js";
+
+export interface WorkerOptions {
+  /** URL of hardness.wasm. Default: next to hardness-async.js. */
+  wasmURL?: string | URL;
+  /** URL of hardness-worker.js. Default: next to hardness-async.js. */
+  workerURL?: string | URL;
+  /** Where to persist the files. They are loaded at start, unless snapshot is given. */
+  store?: Store | null;
+  /** Files to start from. */
+  snapshot?: Snapshot | null;
+  /**
+   * Keep a copy of the files in the page (default: true). Without it there is
+   * no store, and interrupt() starts from an empty filesystem.
+   */
+  trackChanges?: boolean;
+  /** A server that adds commands to the shell. */
+  remoteCommands?: Remote | null;
+  onChanges?: ((changes: ChangeSet) => void) | null;
+  /** Called when a write to the store failed. The next change rewrites the store. */
+  onStoreError?: ((error: unknown) => void) | null;
+}
+
+/** The module in a Web Worker: the methods of Hardness, each returning a promise. */
+export declare class HardnessWorker {
+  static start(options?: WorkerOptions): Promise<HardnessWorker>;
+  /**
+   * Stops the running script and fails every pending call with
+   * HardnessInterrupted. The files come back as the last completed call left
+   * them. Resolves once the shell is usable again.
+   */
+  interrupt(): Promise<void>;
+  /** Stops the worker for good. */
+  terminate(): void;
+  /** The files as the last completed call left them. Empty without trackChanges. */
+  snapshot(): Snapshot;
+  /** Resolves once every change made so far has reached the store. */
+  flush(): Promise<void>;
+  /** True while a call waits for its answer. */
+  readonly busy: boolean;
+  call(request: Request): Promise<Response>;
+  exec(script: string): Promise<ExecResult>;
+  readFile(path: string): Promise<string>;
+  readBytes(path: string): Promise<Uint8Array>;
+  writeFile(path: string, content: string): Promise<Entry>;
+  listDir(path: string): Promise<Entry[]>;
+  stat(path: string): Promise<Entry>;
+  mkdir(path: string): Promise<Entry>;
+  remove(path: string, options?: { recursive?: boolean }): Promise<void>;
+}

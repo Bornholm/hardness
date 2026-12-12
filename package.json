@@ -1,0 +1,40 @@
+{
+  "name": "@bornholm/hardness",
+  "version": "0.1.0",
+  "description": "A shell in a WebAssembly module, with its own filesystem, for language models to run commands in",
+  "private": true,
+  "license": "UNLICENSED",
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./web/hardness.d.ts",
+      "default": "./web/hardness.js"
+    },
+    "./worker": {
+      "types": "./web/hardness-async.d.ts",
+      "default": "./web/hardness-async.js"
+    },
+    "./stores": {
+      "types": "./web/stores.d.ts",
+      "default": "./web/stores.js"
+    },
+    "./remote-commands": {
+      "types": "./web/remote-commands.d.ts",
+      "default": "./web/remote-commands.js"
+    },
+    "./hardness-worker.js": "./web/hardness-worker.js",
+    "./hardness.wasm": "./web/hardness.wasm"
+  },
+  "files": [
+    "web/hardness.js",
+    "web/hardness.d.ts",
+    "web/hardness-async.js",
+    "web/hardness-async.d.ts",
+    "web/hardness-worker.js",
+    "web/stores.js",
+    "web/stores.d.ts",
+    "web/remote-commands.js",
+    "web/remote-commands.d.ts",
+    "web/hardness.wasm"
+  ]
+}

@@ -12,6 +12,7 @@ import (
 	"io"
 	"io/fs"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf8"
 
@@ -21,8 +22,16 @@ import (
 	"github.com/bornholm/hardness/vfs"
 )
 
+// ProtocolVersion is the version of the requests and responses of this
+// package, and of the functions the WebAssembly module exports and imports.
+// It changes when a host written for the previous one would stop working.
+const ProtocolVersion = 1
+
 // Request is one operation on the session. Op selects which fields are read.
 type Request struct {
+	// Version is the ProtocolVersion the host speaks. A request without one
+	// is read as the current version; one with another version is refused.
+	Version int `json:"v,omitempty"`
 	// Op is one of: exec, read_file, read_bytes, write_file, list_dir, stat,
 	// mkdir, remove, snapshot, restore, changes, register_commands.
 	Op string `json:"op"`
@@ -95,6 +104,8 @@ type Entry struct {
 
 // Response is the answer to a Request. OK is false when Error is set.
 type Response struct {
+	// Version is the ProtocolVersion of the session.
+	Version int           `json:"v"`
 	OK      bool          `json:"ok"`
 	Error   string        `json:"error,omitempty"`
 	Result  *shell.Result `json:"result,omitempty"`
@@ -133,8 +144,13 @@ type Options struct {
 // MaxHostStdin bounds the input the shell reads for one host command.
 const MaxHostStdin = 4 << 20
 
-// Session is a shell and its filesystem. It handles one request at a time.
+// Session is a shell and its filesystem. Its methods can be called from
+// several goroutines: requests are handled one after the other, in the order
+// they get in. A host command must not send a request to the session that
+// runs it: that request would wait for the command to end.
 type Session struct {
+	// mu is held while a request is handled.
+	mu   sync.Mutex
 	sh   *shell.Shell
 	host hostcmd.Func
 	// hostCommands holds the names added by register_commands.
@@ -154,7 +170,9 @@ func NewSession(opts Options) (*Session, error) {
 	return &Session{sh: sh, host: opts.Host, hostCommands: map[string]bool{}}, nil
 }
 
-// Shell returns the underlying shell, to register more commands.
+// Shell returns the underlying shell, to register more commands before the
+// first request. The shell is not safe for concurrent use: once requests are
+// being handled, go through them.
 func (s *Session) Shell() *shell.Shell { return s.sh }
 
 // HandleJSON decodes a request, runs it and encodes the response.
@@ -162,22 +180,31 @@ func (s *Session) HandleJSON(data []byte) []byte {
 	var req Request
 	var res Response
 	if err := json.Unmarshal(data, &req); err != nil {
-		res = Response{Error: "invalid request: " + err.Error()}
+		res = Response{Version: ProtocolVersion, Error: "invalid request: " + err.Error()}
 	} else {
 		res = s.Handle(context.Background(), req)
 	}
 	out, err := json.Marshal(res)
 	if err != nil {
-		return []byte(`{"ok":false,"error":"could not encode the response"}`)
+		return []byte(fmt.Sprintf(`{"v":%d,"ok":false,"error":"could not encode the response"}`, ProtocolVersion))
 	}
 	return out
 }
 
 // Handle runs one request.
 func (s *Session) Handle(ctx context.Context, req Request) Response {
-	res, err := s.handle(ctx, req)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var res Response
+	var err error
+	if req.Version != 0 && req.Version != ProtocolVersion {
+		err = fmt.Errorf("unsupported protocol version %d: this session speaks version %d", req.Version, ProtocolVersion)
+	} else {
+		res, err = s.handle(ctx, req)
+	}
+	res.Version = ProtocolVersion
 	if err != nil {
-		res = Response{Error: err.Error()}
+		res = Response{Version: ProtocolVersion, Error: err.Error()}
 	} else {
 		res.OK = true
 	}

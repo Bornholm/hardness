@@ -28,6 +28,11 @@
 // A command does not see the files of the shell. See remote-commands.js for
 // commands that run on a server.
 
+// Version of the protocol this file speaks: the JSON requests and the
+// functions of the module. Hardness.load refuses a module built for another
+// one, which happens when a browser has cached one of the two files.
+export const PROTOCOL_VERSION = 1;
+
 const ERRNO_BADF = 8;
 const ERRNO_NOSYS = 52;
 
@@ -192,6 +197,12 @@ export class Hardness {
     }
     memory = instance.exports.memory;
     instance.exports._initialize();
+    const version = instance.exports.hardness_version?.() ?? 0;
+    if (version !== PROTOCOL_VERSION) {
+      throw new HardnessError(
+        `hardness.wasm speaks version ${version} of the protocol and hardness.js version ${PROTOCOL_VERSION}: take both from the same release`,
+      );
+    }
     const hardness = new Hardness(instance.exports);
     const infos = Object.entries(commands).map(([name, { description, stdin }]) => ({ name, description, stdin }));
     if (infos.length > 0) hardness.call({ op: "register_commands", commands: infos });
@@ -202,7 +213,7 @@ export class Hardness {
   // the request succeeded (ok: true) or not (ok: false, error).
   callRaw(request) {
     const { memory, hardness_alloc, hardness_free, hardness_call } = this.#exports;
-    const input = this.#encoder.encode(JSON.stringify(request));
+    const input = this.#encoder.encode(JSON.stringify({ v: PROTOCOL_VERSION, ...request }));
     const ptr = hardness_alloc(input.length);
     let located;
     try {

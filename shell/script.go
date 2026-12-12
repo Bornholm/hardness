@@ -11,9 +11,9 @@ import (
 	"strings"
 
 	"github.com/bornholm/hardness/vfs"
-	"mvdan.cc/sh/v3/expand"
-	"mvdan.cc/sh/v3/interp"
-	"mvdan.cc/sh/v3/syntax"
+	"github.com/bornholm/hardness/third_party/mvdan-sh/expand"
+	"github.com/bornholm/hardness/third_party/mvdan-sh/interp"
+	"github.com/bornholm/hardness/third_party/mvdan-sh/syntax"
 )
 
 // maxScriptDepth bounds how deep scripts can run other scripts, so that one

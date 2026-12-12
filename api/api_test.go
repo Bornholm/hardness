@@ -4,8 +4,10 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"reflect"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/bornholm/hardness/api"
@@ -424,5 +426,54 @@ func TestExecutableBitSurvivesSnapshotsAndChanges(t *testing.T) {
 	}
 	if out := call(t, second, api.Request{Op: "exec", Script: `./run.sh`}).Result; out.Stdout != "ran\n" {
 		t.Fatalf("the restored script does not run: %+v", out)
+	}
+}
+
+func TestRequestsOfAnotherProtocolVersionAreRefused(t *testing.T) {
+	s := newSession(t)
+	for _, version := range []int{0, api.ProtocolVersion} {
+		res := s.Handle(context.Background(), api.Request{Version: version, Op: "exec", Script: "echo ok"})
+		if !res.OK || res.Version != api.ProtocolVersion {
+			t.Fatalf("version %d: %+v", version, res)
+		}
+	}
+	res := s.Handle(context.Background(), api.Request{Version: api.ProtocolVersion + 1, Op: "exec", Script: "echo late > f"})
+	if res.OK || !strings.Contains(res.Error, "protocol version") || res.Version != api.ProtocolVersion {
+		t.Fatalf("a later version was accepted: %+v", res)
+	}
+	if res := call(t, s, api.Request{Op: "exec", Script: "ls"}); res.Result.Stdout != "" {
+		t.Fatalf("the refused request ran: %q", res.Result.Stdout)
+	}
+	var decoded api.Response
+	if err := json.Unmarshal(s.HandleJSON([]byte(`not json`)), &decoded); err != nil || decoded.Version != api.ProtocolVersion {
+		t.Fatalf("a request that is not JSON: %+v, %v", decoded, err)
+	}
+}
+
+// Run with -race: requests sent from several goroutines are handled one after
+// the other.
+func TestSessionHandlesConcurrentRequests(t *testing.T) {
+	s := newSession(t)
+	var wg sync.WaitGroup
+	for i := 0; i < 8; i++ {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			for j := 0; j < 20; j++ {
+				name := fmt.Sprintf("f%d", i)
+				res := s.Handle(context.Background(), api.Request{Op: "exec", Script: fmt.Sprintf("echo %d >> %s; cd /tmp; cd", j, name)})
+				if !res.OK || res.Result.ExitCode != 0 {
+					t.Errorf("exec: %+v", res)
+					return
+				}
+				s.Handle(context.Background(), api.Request{Op: "snapshot"})
+				s.Handle(context.Background(), api.Request{Op: "read_file", Path: name})
+			}
+		}(i)
+	}
+	wg.Wait()
+	res := call(t, s, api.Request{Op: "exec", Script: "cat f* | wc -l"})
+	if strings.TrimSpace(res.Result.Stdout) != "160" {
+		t.Fatalf("lines written: %q", res.Result.Stdout)
 	}
 }

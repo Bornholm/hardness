@@ -13,8 +13,8 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"mvdan.cc/sh/v3/pattern"
-	"mvdan.cc/sh/v3/syntax"
+	"github.com/bornholm/hardness/third_party/mvdan-sh/pattern"
+	"github.com/bornholm/hardness/third_party/mvdan-sh/syntax"
 )
 
 func nodeLit(node syntax.Node) string {

@@ -8,6 +8,7 @@
 package main
 
 import (
+	"encoding/json"
 	"unsafe"
 
 	"github.com/bornholm/hardness/api"
@@ -41,22 +42,45 @@ func hardnessFree(ptr uint32) {
 	delete(buffers, ptr)
 }
 
-// hardnessCall runs the JSON request stored at ptr and returns the location of
-// the JSON response as (pointer << 32) | length. The response stays valid
-// until the next call.
+// hardnessVersion returns api.ProtocolVersion, so that a host can refuse a
+// module it was not written for before sending it anything.
+//
+//go:wasmexport hardness_version
+func hardnessVersion() uint32 { return api.ProtocolVersion }
+
+// hardnessCall runs the JSON request stored in the size first bytes of the
+// buffer at ptr, which hardnessAlloc returned, and returns the location of the
+// JSON response as (pointer << 32) | length. The response stays valid until
+// the next call.
 //
 //go:wasmexport hardness_call
 func hardnessCall(ptr, size uint32) uint64 {
+	response = answer(ptr, size)
+	return locate(response)
+}
+
+func answer(ptr, size uint32) []byte {
+	buf, ok := buffers[ptr]
+	switch {
+	case !ok:
+		return failure("the request is not in a buffer of hardness_alloc")
+	case uint64(size) > uint64(len(buf)):
+		return failure("the request is longer than its buffer")
+	}
 	if session == nil {
 		s, err := api.NewSession(api.Options{Host: host})
 		if err != nil {
-			response = []byte(`{"ok":false,"error":"could not create the session"}`)
-			return locate(response)
+			return failure("could not create the session: " + err.Error())
 		}
 		session = s
 	}
-	response = session.HandleJSON(buffers[ptr][:size])
-	return locate(response)
+	return session.HandleJSON(buf[:size])
+}
+
+// failure is the response to a request that did not reach the session.
+func failure(message string) []byte {
+	out, _ := json.Marshal(api.Response{Version: api.ProtocolVersion, Error: message})
+	return out
 }
 
 func locate(b []byte) uint64 {

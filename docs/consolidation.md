@@ -107,9 +107,10 @@ Chaque correction a un test de régression, sauf mention contraire.
 
 ## Phase 2 : contrat de la bibliothèque
 
-- **Concurrence.** `shell.Shell` et `api.Session` ne sont pas sûrs en usage
-  concurrent et ne le disent pas. Sérialiser dans `Session.Handle` et
-  documenter `Shell`.
+- **Concurrence** (fait). `Session.Handle` prend un verrou : les requêtes de
+  plusieurs goroutines passent l'une après l'autre. `Shell` reste réservé à
+  un seul appelant et le dit. Une commande de l'hôte ne doit pas envoyer de
+  requête à la session qui l'exécute, elle attendrait sa propre fin.
 - **Sémantique de `restore`** (fait). Il remplace le filesystem : ce que le
   snapshot ne contient pas est retiré. Si le snapshot ne s'applique pas
   (quota dépassé, fichier là où il faut un répertoire), les fichiers
@@ -119,11 +120,21 @@ Chaque correction a un test de régression, sauf mention contraire.
   commit (`docs/reviews/2026-12-12-b809099.md`) a montré deux défauts,
   corrigés : un snapshot où `/tmp` ou le répertoire personnel est un fichier
   ne se restaurait pas, et un mode 000 revenait en 644 ou 755.
-- **Protocole.** Versionner les requêtes JSON et l'interface du module wasm.
-  `hardness_call` doit refuser un pointeur ou une taille invalides au lieu de
-  planter le module.
-- **API JavaScript.** Types TypeScript, paquet npm, liste des exports publics.
-- **API Go.** Passer en revue ce qui est exporté, puis étiqueter une version.
+- **Protocole** (fait). Un seul numéro, `api.ProtocolVersion`, couvre les
+  requêtes JSON et les fonctions du module. Le module l'expose par
+  `hardness_version`, `Hardness.load` refuse un module d'une autre version, et
+  la session refuse une requête d'une autre version. Une requête sans version
+  est lue comme la version courante. `hardness_call` rend une erreur pour un
+  pointeur qui ne vient pas de `hardness_alloc` ou une taille plus grande que
+  le tampon.
+- **API JavaScript** (fait, sauf la publication). `package.json` liste les
+  exports, chacun avec ses déclarations TypeScript écrites à la main.
+  `make check-types` compile un fichier d'usage contre elles. Le paquet reste
+  `private` tant que la licence n'est pas choisie.
+- **API Go** (revue faite, version non étiquetée). Le fork de mvdan/sh est
+  maintenant dans le module : la directive `replace` ne s'appliquait pas à un
+  programme qui importe hardness, qui aurait reçu le mvdan/sh d'origine. Ce
+  qui est exporté reste tel quel. L'étiquette attend la licence.
 
 ## Phase 3 : qualité et outillage
 
@@ -139,6 +150,8 @@ Chaque correction a un test de régression, sauf mention contraire.
 - **Dépendance à python3** dans le test du zip : la retirer.
 - **Fork de mvdan/sh.** Le garder comme une série de patches sur une version
   amont nommée, avec un script qui les réapplique, pour pouvoir suivre l'amont.
+  Le script doit aussi réécrire les chemins d'import, puisque le fork est un
+  ensemble de paquets du module.
 - **Taille du module.** Fixer un budget (2,4 Mo aujourd'hui, 815 Ko compressé)
   et le vérifier en CI.
 

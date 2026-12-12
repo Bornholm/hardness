@@ -1,0 +1,40 @@
+// Compiled by `make check-types`, never run: it stops compiling when the
+// declarations no longer match the way the package is meant to be used.
+
+import { Hardness, HardnessError, PROTOCOL_VERSION, type HostCommands } from "@bornholm/hardness";
+import { remoteCommands } from "@bornholm/hardness/remote-commands";
+import { IndexedDBStore, MemoryStore, snapshotToChanges, type Store } from "@bornholm/hardness/stores";
+import { HardnessInterrupted, HardnessWorker } from "@bornholm/hardness/worker";
+
+const commands: HostCommands = {
+  upper: {
+    description: "Upper-case the input",
+    stdin: true,
+    run: ({ stdin }) => ({ stdout: new TextDecoder().decode(stdin).toUpperCase() }),
+  },
+  ...(await remoteCommands({ url: "/api/commands", timeout: 1000 })),
+};
+
+const hardness = await Hardness.load(new URL("./hardness.wasm", import.meta.url), { commands });
+const result = hardness.exec("echo hello | upper");
+const code: number = result.exit_code;
+const names: string[] = hardness.listDir(".").map((entry) => entry.name);
+const bytes: Uint8Array = hardness.readBytes("f");
+const version: number = PROTOCOL_VERSION + hardness.call({ op: "changes", since: 0 }).generation;
+
+const store: Store = new MemoryStore();
+const worker = await HardnessWorker.start({
+  store: new IndexedDBStore("demo"),
+  remoteCommands: "/api/commands",
+  onChanges: (changes) => console.log(changes.removed, changes.upserts.length),
+});
+try {
+  const out: string = (await worker.exec("seq 1 5")).stdout;
+  await store.apply(snapshotToChanges(worker.snapshot()));
+  await worker.interrupt();
+  console.log(out, code, names, bytes, version, worker.busy);
+} catch (err) {
+  if (err instanceof HardnessInterrupted || err instanceof HardnessError) console.error(err.message);
+} finally {
+  worker.terminate();
+}

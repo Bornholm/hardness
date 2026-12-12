@@ -7,7 +7,7 @@ import (
 	"context"
 	"fmt"
 
-	"mvdan.cc/sh/v3/syntax"
+	"github.com/bornholm/hardness/third_party/mvdan-sh/syntax"
 )
 
 func mkfifo(path string, mode uint32) error {

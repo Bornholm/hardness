@@ -1,0 +1,164 @@
+// Types of hardness.js, and of the JSON exchanged with the module.
+
+/** Version of the protocol this release speaks. */
+export declare const PROTOCOL_VERSION: number;
+
+/** Thrown when a request fails or the module cannot be used. */
+export declare class HardnessError extends Error {}
+
+/** Thrown by the calls that HardnessWorker.interrupt or terminate cut short. */
+export declare class HardnessInterrupted extends HardnessError {}
+
+export declare function decodeBase64(text: string | null | undefined): Uint8Array;
+export declare function encodeBase64(bytes: Uint8Array): string;
+
+/** One command the shell was asked to run. */
+export interface CommandRecord {
+  args: string[];
+  exit_code: number;
+  /** True when the command was unknown or refused by the policy. */
+  blocked: boolean;
+}
+
+/** Outcome of one script. */
+export interface ExecResult {
+  stdout: string;
+  stderr: string;
+  /** 124 when the script ran out of time. */
+  exit_code: number;
+  timed_out: boolean;
+  /** True when stdout or stderr was cut to its size limit. */
+  truncated: boolean;
+  cwd: string;
+  commands: CommandRecord[];
+}
+
+/** A file or a directory, as stat and listDir describe it. */
+export interface Entry {
+  name: string;
+  path: string;
+  is_dir: boolean;
+  size: number;
+  /** RFC 3339. */
+  mod_time: string;
+}
+
+/** A file or a directory of a snapshot or of a set of changes. */
+export interface SnapshotEntry {
+  path: string;
+  is_dir?: boolean;
+  /** Content of a file, in base64. */
+  data?: string;
+  /** RFC 3339. */
+  mod_time?: string;
+  /** Permission bits. Without them the entry gets the default ones. */
+  mode?: number;
+}
+
+/** The files and the working directory, each directory before what it holds. */
+export interface Snapshot {
+  cwd: string;
+  generation?: number;
+  entries: SnapshotEntry[];
+}
+
+/**
+ * What changed after a generation. A removed path stands for everything below
+ * it, and removals are applied before upserts.
+ */
+export interface ChangeSet {
+  generation: number;
+  cwd: string;
+  removed: string[];
+  upserts: SnapshotEntry[];
+}
+
+/** Declaration of a host command. */
+export interface CommandInfo {
+  name: string;
+  description?: string;
+  stdin?: boolean;
+}
+
+export type Request =
+  | { op: "exec"; script: string }
+  | { op: "read_file" | "read_bytes" | "list_dir" | "stat" | "mkdir"; path: string }
+  | { op: "write_file"; path: string; content: string }
+  | { op: "remove"; path: string; recursive?: boolean }
+  | { op: "snapshot" }
+  | { op: "restore"; snapshot: Snapshot }
+  | { op: "changes"; since?: number }
+  | { op: "register_commands"; commands: CommandInfo[] };
+
+export interface Response {
+  v: number;
+  ok: boolean;
+  error?: string;
+  result?: ExecResult;
+  content?: string;
+  /** Answer to read_bytes, in base64. */
+  data?: string;
+  entries?: Entry[];
+  entry?: Entry;
+  snapshot?: Snapshot;
+  changes?: ChangeSet;
+  /** Changes whenever the files do. */
+  generation: number;
+  cwd: string;
+}
+
+/** What the shell hands to a command of the host. */
+export interface HostCall {
+  name: string;
+  /** Arguments, without the command name. */
+  args: string[];
+  stdin: Uint8Array;
+  cwd: string;
+}
+
+export interface HostResult {
+  stdout?: string | Uint8Array;
+  stderr?: string | Uint8Array;
+  exit_code?: number;
+  /** Set when the command could not run at all. */
+  error?: string;
+}
+
+/** A command the host adds to the shell. The shell waits for run to return. */
+export interface HostCommand {
+  /** Shown by the help command. */
+  description?: string;
+  /** True when the command reads its standard input. */
+  stdin?: boolean;
+  run(call: HostCall): HostResult | void;
+}
+
+export type HostCommands = Record<string, HostCommand>;
+
+export interface LoadOptions {
+  commands?: HostCommands;
+}
+
+/**
+ * The module, run on the calling thread: a long script blocks it. In a page,
+ * use HardnessWorker.
+ */
+export declare class Hardness {
+  /** source is a URL, a Response, or the bytes of hardness.wasm. */
+  static load(
+    source: string | URL | Response | Promise<Response> | Uint8Array | ArrayBuffer,
+    options?: LoadOptions,
+  ): Promise<Hardness>;
+  /** Sends a request and returns the response, failed or not. */
+  callRaw(request: Request): Response;
+  /** callRaw, except that a failed request throws a HardnessError. */
+  call(request: Request): Response;
+  exec(script: string): ExecResult;
+  readFile(path: string): string;
+  readBytes(path: string): Uint8Array;
+  writeFile(path: string, content: string): Entry;
+  listDir(path: string): Entry[];
+  stat(path: string): Entry;
+  mkdir(path: string): Entry;
+  remove(path: string, options?: { recursive?: boolean }): void;
+}

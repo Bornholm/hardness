@@ -25,8 +25,8 @@ import (
 	"strconv"
 	"time"
 
-	"mvdan.cc/sh/v3/expand"
-	"mvdan.cc/sh/v3/syntax"
+	"github.com/bornholm/hardness/third_party/mvdan-sh/expand"
+	"github.com/bornholm/hardness/third_party/mvdan-sh/syntax"
 )
 
 // A Runner interprets shell programs. It can be reused, but it is not safe for

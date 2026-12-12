@@ -35,6 +35,7 @@ or a Go function registered by the embedder. Anything else is refused.
 make build   # needs TinyGo, writes web/hardness.wasm
 make test    # Go tests, then the module under Node
 make test-browser   # the Web Worker mode, in a headless Chromium
+make check-types    # the TypeScript declarations, needs tsc
 make demo    # http://127.0.0.1:8787, or ADDR=127.0.0.1:9000 make demo
 ```
 
@@ -62,6 +63,32 @@ await hardness.interrupt(); // stops a running script
 `interrupt()` kills the worker and starts a new one. The files and the working
 directory come back as the last completed call left them, so the writes of the
 interrupted script are rolled back. Shell variables and functions are lost.
+
+### Packages and versions
+
+From Go, import `github.com/bornholm/hardness/api`. A `Session` can be shared
+between goroutines: it handles its requests one after the other.
+
+From JavaScript, `package.json` names what the package exports, each with its
+TypeScript declarations:
+
+| Import | File |
+| --- | --- |
+| `@bornholm/hardness` | `web/hardness.js` |
+| `@bornholm/hardness/worker` | `web/hardness-async.js` |
+| `@bornholm/hardness/stores` | `web/stores.js` |
+| `@bornholm/hardness/remote-commands` | `web/remote-commands.js` |
+| `@bornholm/hardness/hardness-worker.js` | the script of the Web Worker |
+| `@bornholm/hardness/hardness.wasm` | the module |
+
+The package is marked private until the project has a licence. `zip.js`,
+`tools.js` and `app.js` belong to the demo and are not exported.
+
+The JSON requests and the functions of the module carry one version number,
+`api.ProtocolVersion` in Go and `PROTOCOL_VERSION` in JavaScript. `Hardness.load`
+refuses a module of another version, and the module refuses a request of
+another version. Both happen when a browser has cached one of the two files of
+an earlier release.
 
 ### Keeping the files
 
@@ -233,8 +260,12 @@ can be followed by a store.
 ## Changes to mvdan.cc/sh
 
 `third_party/mvdan-sh` holds the `syntax`, `expand`, `pattern`, `fileutil`,
-`interp` and `internal` packages of v3.13.0, without their tests. The
-interpreter is changed so that it runs without an operating system:
+`interp` and `internal` packages of v3.13.0, without their tests. They are
+packages of this module, imported as
+`github.com/bornholm/hardness/third_party/mvdan-sh/...`, so that a program
+that depends on hardness gets them: a `replace` directive would only apply
+inside this repository. The interpreter is changed so that it runs without an
+operating system:
 
 - pipes, heredocs and herestrings use `io.Pipe` instead of `os.Pipe`, and
   standard input is an `io.ReadCloser` instead of an `*os.File`;

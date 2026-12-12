@@ -183,3 +183,12 @@ test("stops a script file that loops", async () => {
   assert.equal(result.timed_out, true);
   assert.equal(result.exit_code, 124);
 });
+
+test("refuses a request of another protocol version", async () => {
+  const hardness = await load();
+  const refused = hardness.callRaw({ v: 99, op: "exec", script: "echo late > f" });
+  assert.equal(refused.ok, false);
+  assert.match(refused.error, /protocol version 99/);
+  assert.equal(refused.v, 1);
+  assert.equal(hardness.exec("ls").stdout, "");
+});
