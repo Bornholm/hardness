@@ -14,9 +14,13 @@ import (
 	"encoding/json"
 	"errors"
 	"flag"
+	"fmt"
 	"log"
+	"net"
 	"net/http"
+	"net/url"
 	"os"
+	"strings"
 	"time"
 
 	"github.com/bornholm/genai/llm"
@@ -35,6 +39,7 @@ func main() {
 	webDir := flag.String("web", "../web", "directory of the static files")
 	envFile := flag.String("env-file", "../.env", "provider configuration file (GENAI_* variables)")
 	withFetch := flag.Bool("fetch", true, "give the shell a fetch command that downloads public URLs from this server")
+	hosts := flag.String("hosts", "", "comma-separated host names the demo is reached by, besides localhost (a tunnel, a LAN name)")
 	flag.Parse()
 
 	if err := godotenv.Load(*envFile); err != nil && !errors.Is(err, os.ErrNotExist) {
@@ -50,16 +55,55 @@ func main() {
 	}
 
 	mux := http.NewServeMux()
-	mux.Handle("POST /api/chat", chatHandler(client))
-	mux.Handle("/api/commands/", http.StripPrefix("/api/commands", remote.NewHandler(remote.Options{
+	// The API spends the quota of the provider and fetches URLs: it only
+	// answers the pages this server served.
+	guard := sameSite(strings.Split(*hosts, ","))
+	mux.Handle("POST /api/chat", guard(chatHandler(client)))
+	mux.Handle("/api/commands/", guard(http.StripPrefix("/api/commands", remote.NewHandler(remote.Options{
 		Commands: demoCommands(*withFetch),
-	})))
+	}))))
 	mux.Handle("/", http.FileServer(http.Dir(*webDir)))
 
 	server := &http.Server{Addr: *addr, Handler: mux, ReadHeaderTimeout: 10 * time.Second}
 	log.Printf("demo listening on http://%s", *addr)
 	if err := server.ListenAndServe(); !errors.Is(err, http.ErrServerClosed) {
 		log.Fatal(err)
+	}
+}
+
+// sameSite refuses the requests that do not come from a page of this server.
+// The Host header must name this machine or one of the allowed hosts, which
+// stops a page that points its own domain at 127.0.0.1. When the browser says
+// where the request comes from, that must be the same host.
+func sameSite(allowed []string) func(http.Handler) http.Handler {
+	known := map[string]bool{"localhost": true}
+	for _, host := range allowed {
+		if host = strings.ToLower(strings.TrimSpace(host)); host != "" {
+			known[host] = true
+		}
+	}
+	return func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			name := r.Host
+			if host, _, err := net.SplitHostPort(r.Host); err == nil {
+				name = host
+			}
+			name = strings.ToLower(name)
+			if ip := net.ParseIP(name); !known[name] && (ip == nil || !ip.IsLoopback()) {
+				writeError(w, http.StatusForbidden, fmt.Sprintf("host %q is not allowed, start the server with -hosts %s", name, name))
+				return
+			}
+			if origin := r.Header.Get("Origin"); origin != "" {
+				if u, err := url.Parse(origin); err != nil || !strings.EqualFold(u.Host, r.Host) {
+					writeError(w, http.StatusForbidden, "requests from another site are not allowed")
+					return
+				}
+			} else if site := r.Header.Get("Sec-Fetch-Site"); site != "" && site != "same-origin" && site != "none" {
+				writeError(w, http.StatusForbidden, "requests from another site are not allowed")
+				return
+			}
+			next.ServeHTTP(w, r)
+		})
 	}
 }
 
@@ -173,8 +217,10 @@ func chatHandler(client llm.ChatCompletionClient) http.Handler {
 
 		res, err := client.ChatCompletion(r.Context(), opts...)
 		if err != nil {
+			// The error of the provider can name accounts or URLs: it stays
+			// in the log.
 			log.Printf("chat completion failed: %v", err)
-			writeError(w, http.StatusBadGateway, err.Error())
+			writeError(w, http.StatusBadGateway, "the LLM provider did not answer the request, see the log of the server")
 			return
 		}
 

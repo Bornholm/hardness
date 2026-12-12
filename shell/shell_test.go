@@ -48,6 +48,18 @@ func TestScripts(t *testing.T) {
 		{"find", `mkdir -p d/e; touch d/a.txt d/e/b.txt; find d -name '*.txt'`, "d/a.txt\nd/e/b.txt\n", 0},
 		{"cp mv rm", `echo 1 > a; cp a b; mv b c; rm a; ls`, "c\n", 0},
 		{"grep status", `echo abc | grep -q zzz`, "", 1},
+		{"grep -q stops at the first match", `echo a > f; grep -q a f missing; echo $?`, "0\n", 0},
+		{"sort prints nothing when an input is missing", `echo a > f; sort f missing; echo $?`, "2\n", 0},
+		{"grep missing file", `echo a > f; grep a f missing`, "f:a\n", 2},
+		{"sed keeps a missing final newline", `printf 'abc' > f; sed -i 's/b/X/' f; wc -c < f; printf 'abc' | sed 's/b/X/'`, "3\naXc", 0},
+		{"cp onto one file", `echo 1 > a; echo 2 > b; echo 3 > dst; cp a b dst; echo $?; cat dst`, "1\n3\n", 0},
+		{"mv onto one file", `echo 1 > a; echo 2 > b; echo 3 > dst; mv a b dst; echo $?; cat dst a`, "1\n3\n1\n", 0},
+		{"cp into a directory", `echo 1 > a; echo 2 > b; mkdir d; cp a b d; ls d`, "a\nb\n", 0},
+		{"process substitution", `cat <(echo x)`, "", 2},
+		{"wc", `printf 'one two\n three\n' | wc; printf 'a b' | wc -w`, "2 3 15\n2\n", 0},
+		{"tr bytes", `printf 'a\xffb' | tr a-b A-B | wc -c; echo abc | tr -d b`, "3\nac\n", 0},
+		{"uniq", `printf 'a\na\nb\na\n' | uniq -c; printf 'a\na\nb\n' | uniq -d`, "      2 a\n      1 b\n      1 a\na\n", 0},
+		{"sh -c names the script", `sh -c 'echo "$0 $1"' myname arg; sh -c 'echo "$0"'`, "myname arg\nsh\n", 0},
 		{"unknown command", `nosuch arg; echo "status=$?"`, "status=127\n", 0},
 		{"exit code", `exit 3`, "", 3},
 		{"syntax error", `echo "unterminated`, "", 2},
@@ -174,6 +186,36 @@ func TestScriptCallingItselfEnds(t *testing.T) {
 	res := sh.Run(context.Background(), `echo 'sh loop.sh' > loop.sh; sh loop.sh`)
 	if res.ExitCode != 126 || !strings.Contains(res.Stderr, "too many nested scripts") {
 		t.Fatalf("stderr=%q code=%d", res.Stderr, res.ExitCode)
+	}
+}
+
+// A pipeline whose last stages finish with what they got before the deadline
+// must not pass for one that ran to its end.
+func TestTimeoutInAPipelineIsNotASuccess(t *testing.T) {
+	s := newShell(t, shell.Options{Timeout: 100 * time.Millisecond})
+	for _, script := range []string{
+		`seq 1 1000000000 | sort | tail -n 1`,
+		`seq 1 1000000000 | wc -l`,
+		`seq 1 1000000000 | tr 0 1 | uniq | tail -n 1`,
+	} {
+		start := time.Now()
+		res := s.Run(context.Background(), script)
+		if !res.TimedOut || res.ExitCode != 124 {
+			t.Errorf("%s: timed_out=%v code=%d stdout=%q", script, res.TimedOut, res.ExitCode, res.Stdout)
+		}
+		if took := time.Since(start); took > 2*time.Second {
+			t.Errorf("%s: took %s for a timeout of 100ms", script, took)
+		}
+	}
+}
+
+func TestSortBoundsItsMemory(t *testing.T) {
+	s := newShell(t, shell.Options{FS: vfs.NewMemory(vfs.MemoryOptions{MaxBytes: 1 << 30}), Timeout: time.Minute})
+	// 40 MiB of lines, read 64 times from one 640 KiB file.
+	res := s.Run(context.Background(), `i=0; while [ $i -lt 10000 ]; do echo 000000000000000000000000000000000000000000000000000000000000000; i=$((i+1)); done > f
+i=0; while [ $i -lt 64 ]; do cat f; i=$((i+1)); done | sort | wc -l`)
+	if !strings.Contains(res.Stderr, "more than 64 MiB of memory") || res.Stdout != "0\n" {
+		t.Fatalf("stdout=%q stderr=%q", res.Stdout, res.Stderr)
 	}
 }
 

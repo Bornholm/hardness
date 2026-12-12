@@ -99,6 +99,17 @@ func (m *Memory) ChangedSince(since uint64) []string {
 	return paths
 }
 
+// Now implements Clock.
+func (m *Memory) Now() time.Time { return m.now() }
+
+// touchParent records that the directory holding p got a new modification
+// time. The root is left out: a snapshot does not list it either.
+func (m *Memory) touchParent(p string) {
+	if dir := path.Dir(p); dir != "/" {
+		m.touch(dir)
+	}
+}
+
 // touch records a change of p. The caller holds the lock.
 func (m *Memory) touch(p string) {
 	m.generation++
@@ -203,6 +214,7 @@ func (m *Memory) Mkdir(p string, perm fs.FileMode) error {
 	now := m.now()
 	parent.children[base] = &node{name: base, mode: fs.ModeDir | perm.Perm(), mtime: now, children: map[string]*node{}}
 	parent.mtime = now
+	m.touchParent(p)
 	m.touch(p)
 	return nil
 }
@@ -226,6 +238,7 @@ func (m *Memory) Remove(p string) error {
 	m.used -= int64(len(n.data))
 	delete(parent.children, base)
 	parent.mtime = m.now()
+	m.touchParent(p)
 	m.touch(p)
 	return nil
 }
@@ -273,6 +286,8 @@ func (m *Memory) Rename(oldPath, newPath string) error {
 	now := m.now()
 	oldParent.mtime, newParent.mtime = now, now
 	// The old path is gone as a whole; everything at the new one is new.
+	m.touchParent(oldPath)
+	m.touchParent(newPath)
 	m.touch(oldPath)
 	m.touchTree(newPath, n)
 	return nil
@@ -326,6 +341,7 @@ func (m *Memory) OpenFile(p string, flag int, perm fs.FileMode) (File, error) {
 		n = &node{name: base, mode: perm.Perm(), mtime: now}
 		parent.children[base] = n
 		parent.mtime = now
+		m.touchParent(p)
 		m.touch(p)
 	default:
 		return nil, pathErr("open", p, err)

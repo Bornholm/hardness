@@ -286,11 +286,17 @@ func (s *Session) registerCommands(infos []hostcmd.Info) error {
 	if s.host == nil {
 		return errors.New("register_commands: this session has no host to run commands")
 	}
+	seen := map[string]bool{}
 	for _, info := range infos {
 		if info.Name == "" || strings.ContainsAny(info.Name, "/ \t\n") {
 			return fmt.Errorf("register_commands: invalid command name %q", info.Name)
 		}
-		if s.sh.Has(info.Name) && !s.hostCommands[info.Name] {
+		if seen[info.Name] {
+			return fmt.Errorf("register_commands: %s is listed twice", info.Name)
+		}
+		seen[info.Name] = true
+		// A builtin of the interpreter runs before any command of that name.
+		if shell.IsBuiltin(info.Name) || s.sh.Has(info.Name) && !s.hostCommands[info.Name] {
 			return fmt.Errorf("register_commands: %s is already a command of the shell", info.Name)
 		}
 	}
@@ -471,7 +477,9 @@ func (s *Session) restore(ctx context.Context, snapshot *Snapshot) error {
 			return err
 		}
 	}
-	if snapshot.Dir == "" {
+	// The working directory of a snapshot may be gone: a shell can remove the
+	// directory it is in. The shell then stays where it is.
+	if info, err := fsys.Stat(vfs.Clean(snapshot.Dir)); snapshot.Dir == "" || err != nil || !info.IsDir() {
 		return nil
 	}
 	return s.sh.Chdir(ctx, snapshot.Dir)

@@ -30,7 +30,12 @@ function resolveRemote(remote) {
 export class LeashWorker {
   #options;
   #worker;
+  // #ready settles when the current worker has started or failed to. When a
+  // worker is replaced before that, its promise follows the one of the next
+  // worker, so nobody is left waiting on a worker that is gone.
   #ready;
+  #settleReady;
+  #terminated = false;
   #nextID = 1;
   #pending = new Map();
 
@@ -104,7 +109,11 @@ export class LeashWorker {
     const worker = new Worker(this.#options.workerURL, { type: "module" });
     this.#worker = worker;
     this.#ready = new Promise((resolve, reject) => {
+      this.#settleReady = { resolve, reject };
       worker.onmessage = ({ data }) => {
+        // A message of a worker that was replaced is about files that were
+        // rolled back.
+        if (worker !== this.#worker || this.#terminated) return;
         switch (data.type) {
           case "ready":
             resolve();
@@ -113,8 +122,11 @@ export class LeashWorker {
             reject(new LeashError(`could not start the leash worker: ${data.error}`));
             break;
           case "result":
-            if (data.changes) this.#applyChanges(data.changes);
-            this.#settle(data.id, (call) => call.resolve(data.response));
+            try {
+              if (data.changes) this.#applyChanges(data.changes);
+            } finally {
+              this.#settle(data.id, (call) => call.resolve(data.response));
+            }
             break;
           case "crashed":
             this.#settle(data.id, (call) => call.reject(new LeashError(`the leash module crashed: ${data.error}`)));
@@ -123,7 +135,9 @@ export class LeashWorker {
             break;
         }
       };
-      worker.onerror = (event) => reject(new LeashError(`could not start the leash worker: ${event.message}`));
+      worker.onerror = (event) => {
+        if (worker === this.#worker) reject(new LeashError(`could not start the leash worker: ${event.message}`));
+      };
       worker.postMessage({
         type: "init",
         wasmURL: this.#options.wasmURL,
@@ -132,6 +146,8 @@ export class LeashWorker {
         snapshot: this.#entries.size > 0 || this.#dir !== null ? this.snapshot() : null,
       });
     });
+    // A failed start is reported to whoever awaits the promise, later maybe.
+    this.#ready.catch(() => {});
     return this.#ready;
   }
 
@@ -143,8 +159,16 @@ export class LeashWorker {
     }
     for (const entry of changes.upserts) this.#entries.set(entry.path, entry);
     this.#dir = changes.cwd;
-    this.#options.onChanges?.(changes);
+    this.#persist(changes);
+    try {
+      this.#options.onChanges?.(changes);
+    } catch (err) {
+      // The call these changes come from succeeded, whatever the callback does.
+      console.error("onChanges failed", err);
+    }
+  }
 
+  #persist(changes) {
     const store = this.#options.store;
     if (!store) return;
     this.#storeQueue = this.#storeQueue.then(async () => {
@@ -173,23 +197,48 @@ export class LeashWorker {
 
   // #restart replaces the worker and fails the calls it had not answered.
   #restart(error) {
+    this.#failPending(error);
+    this.#worker.terminate();
+    const replaced = this.#settleReady;
+    const ready = this.#spawn();
+    // No effect if the replaced worker had already started or failed.
+    replaced.resolve(ready);
+    return ready;
+  }
+
+  #failPending(error) {
     for (const call of this.#pending.values()) call.reject(error);
     this.#pending.clear();
-    this.#worker.terminate();
-    return this.#spawn();
+  }
+
+  // #current resolves once the worker in place has started. A worker can be
+  // replaced while this waits, hence the loop.
+  async #current() {
+    for (;;) {
+      if (this.#terminated) throw new LeashError("the leash worker was terminated");
+      const ready = this.#ready;
+      await ready;
+      if (ready === this.#ready) return;
+    }
   }
 
   // interrupt stops the running script, if any, and fails every pending call
   // with LeashInterrupted. It resolves once the shell is usable again.
   async interrupt() {
-    await this.#restart(new LeashInterrupted("interrupted"));
+    if (this.#terminated) throw new LeashError("the leash worker was terminated");
+    this.#restart(new LeashInterrupted("interrupted")).catch(() => {});
+    await this.#current();
   }
 
-  // terminate stops the worker for good.
+  // terminate stops the worker for good. Calls made afterwards fail.
   terminate() {
-    for (const call of this.#pending.values()) call.reject(new LeashInterrupted("terminated"));
-    this.#pending.clear();
+    if (this.#terminated) return;
+    this.#terminated = true;
+    this.#failPending(new LeashInterrupted("terminated"));
     this.#worker.terminate();
+    // Whoever waits for the worker to start learns that it will not.
+    this.#ready.catch(() => {});
+    this.#settleReady.reject(new LeashInterrupted("terminated"));
   }
 
   // snapshot returns the files as the last completed call left them:
@@ -211,7 +260,7 @@ export class LeashWorker {
   }
 
   async call(request) {
-    await this.#ready;
+    await this.#current();
     const id = this.#nextID++;
     const response = await new Promise((resolve, reject) => {
       this.#pending.set(id, { resolve, reject });

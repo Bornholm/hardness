@@ -47,15 +47,16 @@ self.onmessage = async ({ data }) => {
     return;
   }
 
-  let response;
+  let response, changes;
   try {
     response = leash.callRaw(data.request);
+    // The changes travel with the result: once a call has resolved, the page
+    // knows the files that call left behind.
+    changes = changesSince(response);
   } catch (err) {
     // A trap inside the module leaves it unusable: the page starts a new worker.
     self.postMessage({ type: "crashed", id: data.id, error: err.message });
     return;
   }
-  // The changes travel with the result: once a call has resolved, the page
-  // knows the files that call left behind.
-  self.postMessage({ type: "result", id: data.id, response, changes: changesSince(response) });
+  self.postMessage({ type: "result", id: data.id, response, changes });
 };

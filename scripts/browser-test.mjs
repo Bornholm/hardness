@@ -244,7 +244,8 @@ try {
      await leash.exec("echo nothing changes");
      return seen.slice(1).map((c) => [c.cwd, c.removed, c.upserts.map((e) => e.path)]);`,
     equal([
-      ["/home/user", ["/home/user/big.txt"], ["/home/user/small.txt"]],
+      // The directory is there for its date, which the removal changed.
+      ["/home/user", ["/home/user/big.txt"], ["/home/user", "/home/user/small.txt"]],
       ["/tmp", [], []],
     ]),
   );
@@ -354,6 +355,67 @@ try {
     "fails to start when the server of remote commands is missing",
     `return LeashWorker.start({ remoteCommands: "/nowhere" }).then(() => "started", (err) => err.message);`,
     (value) => (/could not list the remote commands/.test(value) ? null : `got ${JSON.stringify(value)}`),
+  );
+
+  const within = (ms, promise) => 'Promise.race([' + promise + ', sleep(' + ms + ').then(() => "still waiting")])';
+
+  await test(
+    "resolves every interrupt when two overlap",
+    `const leash = await LeashWorker.start();
+     await leash.exec("echo kept > f");
+     leash.exec("while true; do :; done").catch(() => {});
+     await sleep(100);
+     const both = Promise.all([leash.interrupt(), leash.interrupt()]).then(() => "resolved");
+     const outcome = await ${within(5000, "both")};
+     return [outcome, (await leash.exec("cat f")).stdout];`,
+    equal(["resolved", "kept\n"]),
+  );
+
+  await test(
+    "fails the calls made after terminate, and those waiting for the start",
+    `const leash = await LeashWorker.start();
+     leash.terminate();
+     const name = (promise) => promise.then(() => "resolved", (err) => err.constructor.name);
+     const after = await ${within(2000, 'name(leash.exec("echo x"))')};
+     const interrupt = await ${within(2000, "name(leash.interrupt())")};
+     const starting = await LeashWorker.start();
+     starting.exec("while true; do :; done").catch(() => {});
+     starting.interrupt().catch(() => {});
+     const waiting = name(starting.exec("echo x"));
+     starting.terminate();
+     return [after, interrupt, await ${within(2000, "waiting")}];`,
+    equal(["LeashError", "LeashError", "LeashInterrupted"]),
+  );
+
+  await test(
+    "settles a call and saves its changes when onChanges throws",
+    `const store = new MemoryStore();
+     const leash = await LeashWorker.start({ store, onChanges: () => { throw new Error("bad callback"); } });
+     const outcome = await ${within(2000, 'leash.exec("echo x > f").then((r) => r.exit_code)')};
+     await leash.flush();
+     return [outcome, (await store.load()).entries.some((entry) => entry.path === "/home/user/f")];`,
+    equal([0, true]),
+  );
+
+  await test(
+    "restarts when the working directory was removed",
+    `const leash = await LeashWorker.start();
+     await leash.exec("echo kept > f; mkdir gone && cd gone && rm -r ../gone");
+     const outcome = await ${within(5000, 'leash.interrupt().then(() => "restarted", (err) => err.message)')};
+     return [outcome, (await leash.exec("pwd; cat f")).stdout];`,
+    equal(["restarted", "/home/user\nkept\n"]),
+  );
+
+  await test(
+    "leaves the store alone when the start fails",
+    `const store = new MemoryStore();
+     const first = await LeashWorker.start({ store });
+     await first.exec("echo precious > f");
+     await first.flush();
+     first.terminate();
+     const outcome = await LeashWorker.start({ store, remoteCommands: "/nowhere" }).then(() => "started", () => "failed");
+     return [outcome, (await store.load()).entries.some((entry) => entry.path === "/home/user/f")];`,
+    equal(["failed", true]),
   );
 
   ws.close();

@@ -1,5 +1,7 @@
 WASM := web/leash.wasm
 ADDR ?= 127.0.0.1:8787
+# Host names the demo is reached by, besides localhost: HOSTS=my-tunnel.example
+HOSTS ?=
 
 .PHONY: build test test-browser demo clean
 
@@ -17,9 +19,10 @@ test: build
 test-browser: build
 	node scripts/browser-test.mjs
 
-# Serve the demo. Needs a .env file, see .env.dist. Change the port with ADDR=host:port.
+# Serve the demo. Needs a .env file, see .env.dist. Change the port with
+# ADDR=host:port. Behind a tunnel or a proxy, name its host with HOSTS=.
 demo: build
-	cd demo && go run . -addr $(ADDR) -web ../web -env-file ../.env
+	cd demo && go run . -addr $(ADDR) -hosts "$(HOSTS)" -web ../web -env-file ../.env
 
 clean:
 	rm -f $(WASM)

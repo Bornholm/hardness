@@ -183,7 +183,8 @@ func (s *Shell) Chdir(ctx context.Context, dir string) error {
 	return nil
 }
 
-// Register adds or replaces a command.
+// Register adds or replaces a command. A command named like a builtin of the
+// interpreter never runs: check with IsBuiltin first.
 func (s *Shell) Register(name string, cmd Command) {
 	s.commands[name] = cmd
 	delete(s.descriptions, name)
@@ -230,8 +231,8 @@ func (s *Shell) Run(ctx context.Context, script string) Result {
 		fmt.Fprintf(stderr, "syntax error: %v\n", err)
 		return s.finish(res, stdout, stderr, 2)
 	}
-	if bg := findBackground(file); bg {
-		fmt.Fprintln(stderr, "leash: background jobs (&) are not supported")
+	if reason := unsupported(file); reason != "" {
+		fmt.Fprintf(stderr, "leash: %s\n", reason)
 		return s.finish(res, stdout, stderr, 2)
 	}
 
@@ -245,8 +246,6 @@ func (s *Shell) Run(ctx context.Context, script string) Result {
 		switch {
 		case errors.Is(err, context.DeadlineExceeded):
 			res.TimedOut = true
-			code = 124
-			fmt.Fprintf(stderr, "leash: timed out after %s\n", s.opts.Timeout)
 		case errors.As(err, &status):
 			code = int(status)
 		default:
@@ -257,9 +256,14 @@ func (s *Shell) Run(ctx context.Context, script string) Result {
 	s.mu.Lock()
 	writeErr, scriptTimedOut := s.writeErr, s.scriptTimedOut
 	s.mu.Unlock()
-	// A script run with sh ends with a plain exit code when the time is up.
-	if scriptTimedOut && !res.TimedOut {
+	// The interpreter only reports the deadline when it notices it itself.
+	// A command that stopped early because of it, or a script run with sh,
+	// ends with a plain exit code, and what it printed so far is not the
+	// output of a script that ran to its end.
+	if scriptTimedOut || errors.Is(ctx.Err(), context.DeadlineExceeded) {
 		res.TimedOut = true
+	}
+	if res.TimedOut {
 		code = 124
 		fmt.Fprintf(stderr, "leash: timed out after %s\n", s.opts.Timeout)
 	}
@@ -285,16 +289,27 @@ func (s *Shell) finish(res Result, stdout, stderr *capWriter, code int) Result {
 	return res
 }
 
-func findBackground(file *syntax.File) bool {
-	found := false
+// unsupported names the first construct of a script that this shell cannot
+// run, or returns "". Refusing before running beats failing halfway.
+func unsupported(file *syntax.File) string {
+	reason := ""
 	syntax.Walk(file, func(n syntax.Node) bool {
-		if stmt, ok := n.(*syntax.Stmt); ok && (stmt.Background || stmt.Coprocess) {
-			found = true
+		switch n := n.(type) {
+		case *syntax.Stmt:
+			if n.Background || n.Coprocess {
+				reason = "background jobs (&) are not supported"
+			}
+		case *syntax.ProcSubst:
+			reason = "process substitution, <(...) and >(...), is not supported"
 		}
-		return !found
+		return reason == ""
 	})
-	return found
+	return reason
 }
+
+// IsBuiltin tells whether name is a builtin of the interpreter, such as echo
+// or cd. A builtin runs before any registered command of the same name.
+func IsBuiltin(name string) bool { return interp.IsBuiltin(name) }
 
 func (s *Shell) execMiddleware(next interp.ExecHandlerFunc) interp.ExecHandlerFunc {
 	return func(ctx context.Context, args []string) error {
@@ -323,8 +338,8 @@ func (s *Shell) execMiddleware(next interp.ExecHandlerFunc) interp.ExecHandlerFu
 			}
 			record.ExitCode = cmd(ctx, &Call{
 				Args:   args,
-				Stdin:  stdin,
-				Stdout: hc.Stdout,
+				Stdin:  ctxReader{ctx: ctx, r: stdin},
+				Stdout: ctxWriter{ctx: ctx, w: hc.Stdout},
 				Stderr: hc.Stderr,
 				Dir:    hc.Dir,
 				FS:     s.fs,
@@ -415,6 +430,32 @@ func (w *capWriter) Write(p []byte) (int, error) {
 }
 
 func (w *capWriter) String() string { return w.buf.String() }
+
+// ctxReader and ctxWriter fail once the context is done, so that a command
+// in the middle of a long read or write ends with the script.
+type ctxReader struct {
+	ctx context.Context
+	r   io.Reader
+}
+
+func (r ctxReader) Read(p []byte) (int, error) {
+	if err := r.ctx.Err(); err != nil {
+		return 0, err
+	}
+	return r.r.Read(p)
+}
+
+type ctxWriter struct {
+	ctx context.Context
+	w   io.Writer
+}
+
+func (w ctxWriter) Write(p []byte) (int, error) {
+	if err := w.ctx.Err(); err != nil {
+		return 0, err
+	}
+	return w.w.Write(p)
+}
 
 // deadlineCtx reports a deadline by comparing clocks on each Err call. A
 // single-threaded WebAssembly guest cannot rely on a timer goroutine to fire

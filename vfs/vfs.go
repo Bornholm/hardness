@@ -110,7 +110,16 @@ func Touch(fsys FileSystem, p string) error {
 	if err := f.Close(); err != nil {
 		return err
 	}
-	return fsys.Chtimes(p, time.Now())
+	now := time.Now()
+	if clock, ok := fsys.(Clock); ok {
+		now = clock.Now()
+	}
+	return fsys.Chtimes(p, now)
+}
+
+// Clock is implemented by a filesystem that has its own idea of the time.
+type Clock interface {
+	Now() time.Time
 }
 
 // MkdirAll creates p and any missing parent.

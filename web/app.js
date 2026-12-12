@@ -133,10 +133,14 @@ function onChanges(changes) {
 async function moveLegacyFiles() {
   const saved = localStorage.getItem(LEGACY_KEY);
   if (saved === null) return;
+  // Without a store there is nowhere to move them: they wait for one.
+  if (!store) return;
   try {
-    if (store && (await store.load()) === null) await store.apply(snapshotToChanges(JSON.parse(saved)));
+    if ((await store.load()) === null) await store.apply(snapshotToChanges(JSON.parse(saved)));
   } catch (err) {
+    // They stay where they are, for the next attempt.
     console.warn("could not move the files of the previous version", err);
+    return;
   }
   localStorage.removeItem(LEGACY_KEY);
 }
@@ -190,7 +194,8 @@ $("download-file").addEventListener("click", async () => {
 
 $("reset").addEventListener("click", async () => {
   if (!confirm("Delete every file of the sandbox?")) return;
-  leash.terminate();
+  // After a failed start there is no worker, and reset is the way out.
+  leash?.terminate();
   await store?.clear();
   location.reload();
 });
@@ -394,18 +399,10 @@ try {
   await moveLegacyFiles();
   // The server adds its own commands to the shell, fetch for instance.
   const options = { store, onChanges, onStoreError, remoteCommands: "/api/commands" };
-  let restored = true;
-  try {
-    leash = await LeashWorker.start(options);
-  } catch (err) {
-    if (!store) throw err;
-    // The saved files could not be loaded: start empty rather than not at all.
-    console.error("could not load the saved files", err);
-    await store.clear();
-    leash = await LeashWorker.start(options);
-    restored = false;
-  }
-  if (!restored || leash.snapshot().entries.every((entry) => !entry.path.startsWith(HOME + "/"))) {
+  // A failed start leaves the saved files alone: the cause may be a server
+  // that does not answer, and they are still good. Only reset deletes them.
+  leash = await LeashWorker.start(options);
+  if (leash.snapshot().entries.every((entry) => !entry.path.startsWith(HOME + "/"))) {
     await leash.writeFile(
       `${HOME}/README.md`,
       "# Sandbox\n\nThese files live in this browser: they are saved after each change\nand come back when the page is reopened.\nThe model and the shell on the right see the same ones.\n",
@@ -417,6 +414,7 @@ try {
   $("status").textContent = "sandbox ready";
 } catch (err) {
   showFatal(err);
+  if (store) $("status").textContent += ". The saved files were kept: reload to try again.";
   $("chat-send").disabled = true;
 }
 

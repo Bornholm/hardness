@@ -45,33 +45,41 @@ func eachInput(c *shell.Call, names []string, fn func(name string, r io.Reader) 
 	}
 	code := 0
 	for _, name := range names {
-		var r io.Reader
-		if name == "-" {
-			r = c.Stdin
-		} else {
-			f, err := c.FS.OpenFile(c.Path(name), os.O_RDONLY, 0)
-			if err != nil {
-				c.Errorf("%s: %s", name, errText(err))
-				code = 1
-				continue
-			}
-			if info, _ := f.Stat(); info.IsDir() {
-				c.Errorf("%s: Is a directory", name)
-				code = 1
-				continue
-			}
-			r = f
-		}
-		if err := fn(name, r); err != nil {
-			// A closed pipe downstream ends the command quietly.
-			if errors.Is(err, io.ErrClosedPipe) {
-				return code
-			}
+		err := withInput(c, name, func(r io.Reader) error { return fn(name, r) })
+		switch {
+		case err == nil:
+		case errors.Is(err, errStop), errors.Is(err, io.ErrClosedPipe):
+			// The command has what it wanted, or nobody reads its output.
+			return code
+		default:
 			c.Errorf("%s: %s", name, errText(err))
 			code = 1
 		}
 	}
 	return code
+}
+
+// errStop is returned by an eachInput callback to end the command quietly.
+var errStop = errors.New("stop")
+
+// withInput opens one input of eachInput, and closes it after fn.
+func withInput(c *shell.Call, name string, fn func(r io.Reader) error) error {
+	if name == "-" {
+		return fn(c.Stdin)
+	}
+	f, err := c.FS.OpenFile(c.Path(name), os.O_RDONLY, 0)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil {
+		return err
+	}
+	if info.IsDir() {
+		return vfs.ErrIsDir
+	}
+	return fn(f)
 }
 
 func cat(ctx context.Context, c *shell.Call) int {
@@ -374,6 +382,19 @@ func destination(c *shell.Call, src, dst string) string {
 	return dst
 }
 
+// validTarget refuses to copy or move several sources onto one file: each
+// would overwrite the one before.
+func validTarget(c *shell.Call, sources []string, dst string) bool {
+	if len(sources) < 2 {
+		return true
+	}
+	if info, err := c.FS.Stat(dst); err == nil && info.IsDir() {
+		return true
+	}
+	c.Errorf("target '%s' is not a directory", c.Args[len(c.Args)-1])
+	return false
+}
+
 func copyTree(fsys vfs.FileSystem, src, dst string) error {
 	info, err := fsys.Stat(src)
 	if err != nil {
@@ -408,6 +429,9 @@ func cp(ctx context.Context, c *shell.Call) int {
 		return 2
 	}
 	sources, dst := f.rest[:len(f.rest)-1], c.Path(f.rest[len(f.rest)-1])
+	if !validTarget(c, sources, dst) {
+		return 1
+	}
 	code := 0
 	for _, name := range sources {
 		src := c.Path(name)
@@ -443,6 +467,9 @@ func mv(ctx context.Context, c *shell.Call) int {
 		return 2
 	}
 	sources, dst := f.rest[:len(f.rest)-1], c.Path(f.rest[len(f.rest)-1])
+	if !validTarget(c, sources, dst) {
+		return 1
+	}
 	code := 0
 	for _, name := range sources {
 		src := c.Path(name)

@@ -38,6 +38,10 @@ make test-browser   # the Web Worker mode, in a headless Chromium
 make demo    # http://127.0.0.1:8787, or ADDR=127.0.0.1:9000 make demo
 ```
 
+The API of the demo only answers pages it served itself, on `localhost` or a
+loopback address. Behind a tunnel or a proxy, name the host the browser uses:
+`HOSTS=my-tunnel.example make demo`.
+
 The demo reads the model provider from `.env`; copy `.env.dist` and fill it.
 It expects `../genai` next to this repository. Without a provider the page
 still works, minus the chat.
@@ -193,9 +197,16 @@ can be followed by a store.
 
 - Unknown commands exit with 127, commands refused by `Options.Allow` with 126.
   Both are listed as `blocked` in `Result.Commands`.
-- A script is stopped after `Options.Timeout` (10 s by default, exit code 124).
+- A script is stopped after `Options.Timeout` (10 s by default). The result
+  then has exit code 124 and `timed_out` set, whatever the script printed
+  before: a pipeline cut short never passes for one that ran to its end.
 - Output is cut at `Options.MaxOutput` per stream, the filesystem at its quota.
-- Background jobs (`&`) are refused.
+- `sort` holds its input in memory, up to 64 MiB, and prints nothing beyond
+  that. The other commands read their input as a stream.
+- Background jobs (`&`) and process substitution (`<(...)`) are refused before
+  the script starts.
+- A host command cannot take the name of a command of the shell or of a
+  builtin of the interpreter, such as `echo`.
 
 ## Known limits
 

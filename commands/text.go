@@ -3,6 +3,7 @@ package commands
 import (
 	"bufio"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"path"
@@ -10,6 +11,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/bornholm/leash2/shell"
 	"github.com/bornholm/leash2/vfs"
@@ -17,11 +19,18 @@ import (
 
 // eachLine calls fn for every line of r, without its line terminator.
 func eachLine(r io.Reader, fn func(line string) error) error {
+	return eachRawLine(r, func(line, end string) error { return fn(line) })
+}
+
+// eachRawLine calls fn for every line of r, with its terminator apart: "\n",
+// or "" for a last line that has none.
+func eachRawLine(r io.Reader, fn func(line, end string) error) error {
 	br := bufio.NewReader(r)
 	for {
-		line, err := br.ReadString('\n')
-		if len(line) > 0 {
-			if ferr := fn(strings.TrimSuffix(line, "\n")); ferr != nil {
+		raw, err := br.ReadString('\n')
+		if len(raw) > 0 {
+			line := strings.TrimSuffix(raw, "\n")
+			if ferr := fn(line, raw[len(line):]); ferr != nil {
 				return ferr
 			}
 		}
@@ -34,10 +43,24 @@ func eachLine(r io.Reader, fn func(line string) error) error {
 	}
 }
 
+// MaxSortBytes bounds the memory sort gives to its input. The quota of the
+// filesystem bounds files, but a pipe can carry more than any file.
+const MaxSortBytes = 64 << 20
+
+// lineOverhead is what a line costs besides its bytes: its string header and
+// what the allocator rounds up. Measured at about 70 bytes for short lines in
+// the WebAssembly build.
+const lineOverhead = 64
+
+// readLines reads every line of the inputs in memory, up to MaxSortBytes.
 func readLines(c *shell.Call, names []string) ([]string, int) {
 	var lines []string
+	size := 0
 	code := eachInput(c, names, func(name string, r io.Reader) error {
 		return eachLine(r, func(line string) error {
+			if size += len(line) + lineOverhead; size > MaxSortBytes {
+				return fmt.Errorf("the input needs more than %d MiB of memory", MaxSortBytes>>20)
+			}
 			lines = append(lines, line)
 			return nil
 		})
@@ -66,8 +89,6 @@ func lineCount(c *shell.Call) (n int, rest []string, ok bool) {
 	}
 	return n, f.rest, true
 }
-
-var errStop = fmt.Errorf("stop")
 
 func head(ctx context.Context, c *shell.Call) int {
 	n, names, ok := lineCount(c)
@@ -145,19 +166,49 @@ func wc(ctx context.Context, c *shell.Call) int {
 	}
 	var totalLines, totalWords, totalBytes int
 	code := eachInput(c, f.rest, func(name string, r io.Reader) error {
-		data, err := io.ReadAll(r)
+		lines, words, size, err := count(r)
 		if err != nil {
 			return err
 		}
-		lines, words := strings.Count(string(data), "\n"), len(strings.Fields(string(data)))
-		totalLines, totalWords, totalBytes = totalLines+lines, totalWords+words, totalBytes+len(data)
-		print(lines, words, len(data), name)
+		totalLines, totalWords, totalBytes = totalLines+lines, totalWords+words, totalBytes+size
+		print(lines, words, size, name)
 		return nil
 	})
 	if len(f.rest) > 1 {
 		print(totalLines, totalWords, totalBytes, "total")
 	}
 	return code
+}
+
+// count returns the number of lines, words and bytes of r, without holding
+// more than one block of it.
+func count(r io.Reader) (lines, words, size int, err error) {
+	buf := make([]byte, 32<<10)
+	inWord := false
+	for {
+		n, rerr := r.Read(buf)
+		size += n
+		for _, b := range buf[:n] {
+			switch b {
+			case '\n':
+				lines++
+				inWord = false
+			case ' ', '\t', '\r', '\v', '\f':
+				inWord = false
+			default:
+				if !inWord {
+					words++
+				}
+				inWord = true
+			}
+		}
+		if rerr == io.EOF {
+			return lines, words, size, nil
+		}
+		if rerr != nil {
+			return lines, words, size, rerr
+		}
+	}
 }
 
 // grep supports -i -v -n -c -l -r -q -F -E and -e PATTERN. Patterns use Go
@@ -206,7 +257,7 @@ func grep(ctx context.Context, c *shell.Call) int {
 			count++
 			matched = true
 			if f.has('q') || f.has('l') {
-				return errStop
+				return errNextFile
 			}
 			if f.has('c') {
 				return nil
@@ -221,11 +272,15 @@ func grep(ctx context.Context, c *shell.Call) int {
 			_, err := fmt.Fprintln(c.Stdout, prefix+line)
 			return err
 		})
-		if err != nil && err != errStop {
+		if err != nil && err != errNextFile {
 			return err
 		}
 		switch {
 		case f.has('q'):
+			// One match answers the question: the other files are not read.
+			if count > 0 {
+				return errStop
+			}
 		case f.has('l'):
 			if count > 0 {
 				fmt.Fprintln(c.Stdout, name)
@@ -238,14 +293,19 @@ func grep(ctx context.Context, c *shell.Call) int {
 		}
 		return nil
 	})
-	if code != 0 {
+	switch {
+	case matched && f.has('q'):
+		return 0
+	case code != 0:
 		return 2
-	}
-	if !matched {
+	case !matched:
 		return 1
 	}
 	return 0
 }
+
+// errNextFile ends the reading of one input of grep.
+var errNextFile = errors.New("next file")
 
 // expandDirs replaces each directory with the files below it.
 func expandDirs(c *shell.Call, names []string) []string {
@@ -275,6 +335,10 @@ func sortCmd(ctx context.Context, c *shell.Call) int {
 		return 2
 	}
 	lines, code := readLines(c, f.rest)
+	if code != 0 {
+		// A sorted part of the input would pass for the whole.
+		return 2
+	}
 	number := func(s string) float64 {
 		v, _ := strconv.ParseFloat(strings.TrimSpace(s), 64)
 		return v
@@ -304,21 +368,31 @@ func uniq(ctx context.Context, c *shell.Call) int {
 		c.Errorf("%v", err)
 		return 2
 	}
-	lines, code := readLines(c, f.rest)
-	for i := 0; i < len(lines); {
-		j := i
-		for j < len(lines) && lines[j] == lines[i] {
-			j++
-		}
+	// Only the current run of equal lines is kept in memory.
+	current, n := "", 0
+	flush := func() error {
+		var err error
 		switch {
-		case f.has('d') && j-i < 2:
+		case n == 0, f.has('d') && n < 2:
 		case f.has('c'):
-			fmt.Fprintf(c.Stdout, "%7d %s\n", j-i, lines[i])
+			_, err = fmt.Fprintf(c.Stdout, "%7d %s\n", n, current)
 		default:
-			fmt.Fprintln(c.Stdout, lines[i])
+			_, err = fmt.Fprintln(c.Stdout, current)
 		}
-		i = j
+		return err
 	}
+	code := eachInput(c, f.rest, func(name string, r io.Reader) error {
+		return eachLine(r, func(line string) error {
+			if n > 0 && line == current {
+				n++
+				return nil
+			}
+			err := flush()
+			current, n = line, 1
+			return err
+		})
+	})
+	flush()
 	return code
 }
 
@@ -422,18 +496,31 @@ func tr(ctx context.Context, c *shell.Call) int {
 			mapping[r] = -1
 		}
 	}
-	data, err := io.ReadAll(c.Stdin)
-	if err != nil {
-		c.Errorf("%v", err)
-		return 1
-	}
-	io.WriteString(c.Stdout, strings.Map(func(r rune) rune {
-		if to, ok := mapping[r]; ok {
-			return to
+	in, out := bufio.NewReader(c.Stdin), bufio.NewWriter(c.Stdout)
+	defer out.Flush()
+	for {
+		r, size, err := in.ReadRune()
+		if err == io.EOF {
+			return 0
 		}
-		return r
-	}, string(data)))
-	return 0
+		if err != nil {
+			c.Errorf("%v", err)
+			return 1
+		}
+		if r == utf8.RuneError && size == 1 {
+			// Not UTF-8: the byte goes through as it is.
+			in.UnreadRune()
+			b, _ := in.ReadByte()
+			err = out.WriteByte(b)
+		} else if to, ok := mapping[r]; !ok {
+			_, err = out.WriteRune(r)
+		} else if to >= 0 {
+			_, err = out.WriteRune(to)
+		}
+		if err != nil {
+			return 0
+		}
+	}
 }
 
 // sed supports the substitution command only: sed [-i] [-E] [-n] 's/RE/REPL/[gp]'.
@@ -498,8 +585,9 @@ func sed(ctx context.Context, c *shell.Call) int {
 		c.Errorf("usage: sed [-i] [-n] 's/RE/REPL/[g]' [FILE...]")
 		return 1
 	}
+	// A last line without a newline stays without one.
 	apply := func(r io.Reader, w io.Writer) error {
-		return eachLine(r, func(line string) error {
+		return eachRawLine(r, func(line, end string) error {
 			printed := false
 			for _, sub := range subs {
 				changed := false
@@ -517,7 +605,7 @@ func sed(ctx context.Context, c *shell.Call) int {
 			if quiet && !printed {
 				return nil
 			}
-			_, err := fmt.Fprintln(w, line)
+			_, err := io.WriteString(w, line+end)
 			return err
 		})
 	}
@@ -534,7 +622,11 @@ func sed(ctx context.Context, c *shell.Call) int {
 			continue
 		}
 		var out strings.Builder
-		apply(strings.NewReader(string(data)), &out)
+		if err := apply(strings.NewReader(string(data)), &out); err != nil {
+			c.Errorf("can't edit %s: %s", name, errText(err))
+			code = 1
+			continue
+		}
 		if err := vfs.WriteFile(c.FS, p, []byte(out.String()), 0o644); err != nil {
 			c.Errorf("can't write %s: %s", name, errText(err))
 			code = 1

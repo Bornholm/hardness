@@ -175,8 +175,53 @@ func TestChangesKeepACopyInSync(t *testing.T) {
 	}
 	call(t, s, api.Request{Op: "exec", Script: `echo small > y/new.txt`})
 	set := sync()
-	if len(set.Upserts) != 1 || set.Upserts[0].Path != "/home/user/y/new.txt" || len(set.Removed) != 0 {
-		t.Fatalf("one write should yield one upsert: %+v", set)
+	// The directory comes too: creating a file in it changed its date.
+	var paths []string
+	for _, entry := range set.Upserts {
+		paths = append(paths, entry.Path)
+	}
+	if want := []string{"/home/user/y", "/home/user/y/new.txt"}; !reflect.DeepEqual(paths, want) || len(set.Removed) != 0 {
+		t.Fatalf("one new file yielded %v, removed %v, want %v", paths, set.Removed, want)
+	}
+}
+
+func TestRestoreWithoutItsWorkingDirectory(t *testing.T) {
+	first := newSession(t)
+	call(t, first, api.Request{Op: "exec", Script: `echo kept > f; mkdir gone && cd gone && rm -r ../gone`})
+	snap := call(t, first, api.Request{Op: "snapshot"})
+	if snap.Snapshot.Dir != "/home/user/gone" {
+		t.Fatalf("cwd=%q, the test needs a snapshot of a removed directory", snap.Snapshot.Dir)
+	}
+
+	second := newSession(t)
+	if res := call(t, second, api.Request{Op: "restore", Snapshot: snap.Snapshot}); !res.OK {
+		t.Fatalf("restore failed: %s", res.Error)
+	}
+	res := call(t, second, api.Request{Op: "exec", Script: `pwd; cat f`})
+	if want := "/home/user\nkept\n"; res.Result.Stdout != want {
+		t.Fatalf("stdout=%q stderr=%q, want %q", res.Result.Stdout, res.Result.Stderr, want)
+	}
+}
+
+func TestHostCommandNames(t *testing.T) {
+	s, err := api.NewSession(api.Options{Host: func(context.Context, hostcmd.Call) hostcmd.Result {
+		return hostcmd.Result{Stdout: []byte("from the host\n")}
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	refused := map[string][]hostcmd.Info{
+		"a builtin of the interpreter": {{Name: "echo"}},
+		"a command of the shell":       {{Name: "cat"}},
+		"the same name twice":          {{Name: "one"}, {Name: "one"}},
+	}
+	for name, infos := range refused {
+		if res := call(t, s, api.Request{Op: "register_commands", Commands: infos}); res.OK {
+			t.Errorf("%s was accepted", name)
+		}
+	}
+	if res := call(t, s, api.Request{Op: "exec", Script: `echo hi; one`}); res.Result.Stdout != "hi\n" || res.Result.ExitCode != 127 {
+		t.Fatalf("a refused request left something behind: %+v", res.Result)
 	}
 }
 

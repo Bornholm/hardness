@@ -39,8 +39,8 @@ func (s *Shell) runScript(ctx context.Context, c *Call, name string, src io.Read
 		fmt.Fprintf(c.Stderr, "%s: syntax error: %v\n", name, err)
 		return 2
 	}
-	if findBackground(file) {
-		fmt.Fprintf(c.Stderr, "leash: %s: background jobs (&) are not supported\n", name)
+	if reason := unsupported(file); reason != "" {
+		fmt.Fprintf(c.Stderr, "leash: %s: %s\n", name, reason)
 		return 2
 	}
 
@@ -114,11 +114,11 @@ func (s *Shell) sh(ctx context.Context, c *Call) int {
 			return 2
 		}
 		// What follows the script is $0, then the positional parameters.
-		rest := args[1:]
+		name, rest := c.Args[0], args[1:]
 		if len(rest) > 0 {
-			rest = rest[1:]
+			name, rest = rest[0], rest[1:]
 		}
-		return s.runScript(ctx, c, c.Args[0], strings.NewReader(args[0]), options, rest)
+		return s.runScript(ctx, c, name, strings.NewReader(args[0]), options, rest)
 	case len(args) == 0:
 		return s.runScript(ctx, c, c.Args[0], c.Stdin, options, nil)
 	}
