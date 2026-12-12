@@ -168,6 +168,9 @@ func New(opts Options) (*Shell, error) {
 // FS returns the filesystem the shell works on.
 func (s *Shell) FS() vfs.FileSystem { return s.fs }
 
+// Home returns the home directory of the shell.
+func (s *Shell) Home() string { return s.opts.Home }
+
 // Dir returns the current working directory.
 func (s *Shell) Dir() string { return s.runner.Dir }
 

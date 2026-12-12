@@ -33,7 +33,8 @@ type Request struct {
 	Content string `json:"content,omitempty"`
 	// Recursive lets remove delete a non-empty directory.
 	Recursive bool `json:"recursive,omitempty"`
-	// Snapshot is the state a restore request brings back.
+	// Snapshot is the state a restore request brings back, in place of
+	// the files of the session.
 	Snapshot *Snapshot `json:"snapshot,omitempty"`
 	// Since is the generation a changes request starts after: the one of
 	// the last ChangeSet or Snapshot the host has dealt with, or 0 for
@@ -442,13 +443,52 @@ func (s *Session) changes(since uint64) (*ChangeSet, error) {
 	return set, nil
 }
 
-// restore writes the entries of a snapshot over the current filesystem and
-// moves the shell to the working directory of the snapshot. It is meant for
-// a session that was just created.
+// restore replaces the filesystem with the content of a snapshot: what the
+// snapshot does not hold is removed. The shell moves to the working directory
+// of the snapshot, or to its home when that directory is not in the snapshot.
+// Shell variables and functions are left as they are.
+//
+// When the snapshot cannot be applied, because it exceeds the quota or holds
+// a file where another entry needs a directory, the filesystem comes back as
+// it was and the error is returned.
 func (s *Session) restore(ctx context.Context, snapshot *Snapshot) error {
+	previous, err := s.snapshot()
+	if err != nil {
+		return fmt.Errorf("restore: %w", err)
+	}
+	if err := s.replace(snapshot); err != nil {
+		if rerr := s.replace(previous); rerr != nil {
+			return fmt.Errorf("restore: %w, and the files could not be brought back: %v", err, rerr)
+		}
+		return fmt.Errorf("restore: %w", err)
+	}
+	// A shell can remove the directory it is in, so a snapshot can name one
+	// that it does not hold.
+	dir := s.sh.Home()
+	if info, err := s.sh.FS().Stat(vfs.Clean(snapshot.Dir)); snapshot.Dir != "" && err == nil && info.IsDir() {
+		dir = snapshot.Dir
+	}
+	return s.sh.Chdir(ctx, dir)
+}
+
+// replace empties the filesystem and writes the entries of a snapshot. The
+// home directory and /tmp exist afterwards, as in a new session.
+func (s *Session) replace(snapshot *Snapshot) error {
 	fsys := s.sh.FS()
+	existing, err := fsys.ReadDir("/")
+	if err != nil {
+		return err
+	}
+	for _, entry := range existing {
+		if err := vfs.RemoveAll(fsys, "/"+entry.Name()); err != nil {
+			return err
+		}
+	}
 	for _, entry := range snapshot.Entries {
 		p := vfs.Clean(entry.Path)
+		if p == "/" {
+			continue
+		}
 		if entry.IsDir {
 			if err := vfs.MkdirAll(fsys, p, 0o755); err != nil {
 				return err
@@ -462,10 +502,20 @@ func (s *Session) restore(ctx context.Context, snapshot *Snapshot) error {
 			return err
 		}
 	}
-	// Times go last: writing into a directory changes its own.
+	if err := vfs.MkdirAll(fsys, s.sh.Home(), 0o755); err != nil {
+		return err
+	}
+	if err := vfs.MkdirAll(fsys, "/tmp", 0o777); err != nil {
+		return err
+	}
+	// Modes and times go last: writing into a directory changes its time.
 	for _, entry := range snapshot.Entries {
+		p := vfs.Clean(entry.Path)
+		if p == "/" {
+			continue
+		}
 		if entry.Mode != 0 {
-			if err := fsys.Chmod(vfs.Clean(entry.Path), fs.FileMode(entry.Mode)); err != nil {
+			if err := fsys.Chmod(p, fs.FileMode(entry.Mode)); err != nil {
 				return err
 			}
 		}
@@ -473,16 +523,11 @@ func (s *Session) restore(ctx context.Context, snapshot *Snapshot) error {
 		if err != nil {
 			continue
 		}
-		if err := fsys.Chtimes(vfs.Clean(entry.Path), mtime); err != nil {
+		if err := fsys.Chtimes(p, mtime); err != nil {
 			return err
 		}
 	}
-	// The working directory of a snapshot may be gone: a shell can remove the
-	// directory it is in. The shell then stays where it is.
-	if info, err := fsys.Stat(vfs.Clean(snapshot.Dir)); snapshot.Dir == "" || err != nil || !info.IsDir() {
-		return nil
-	}
-	return s.sh.Chdir(ctx, snapshot.Dir)
+	return nil
 }
 
 func dirOf(p string) string {

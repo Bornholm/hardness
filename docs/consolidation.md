@@ -110,8 +110,12 @@ Chaque correction a un test de régression, sauf mention contraire.
 - **Concurrence.** `shell.Shell` et `api.Session` ne sont pas sûrs en usage
   concurrent et ne le disent pas. Sérialiser dans `Session.Handle` et
   documenter `Shell`.
-- **Sémantique de `restore`.** Il fusionne avec l'existant au lieu de
-  remplacer. Choisir, puis refuser ou vider.
+- **Sémantique de `restore`** (fait). Il remplace le filesystem : ce que le
+  snapshot ne contient pas est retiré. Si le snapshot ne s'applique pas
+  (quota dépassé, fichier là où il faut un répertoire), les fichiers
+  reviennent à leur état d'avant et l'erreur est rendue. Le retour arrière
+  passe par une copie complète, donc il double la mémoire le temps de
+  l'opération. Les variables du shell ne sont pas touchées.
 - **Protocole.** Versionner les requêtes JSON et l'interface du module wasm.
   `hardness_call` doit refuser un pointeur ou une taille invalides au lieu de
   planter le module.
@@ -150,7 +154,9 @@ hors du navigateur et dépend de la politique.
   `leash` les limites sur le nombre de commandes et la profondeur, les motifs
   refusés, la confirmation, les limites de débit.
 - **Limites de ressources.** Mémoire des commandes, taille des entrées, nombre
-  de fichiers.
+  de fichiers. Mesurer aussi le pic de `restore` avec plusieurs sessions dans
+  un même processus : s'il gêne, valider le snapshot avant de l'appliquer
+  (quota, conflits de chemins) au lieu de copier les fichiers.
 - **Audit.** Les enregistrements de commandes existent mais ne sortent que dans
   le résultat d'un appel. Prévoir un journal exportable.
 - **Commandes distantes.** Authentification, limite de débit, et une règle

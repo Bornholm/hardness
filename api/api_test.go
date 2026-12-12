@@ -203,6 +203,54 @@ func TestRestoreWithoutItsWorkingDirectory(t *testing.T) {
 	}
 }
 
+func TestRestoreReplacesTheFiles(t *testing.T) {
+	s := newSession(t)
+	call(t, s, api.Request{Op: "exec", Script: `mkdir d && echo old > d/f && echo kept > kept`})
+	snap := call(t, s, api.Request{Op: "snapshot"})
+	synced := snap.Generation
+
+	call(t, s, api.Request{Op: "exec", Script: `echo new > d/f; echo late > late; rm kept; mkdir -p x/y; cd x/y`})
+	if res := call(t, s, api.Request{Op: "restore", Snapshot: snap.Snapshot}); !res.OK {
+		t.Fatalf("restore failed: %s", res.Error)
+	}
+	res := call(t, s, api.Request{Op: "exec", Script: `pwd; cat d/f kept; ls; [ -d /tmp ] && echo tmp`})
+	if want := "/home/user\nold\nkept\nd/\nkept\ntmp\n"; res.Result.Stdout != want {
+		t.Fatalf("stdout=%q stderr=%q, want %q", res.Result.Stdout, res.Result.Stderr, want)
+	}
+	// A copy kept in sync through changes sees the removals too.
+	changes := call(t, s, api.Request{Op: "changes", Since: synced}).Changes
+	removed := strings.Join(changes.Removed, " ")
+	for _, p := range []string{"/home/user/late", "/home/user/x"} {
+		if !strings.Contains(removed, p) {
+			t.Errorf("%s is not among the removed paths: %v", p, changes.Removed)
+		}
+	}
+}
+
+func TestFailedRestoreBringsTheFilesBack(t *testing.T) {
+	s, err := api.NewSession(api.Options{MaxBytes: 1024})
+	if err != nil {
+		t.Fatal(err)
+	}
+	call(t, s, api.Request{Op: "exec", Script: `mkdir work && cd work && echo precious > f && chmod 600 f`})
+	bad := map[string]*api.Snapshot{
+		"over the quota": {Entries: []api.SnapshotEntry{{Path: "/home/user/big", Data: bytes.Repeat([]byte("x"), 4096)}}},
+		"a file used as a directory": {Entries: []api.SnapshotEntry{
+			{Path: "/home/user/a", Data: []byte("file")},
+			{Path: "/home/user/a/b", Data: []byte("below a file")},
+		}},
+	}
+	for name, snapshot := range bad {
+		if res := call(t, s, api.Request{Op: "restore", Snapshot: snapshot}); res.OK {
+			t.Fatalf("%s: the restore succeeded", name)
+		}
+		res := call(t, s, api.Request{Op: "exec", Script: `pwd; cat f; ls -l f | cut -d' ' -f1; ls ..`})
+		if want := "/home/user/work\nprecious\n-rw-------\nwork/\n"; res.Result.Stdout != want {
+			t.Fatalf("%s: stdout=%q stderr=%q, want %q", name, res.Result.Stdout, res.Result.Stderr, want)
+		}
+	}
+}
+
 func TestHostCommandNames(t *testing.T) {
 	s, err := api.NewSession(api.Options{Host: func(context.Context, hostcmd.Call) hostcmd.Result {
 		return hostcmd.Result{Stdout: []byte("from the host\n")}
