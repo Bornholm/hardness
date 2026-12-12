@@ -18,10 +18,11 @@ Prises le 12 décembre 2026 :
    enregistrés sous les anciennes clés `leash2`. Les rapports de
    `docs/reviews/` gardent les anciens noms, ceux des commits relus.
 
-Encore ouvertes :
+3. **Licence.** MIT pour hardness. Le fork de mvdan/sh est sous BSD-3-Clause
+   et garde sa licence, que le paquet npm embarque avec le module wasm.
 
-3. **Licence.** Le dépôt n'a pas de fichier LICENSE. Le fork de mvdan/sh est
-   sous BSD-3-Clause et garde sa licence.
+Encore ouverte :
+
 4. **Démo.** Elle dépend de `../../genai` par un `replace` local, donc elle ne
    se construit pas sur un clone seul. Soit une version publiée de genai, soit
    la démo sort du dépôt.
@@ -129,12 +130,12 @@ Chaque correction a un test de régression, sauf mention contraire.
   le tampon.
 - **API JavaScript** (fait, sauf la publication). `package.json` liste les
   exports, chacun avec ses déclarations TypeScript écrites à la main.
-  `make check-types` compile un fichier d'usage contre elles. Le paquet reste
-  `private` tant que la licence n'est pas choisie.
+  `make check-types` compile un fichier d'usage contre elles. Le paquet n'est
+  pas publié.
 - **API Go** (revue faite, version non étiquetée). Le fork de mvdan/sh est
   maintenant dans le module : la directive `replace` ne s'appliquait pas à un
   programme qui importe hardness, qui aurait reçu le mvdan/sh d'origine. Ce
-  qui est exporté reste tel quel. L'étiquette attend la licence.
+  qui est exporté reste tel quel.
 
 ## Phase 3 : qualité et outillage
 

@@ -2,8 +2,7 @@
   "name": "@bornholm/hardness",
   "version": "0.1.0",
   "description": "A shell in a WebAssembly module, with its own filesystem, for language models to run commands in",
-  "private": true,
-  "license": "UNLICENSED",
+  "license": "MIT",
   "type": "module",
   "exports": {
     ".": {
@@ -35,6 +34,7 @@
     "web/stores.d.ts",
     "web/remote-commands.js",
     "web/remote-commands.d.ts",
-    "web/hardness.wasm"
+    "web/hardness.wasm",
+    "third_party/mvdan-sh/LICENSE"
   ]
 }

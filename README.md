@@ -81,8 +81,7 @@ TypeScript declarations:
 | `@bornholm/hardness/hardness-worker.js` | the script of the Web Worker |
 | `@bornholm/hardness/hardness.wasm` | the module |
 
-The package is marked private until the project has a licence. `zip.js`,
-`tools.js` and `app.js` belong to the demo and are not exported.
+`zip.js`, `tools.js` and `app.js` belong to the demo and are not exported.
 
 The JSON requests and the functions of the module carry one version number,
 `api.ProtocolVersion` in Go and `PROTOCOL_VERSION` in JavaScript. `Hardness.load`
@@ -274,3 +273,10 @@ operating system:
   the dependencies on `golang.org/x/sys` and `golang.org/x/term` are gone;
 - `test -ef` compares `FileInfo.Sys()` values;
 - `help` is no longer a reserved builtin, so the host can provide it.
+
+## Licence
+
+hardness is under the MIT licence, see `LICENSE`. The copy of mvdan.cc/sh in
+`third_party/mvdan-sh` keeps its own, BSD-3-Clause, in
+`third_party/mvdan-sh/LICENSE`. The WebAssembly module contains that code, so
+whoever distributes `hardness.wasm` distributes both notices with it.
