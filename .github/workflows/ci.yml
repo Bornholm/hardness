@@ -47,3 +47,15 @@ jobs:
         run: make test-browser CHROMIUM=google-chrome
       - name: Fuzz
         run: make fuzz FUZZTIME=20s
+
+  # The library declares Go 1.25 in go.mod: this job keeps that promise. It
+  # needs no TinyGo, the native tests do not load the module.
+  go-oldest:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - name: Library tests with the oldest Go it supports
+        run: go test -race ./...
