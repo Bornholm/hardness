@@ -120,7 +120,8 @@ func (s *substWriter) err() error {
 }
 
 func isLimitError(err error) bool {
-	return errors.As(err, &LimitError{}) || errors.As(err, &expand.BraceLimitError{})
+	return errors.As(err, &LimitError{}) || errors.As(err, &expand.BraceLimitError{}) || errors.As(err, &expand.ArithmDepthError{}) ||
+		errors.As(err, &expand.ArithmWorkError{})
 }
 
 // PanicError is the fatal error of a script whose left side of a pipe

@@ -19,6 +19,12 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
+// testModule is the copy of the module that make build puts next to the
+// server, which embeds it. Go caches a test result until a file the test
+// opened changes, but only for files of the module of the test: a test that
+// read web/hardness.wasm would keep its result after the module is rebuilt.
+const testModule = "../cmd/hardness-mcp/hardness.wasm"
+
 var (
 	engineOnce sync.Once
 	engine     *wasmhost.Engine
@@ -28,7 +34,7 @@ var (
 func newServer(t *testing.T, opts server.Options) *server.Server {
 	t.Helper()
 	engineOnce.Do(func() {
-		module, err := os.ReadFile("../../web/hardness.wasm")
+		module, err := os.ReadFile(testModule)
 		if err != nil {
 			engineErr = err
 			return

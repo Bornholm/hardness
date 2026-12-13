@@ -308,7 +308,11 @@ policy file of the MCP server.
   script starts, `max_script_bytes` its size, and `blocked` refuses scripts
   that contain a text, which is a filter and not a protection.
 - The files are bounded in size (`max_file_bytes`, 64 MiB) and in number
-  (`max_files`, 100 000).
+  (`max_files`, 100 000). As on Linux, a path has at most 4095 bytes and a
+  name 255, and the full paths of all the files and directories take at most
+  16 MiB together (`vfs.MemoryOptions.MaxPathBytes`): a snapshot lists every
+  path, and a deep tree would otherwise make it grow with the square of its
+  depth.
 
 - Unknown commands exit with 127, commands refused by `Options.Allow` with 126.
   Both are listed as `blocked` in `Result.Commands`.
@@ -349,7 +353,7 @@ policy file of the MCP server.
   go in, nothing comes back. A file that asks for another interpreter, python
   for instance, is refused.
 - Commands cover common options only. `commands/testdata/scripts.txt` lists
-  what is checked against GNU coreutils, grep, sed and findutils: 376 command
+  what is checked against GNU coreutils, grep, sed and findutils: 378 command
   lines whose output and exit code are the same. Patterns are POSIX ones,
   basic or extended, without backreferences. `sed` has the commands `s`, `y`,
   `p`, `d`, `q` and blocks, with line, `$`, regular expression and range
@@ -362,6 +366,14 @@ policy file of the MCP server.
   synchronously and browser storage is asynchronous. OPFS has synchronous
   access from a worker and could back a `vfs.FileSystem` directly.
 - `read` cannot be interrupted while it waits on a pipe.
+- As upstream, an error in an arithmetic expression, such as a division by
+  zero, is printed but leaves the exit code at 0 and lets the script go on.
+  Bash ends the script with 1.
+- Arithmetic differs from Bash elsewhere, as upstream does: `$(( $a ))` reads
+  the expansion of `$a` as a number, so `a='1+2'` gives 0 where Bash expands
+  the text of the expression before it parses it and gives 3; `0x10`, `010`
+  and `2#101` are read as decimal numbers, 0 or 10; `let "x=1+1"` sets
+  nothing. `$((a))` and `let x=1+1` work.
 
 ## Changes to mvdan.cc/sh
 
@@ -389,7 +401,22 @@ operating system:
 - a redirection the interpreter does not support, such as `>&7`, is an error
   where upstream panics, and a panic on the left side of a pipe ends the
   script instead of the program;
-- `Runner.EndScript` forgets the traps and the `set` options of a script.
+- `Runner.EndScript` forgets the traps and the `set` options of a script;
+- the parser refuses a script nested more than 256 levels deep
+  (`syntax.MaxNesting`). A chain of `|` or `&&` counts one level per
+  command, a flat arithmetic chain such as `1+1+...` one level per 16
+  operators: an expression that does not nest holds up to 4096;
+- in an arithmetic expression, the value of a variable is evaluated as an
+  expression, as Bash does: `x='1+2'; echo $((x))` prints 3 where upstream
+  prints 0. A value that holds `$` or a backquote is an error, even in the
+  index of an array, where Bash runs the command substitution it finds. An
+  expression that nests, through such values, more than 256 levels deep stops
+  the script, and so does a command whose expressions read more than 256 KiB
+  of values:
+  `v1='v0+v0'; v2='v1+v1'; ...` would otherwise double the work at each
+  level, within one command that the deadline cannot interrupt. A flat chain
+  is evaluated in a loop. `a ? b : c` picks `b` for any `a` other than 0, not
+  only 1.
 
 ## Licence
 

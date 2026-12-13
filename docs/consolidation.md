@@ -264,6 +264,45 @@ Reste ouvert après cette phase :
   niveaux, au-delà du délai du script ; il prend maintenant 0,3 s, et
   `cp -r`, `find`, `ls -R` et `chmod -R` vérifient le délai à chaque
   répertoire.
+- **Snapshot d'une arborescence très profonde.** Un snapshot liste chaque
+  chemin en entier : un arbre de 10 000 niveaux, des chemins d'environ
+  20 Ko, faisait planter le module faute de mémoire. Corrigé le 13 décembre
+  2026 : comme Linux, `vfs.Memory` refuse un chemin de plus de 4095 octets et
+  un nom de plus de 255, y compris pour un arbre déplacé par `mv`, et compte
+  la longueur des chemins dans un quota de 16 Mio. Sans ce quota, 100 000
+  chemins de 4 Ko prendraient encore 400 Mo. Le script qui dépasse reçoit
+  l'erreur ; le snapshot ne peut plus échouer pour cette raison.
+- **Valeurs évaluées en arithmétique.** `x='1+2'; echo $((x))` donnait 0, et
+  bash 3. Corrigé le 13 décembre 2026 : la valeur est évaluée comme une
+  expression, avec la même limite de 256 niveaux que le parseur, partagée
+  entre l'expression et les valeurs qu'elle évalue ; `x='x+1'` arrête le
+  script. Une valeur contenant `$` ou une backquote est refusée : bash
+  exécute la substitution de commande qu'il trouve dans l'indice d'un
+  tableau, une injection connue. Au passage, `a ? b : c` ne choisissait `b`
+  que si `a` valait 1. La revue Conclave a relevé deux défauts de la
+  première version, corrigés avant le commit : `v1='v0+v0'; v2='v1+v1'; ...`
+  doublait le travail à chaque niveau, dans une seule commande que le délai
+  n'interrompt pas (22 niveaux : 31 s pour un délai de 3 s), d'où un budget
+  de 256 Kio de valeurs par expression ; et la limite de profondeur
+  arrêtait `$((1+1+...))` dès 257 termes. Une chaîne plate est maintenant
+  évaluée en boucle. `syntax.Walk` et l'imprimeur restent récursifs et V8
+  cédait vers 16 000 opérateurs : le parseur compte un niveau par 16
+  opérateurs, soit 4096 sans imbrication. Une seconde revue a relevé que le budget
+  ne comptait pas les valeurs lues comme noms ou comme nombres, ni
+  l'expansion d'un opérande comme `$x` : une valeur de 1 Mio lue 2000 fois
+  prenait 1,6 s dans une seule commande. Toute valeur lue est maintenant
+  comptée. La branche fausse d'un ternaire, `a ? b : c ? d : ...`,
+  échappait aussi à la limite d'imbrication depuis la v0.3.2 ; elle compte
+  un niveau. La troisième revue a relevé que le budget repartait de zéro à
+  chaque `$((...))` : `echo $((x)) $((x)) ...` le multipliait dans une même
+  commande. Il est maintenant remis à zéro par l'interpréteur à chaque
+  commande, là où il vérifie le délai. Une valeur comme `1 2` est refusée au
+  lieu d'être lue comme 1.
+- **Code de sortie de `sed q`.** Trouvé par le fuzzer : `sed q1000` sortait
+  avec 1000. Il garde l'octet de poids faible, 232, comme GNU sed.
+- **Cache des tests MCP.** Les tests lisaient `web/hardness.wasm`, hors de
+  leur module : Go gardait leur résultat après une reconstruction. Ils lisent
+  maintenant la copie que `make build` place dans le module `mcp`.
 
 ## Phase 5 : après la v1
 

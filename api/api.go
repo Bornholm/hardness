@@ -656,7 +656,7 @@ func (s *Session) restoreBegin(snapshot *Snapshot) error {
 	if live, ok := s.sh.FS().(vfs.Replaceable); ok {
 		staged = live.Sibling()
 	} else {
-		staged = vfs.NewMemory(vfs.MemoryOptions{MaxBytes: s.maxBytes, MaxFiles: s.maxFiles})
+		staged = vfs.NewMemory(vfs.MemoryOptions{MaxBytes: s.maxBytes, MaxFiles: s.maxFiles, MaxPathBytes: 1 << 62})
 	}
 	st := &staging{fs: staged, dir: snapshot.Dir, entries: snapshot.Entries, files: map[string]*stagedFile{}}
 	for _, entry := range snapshot.Entries {
@@ -794,7 +794,7 @@ func (s *Session) replaceFiles(staged *vfs.Memory) error {
 	}
 	// Another filesystem is rewritten, after a copy of it that brings it
 	// back if the new files do not fit.
-	previous := vfs.NewMemory(vfs.MemoryOptions{MaxBytes: 1 << 62, MaxFiles: maxInt})
+	previous := vfs.NewMemory(vfs.MemoryOptions{MaxBytes: 1 << 62, MaxFiles: maxInt, MaxPathBytes: 1 << 62})
 	if err := copyTree(previous, live); err != nil {
 		return err
 	}

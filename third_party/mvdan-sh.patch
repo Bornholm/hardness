@@ -1,3 +1,254 @@
+diff -ruN a/mvdan-sh/expand/arith.go b/mvdan-sh/expand/arith.go
+--- a/mvdan-sh/expand/arith.go
++++ b/mvdan-sh/expand/arith.go
+@@ -15,25 +15,25 @@
+ // even if Bash only supports native int sizes.
+ 
+ func Arithm(cfg *Config, expr syntax.ArithmExpr) (int, error) {
++	// Added by hardness: see limits_hardness.go.
++	cfg.arithmDepth++
++	defer func() { cfg.arithmDepth-- }()
++	if cfg.arithmDepth > MaxArithmDepth {
++		return 0, ArithmDepthError{Limit: MaxArithmDepth}
++	}
+ 	switch expr := expr.(type) {
+ 	case *syntax.Word:
+ 		str, err := Literal(cfg, expr)
+ 		if err != nil {
+ 			return 0, err
+ 		}
+-		// recursively fetch vars
+-		i := 0
+-		for syntax.ValidName(str) {
+-			val := cfg.envGet(str)
+-			if val == "" {
+-				break
+-			}
+-			if i++; i >= maxNameRefDepth {
+-				break
+-			}
+-			str = val
++		// Added by hardness: an operand such as $x may expand to 16 MiB.
++		if err := cfg.chargeArithm(len(str)); err != nil {
++			return 0, err
++		}
++		if syntax.ValidName(str) {
++			return cfg.arithmVar(str)
+ 		}
+-		// default to 0
+ 		return int(atoi(str)), nil
+ 	case *syntax.ParenArithm:
+ 		return Arithm(cfg, expr.X)
+@@ -41,7 +41,11 @@
+ 		switch expr.Op {
+ 		case syntax.Inc, syntax.Dec:
+ 			name := expr.X.(*syntax.Word).Lit()
+-			old := atoi(cfg.envGet(name))
++			old_, err := cfg.arithmVar(name)
++			if err != nil {
++				return 0, err
++			}
++			old := int64(old_)
+ 			val := old
+ 			if expr.Op == syntax.Inc {
+ 				val++
+@@ -85,20 +89,12 @@
+ 				return 0, err
+ 			}
+ 			b2 := expr.Y.(*syntax.BinaryArithm) // must have Op==TernColon
+-			if cond == 1 {
++			if cond != 0 {
+ 				return Arithm(cfg, b2.X)
+ 			}
+ 			return Arithm(cfg, b2.Y)
+ 		}
+-		left, err := Arithm(cfg, expr.X)
+-		if err != nil {
+-			return 0, err
+-		}
+-		right, err := Arithm(cfg, expr.Y)
+-		if err != nil {
+-			return 0, err
+-		}
+-		return binArit(expr.Op, left, right)
++		return cfg.arithmChain(expr) // added by hardness
+ 	default:
+ 		panic(fmt.Sprintf("unexpected arithm expr: %T", expr))
+ 	}
+@@ -120,7 +116,14 @@
+ 
+ func (cfg *Config) assgnArit(b *syntax.BinaryArithm) (int, error) {
+ 	name := b.X.(*syntax.Word).Lit()
+-	val := atoi(cfg.envGet(name))
++	var val int64
++	if b.Op != syntax.Assgn {
++		val_, err := cfg.arithmVar(name)
++		if err != nil {
++			return 0, err
++		}
++		val = int64(val_)
++	}
+ 	arg_, err := Arithm(cfg, b.Y)
+ 	if err != nil {
+ 		return 0, err
+diff -ruN a/mvdan-sh/expand/arith_hardness.go b/mvdan-sh/expand/arith_hardness.go
+--- a/mvdan-sh/expand/arith_hardness.go
++++ b/mvdan-sh/expand/arith_hardness.go
+@@ -0,0 +1,154 @@
++// Added by hardness: Bash evaluates the value of a variable named in an
++// arithmetic expression as an expression of its own, where upstream reads
++// only a number. x='1+2'; echo $((x)) prints 3.
++
++package expand
++
++import (
++	"fmt"
++	"strconv"
++	"strings"
++
++	"github.com/bornholm/hardness/third_party/mvdan-sh/syntax"
++)
++
++// MaxArithmDepth bounds how deep an arithmetic expression nests, through the
++// values of the variables it names as well: x='x+1'; echo $((x)) stops there,
++// as Bash does at its own limit. It matches syntax.MaxNesting, for the same
++// reason: each level is a few calls of the engine under WebAssembly.
++const MaxArithmDepth = syntax.MaxNesting
++
++// ArithmDepthError is returned for an expression that nests deeper than
++// MaxArithmDepth. The interpreter stops the script there, as it does for the
++// other limits, and as Bash does.
++type ArithmDepthError struct {
++	Limit int
++}
++
++func (e ArithmDepthError) Error() string {
++	return fmt.Sprintf("expression recursion level exceeded (%d levels)", e.Limit)
++}
++
++// MaxArithmWork bounds the bytes of the operands and of the values of
++// variables that arithmetic expressions read, parses and evaluate between two
++// calls of [Config.ResetArithmWork]: the interpreter makes one per command,
++// where it checks the deadline, so that echo $((x)) $((x)) ... shares one
++// budget. The depth alone does not bound
++// the work: v1='v0+v0'; v2='v1+v1'; ... evaluates v0 2^n times within one
++// command, which the deadline of the script, checked between commands, cannot
++// interrupt.
++const MaxArithmWork = 256 << 10
++
++// ArithmWorkError is returned for an expression that reads more than
++// MaxArithmWork bytes of operands and values. The interpreter stops the script there.
++type ArithmWorkError struct {
++	Limit int
++}
++
++func (e ArithmWorkError) Error() string {
++	return fmt.Sprintf("arithmetic expression reads more than %d bytes of values", e.Limit)
++}
++
++// ResetArithmWork starts a new budget of MaxArithmWork bytes.
++func (cfg *Config) ResetArithmWork() { cfg.arithmWork = 0 }
++
++// chargeArithm counts n more bytes read by the current expression, and
++// returns ArithmWorkError past MaxArithmWork.
++func (cfg *Config) chargeArithm(n int) error {
++	if cfg.arithmWork += n; cfg.arithmWork > MaxArithmWork {
++		return ArithmWorkError{Limit: MaxArithmWork}
++	}
++	return nil
++}
++
++// arithmChain evaluates a binary operation. A flat chain such as 1+1+...+1
++// is a tree that leans left, one node per operator: it is walked with a loop,
++// so that its length takes neither the call stack nor MaxArithmDepth, as it
++// takes no level of nesting from the parser. Operands are evaluated left to
++// right, as upstream does.
++func (cfg *Config) arithmChain(expr *syntax.BinaryArithm) (int, error) {
++	spine := []*syntax.BinaryArithm{expr}
++	for {
++		x, ok := spine[len(spine)-1].X.(*syntax.BinaryArithm)
++		if !ok || !plainBinary(x.Op) {
++			break
++		}
++		spine = append(spine, x)
++	}
++	left, err := Arithm(cfg, spine[len(spine)-1].X)
++	if err != nil {
++		return 0, err
++	}
++	for i := len(spine) - 1; i >= 0; i-- {
++		right, err := Arithm(cfg, spine[i].Y)
++		if err != nil {
++			return 0, err
++		}
++		if left, err = binArit(spine[i].Op, left, right); err != nil {
++			return 0, err
++		}
++	}
++	return left, nil
++}
++
++// plainBinary reports whether Arithm evaluates op by evaluating both
++// operands, then binArit: not an assignment nor the ternary operator.
++func plainBinary(op syntax.BinAritOperator) bool {
++	switch op {
++	case syntax.Assgn, syntax.AddAssgn, syntax.SubAssgn,
++		syntax.MulAssgn, syntax.QuoAssgn, syntax.RemAssgn,
++		syntax.AndAssgn, syntax.OrAssgn, syntax.XorAssgn,
++		syntax.ShlAssgn, syntax.ShrAssgn,
++		syntax.TernQuest, syntax.TernColon:
++		return false
++	}
++	return true
++}
++
++// arithmVar returns the value of the variable name in an arithmetic
++// expression. A name that holds another name is followed, as upstream does; a
++// value that is neither a name nor a number is evaluated as an expression.
++//
++// Unlike Bash, a value may not hold $ or `: Bash reports an error for both,
++// except inside the index of an array, where it runs a command substitution
++// it finds there. Here it is always an error.
++func (cfg *Config) arithmVar(name string) (int, error) {
++	str := name
++	for i := 0; syntax.ValidName(str); i++ {
++		val := cfg.envGet(str)
++		if val == "" || i >= maxNameRefDepth {
++			// An unset variable, or a chain too long to follow, counts as 0.
++			return 0, nil
++		}
++		// Every value read is scanned, as a name, a number or an
++		// expression: a value of 16 MiB named by each of 4096 operands
++		// would otherwise be read 4096 times within one command.
++		if err := cfg.chargeArithm(len(val)); err != nil {
++			return 0, err
++		}
++		str = val
++	}
++	trimmed := strings.TrimSpace(str)
++	if trimmed == "" {
++		return 0, nil
++	}
++	if n, err := strconv.ParseInt(trimmed, 10, 64); err == nil {
++		return int(n), nil
++	}
++	if strings.ContainsAny(str, "$`") {
++		return 0, fmt.Errorf("%s: arithmetic syntax error: operand expected", trimmed)
++	}
++	// The levels of the expression and of the value share one budget.
++	expr, err := syntax.NewParser().ArithmeticAt(strings.NewReader(str), cfg.arithmDepth)
++	if syntax.IsNestingError(err) {
++		// x='x+1' nests one level more each time it is evaluated.
++		return 0, ArithmDepthError{Limit: MaxArithmDepth}
++	}
++	if err != nil {
++		return 0, fmt.Errorf("%s: arithmetic syntax error: %w", trimmed, err)
++	}
++	if expr == nil {
++		return 0, nil
++	}
++	return Arithm(cfg, expr)
++}
 diff -ruN a/mvdan-sh/expand/expand.go b/mvdan-sh/expand/expand.go
 --- a/mvdan-sh/expand/expand.go
 +++ b/mvdan-sh/expand/expand.go
@@ -12,7 +263,21 @@ diff -ruN a/mvdan-sh/expand/expand.go b/mvdan-sh/expand/expand.go
  	// ProcSubst expands a process substitution node.
  	ProcSubst func(*syntax.ProcSubst) (string, error)
  
-@@ -464,6 +468,10 @@
+@@ -95,6 +99,13 @@
+ 	// A pointer to a parameter expansion node, if we're inside one.
+ 	// Necessary for ${LINENO}.
+ 	curParam *syntax.ParamExp
++
++	// arithmDepth counts the nested calls of Arithm, the values of
++	// variables it evaluates included. Added by hardness.
++	arithmDepth int
++	// arithmWork counts the bytes of operands and of values of variables
++	// read since the last ResetArithmWork. Added by hardness.
++	arithmWork int
+ }
+ 
+ // UnexpectedCommandError is returned if a command substitution is encountered
+@@ -464,6 +475,10 @@
  			word := *word // make a copy, since SplitBraces replaces the Parts slice
  			afterBraces := []*syntax.Word{&word}
  			if syntax.SplitBraces(&word) {
@@ -308,7 +573,7 @@ diff -ruN a/mvdan-sh/interp/builtin.go b/mvdan-sh/interp/builtin.go
 diff -ruN a/mvdan-sh/interp/limits_hardness.go b/mvdan-sh/interp/limits_hardness.go
 --- a/mvdan-sh/interp/limits_hardness.go
 +++ b/mvdan-sh/interp/limits_hardness.go
-@@ -0,0 +1,153 @@
+@@ -0,0 +1,154 @@
 +// Added by hardness: bounds on what a script can make the interpreter hold in
 +// memory. Upstream has none, since a real shell leaves that to the system.
 +
@@ -431,7 +696,8 @@ diff -ruN a/mvdan-sh/interp/limits_hardness.go b/mvdan-sh/interp/limits_hardness
 +}
 +
 +func isLimitError(err error) bool {
-+	return errors.As(err, &LimitError{}) || errors.As(err, &expand.BraceLimitError{})
++	return errors.As(err, &LimitError{}) || errors.As(err, &expand.BraceLimitError{}) || errors.As(err, &expand.ArithmDepthError{}) ||
++		errors.As(err, &expand.ArithmWorkError{})
 +}
 +
 +// PanicError is the fatal error of a script whose left side of a pipe
@@ -671,7 +937,15 @@ diff -ruN a/mvdan-sh/interp/runner.go b/mvdan-sh/interp/runner.go
  	errMsg := err.Error()
  	fmt.Fprintln(r.stderr, errMsg)
  	switch {
-@@ -475,7 +484,7 @@
+@@ -303,6 +312,7 @@
+ 	if r.stop(ctx) {
+ 		return
+ 	}
++	r.ecfg.ResetArithmWork() // added by hardness: see expand.MaxArithmWork
+ 	r.exit = exitStatus{}
+ 	if st.Background || st.Disown {
+ 		r2 := r.subshell(true)
+@@ -475,7 +485,7 @@
  				r.stmt(ctx, cm.Y)
  			}
  		case syntax.Pipe, syntax.PipeAll:
@@ -680,7 +954,7 @@ diff -ruN a/mvdan-sh/interp/runner.go b/mvdan-sh/interp/runner.go
  			if err != nil {
  				r.exit.fatal(err) // not being able to create a pipe is rare but critical
  				return
-@@ -490,9 +499,16 @@
+@@ -490,9 +500,16 @@
  			r.stdin = pr
  			var wg sync.WaitGroup
  			wg.Go(func() {
@@ -698,7 +972,7 @@ diff -ruN a/mvdan-sh/interp/runner.go b/mvdan-sh/interp/runner.go
  			})
  			r.stmt(ctx, cm.Y)
  			pr.Close()
-@@ -885,8 +901,8 @@
+@@ -885,8 +902,8 @@
  	}
  }
  
@@ -709,7 +983,7 @@ diff -ruN a/mvdan-sh/interp/runner.go b/mvdan-sh/interp/runner.go
  	if err != nil {
  		return nil, err
  	}
-@@ -897,7 +913,7 @@
+@@ -897,7 +914,7 @@
  	if rd.Op != syntax.DashHdoc {
  		hdoc := r.document(rd.Hdoc)
  		go func() {
@@ -718,7 +992,7 @@ diff -ruN a/mvdan-sh/interp/runner.go b/mvdan-sh/interp/runner.go
  			pw.Close()
  		}()
  		return pr, nil
-@@ -957,13 +973,14 @@
+@@ -957,13 +974,14 @@
  		case "2":
  			orig = &r.stderr
  		default:
@@ -735,7 +1009,7 @@ diff -ruN a/mvdan-sh/interp/runner.go b/mvdan-sh/interp/runner.go
  		if err != nil {
  			return nil, err
  		}
-@@ -971,8 +988,8 @@
+@@ -971,8 +989,8 @@
  		// We write to the pipe in a new goroutine,
  		// as pipe writes may block once the buffer gets full.
  		go func() {
@@ -746,7 +1020,7 @@ diff -ruN a/mvdan-sh/interp/runner.go b/mvdan-sh/interp/runner.go
  			pw.Close()
  		}()
  		return pr, nil
-@@ -985,7 +1002,8 @@
+@@ -985,7 +1003,8 @@
  		case "-":
  			*orig = io.Discard // closing the output writer
  		default:
@@ -756,7 +1030,7 @@ diff -ruN a/mvdan-sh/interp/runner.go b/mvdan-sh/interp/runner.go
  		}
  		return nil, nil
  	case syntax.RdrIn, syntax.RdrOut, syntax.AppOut,
-@@ -996,7 +1014,8 @@
+@@ -996,7 +1015,8 @@
  		case "-":
  			r.stdin = nil // closing the input file
  		default:
@@ -766,7 +1040,7 @@ diff -ruN a/mvdan-sh/interp/runner.go b/mvdan-sh/interp/runner.go
  		}
  		return nil, nil
  	default:
-@@ -1064,6 +1083,11 @@
+@@ -1064,6 +1084,11 @@
  	}
  	name := args[0]
  	if body := r.Funcs[name]; body != nil {
@@ -778,7 +1052,7 @@ diff -ruN a/mvdan-sh/interp/runner.go b/mvdan-sh/interp/runner.go
  		// stack them to support nested func calls
  		oldParams := r.Params
  		r.Params = args[1:]
-@@ -1075,12 +1099,16 @@
+@@ -1075,12 +1100,16 @@
  		origEnv := r.writeEnv
  		r.writeEnv = &overlayEnviron{parent: r.writeEnv, funcScope: true}
  
@@ -980,22 +1254,40 @@ diff -ruN a/mvdan-sh/interp/vars.go b/mvdan-sh/interp/vars.go
 diff -ruN a/mvdan-sh/syntax/limits_hardness.go b/mvdan-sh/syntax/limits_hardness.go
 --- a/mvdan-sh/syntax/limits_hardness.go
 +++ b/mvdan-sh/syntax/limits_hardness.go
-@@ -0,0 +1,44 @@
+@@ -0,0 +1,105 @@
 +package syntax
++
++import (
++	"errors"
++	"io"
++	"strings"
++)
 +
 +// MaxNesting bounds how deep the commands, the words and the expressions of
 +// a script nest. Each level takes a few Go calls, and Go on WebAssembly
 +// makes each a call of the engine: V8 runs out of call stack near 900
 +// levels of parentheses, and the module cannot be called again after that.
-+// Bash scripts seldom nest more than a few dozen levels.
++// Bash scripts seldom nest more than a few dozen levels. A chained ternary,
++// a ? b : c ? ..., counts one level per ternary but makes two nodes: 256 of
++// them still pass with half the default stack of V8.
 +const MaxNesting = 256
++
++// nestingText starts the message of the error enter reports.
++const nestingText = "nested more than"
++
++// IsNestingError reports whether err is the error of a script or an
++// expression nested past MaxNesting.
++func IsNestingError(err error) bool {
++	var pe ParseError
++	return errors.As(err, &pe) && strings.HasPrefix(pe.Text, nestingText)
++}
 +
 +// enter counts one level of nesting, and reports an error past MaxNesting.
 +// Each enter is followed by a leave, whatever it returns.
 +func (p *Parser) enter() bool {
 +	p.nesting++
 +	if p.nesting > MaxNesting {
-+		p.curErr("nested more than %d levels deep", MaxNesting)
++		p.curErr(nestingText+" %d levels deep", MaxNesting)
 +		return false
 +	}
 +	return true
@@ -1020,10 +1312,53 @@ diff -ruN a/mvdan-sh/syntax/limits_hardness.go b/mvdan-sh/syntax/limits_hardness
 +	*chain++
 +	p.nesting++
 +	if p.nesting > MaxNesting {
-+		p.curErr("nested more than %d levels deep", MaxNesting)
++		p.curErr(nestingText+" %d levels deep", MaxNesting)
 +		return false
 +	}
 +	return true
++}
++
++// ArithmChainWeight is the number of operators of a flat arithmetic chain,
++// such as 1+1+...+1, that count as one level of nesting. The interpreter
++// evaluates such a chain in a loop, but the tree leans left, one node per
++// operator, and syntax.Walk and the printer recurse once per node: V8 runs
++// out of call stack near 16 000 operators. One chain of operators of the same
++// precedence, along the left spine the walkers recurse on, holds at most
++// MaxNesting × ArithmChainWeight = 4096 operators; operators of a higher
++// precedence form chains of their own, each counted the same way.
++const ArithmChainWeight = 16
++
++// enterArithmChain counts one operator of a flat arithmetic chain, and a
++// level of nesting every ArithmChainWeight operators. *ops counts the
++// operators; the caller leaves *ops / ArithmChainWeight levels once the chain
++// is read.
++func (p *Parser) enterArithmChain(ops *int) bool {
++	if *ops++; *ops%ArithmChainWeight != 0 {
++		return true
++	}
++	return p.enter()
++}
++
++// ArithmeticAt parses an arithmetic expression as [Parser.Arithmetic] does,
++// as if it already sat depth levels deep: the interpreter evaluates the
++// value of a variable at the bottom of an expression that may nest close to
++// MaxNesting itself, and the two add up on the call stack.
++//
++// Unlike [Parser.Arithmetic], the expression must take all of r: Bash refuses
++// the value "1 2", where Arithmetic stops after 1.
++func (p *Parser) ArithmeticAt(r io.Reader, depth int) (ArithmExpr, error) {
++	p.reset()
++	p.nesting = depth
++	p.f = &File{}
++	p.src = r
++	p.rune()
++	p.quote = arithmExpr
++	p.next()
++	expr := p.arithmExpr(false)
++	if p.err == nil && p.tok != _EOF {
++		p.curErr("%#q does not continue the expression", p.tok)
++	}
++	return expr, p.err
 +}
 diff -ruN a/mvdan-sh/syntax/parser_arithm.go b/mvdan-sh/syntax/parser_arithm.go
 --- a/mvdan-sh/syntax/parser_arithm.go
@@ -1046,6 +1381,15 @@ diff -ruN a/mvdan-sh/syntax/parser_arithm.go b/mvdan-sh/syntax/parser_arithm.go
  		if y == nil {
  			p.followErrExp(pos, tok)
  		}
+@@ -66,7 +66,7 @@
+ 	}
+ 	colonPos := p.pos
+ 	p.nextArithOp(compact)
+-	falseExpr := p.arithmExprTernary(compact)
++	falseExpr := p.nestedArithm(p.arithmExprTernary, compact) // nestedArithm added by hardness
+ 	if falseExpr == nil {
+ 		p.followErrExp(colonPos, TernColon)
+ 	}
 @@ -137,7 +137,7 @@
  	op := p.tok
  	pos := p.pos
@@ -1073,6 +1417,25 @@ diff -ruN a/mvdan-sh/syntax/parser_arithm.go b/mvdan-sh/syntax/parser_arithm.go
  		return ue
  	case leftParen:
  		if p.quote == paramExpArithm && p.lang.in(LangZsh) {
+@@ -264,6 +264,8 @@
+ 
+ // arithmExprBinary is used for all left-associative binary operators
+ func (p *Parser) arithmExprBinary(compact bool, nextOp func(bool) ArithmExpr, operators ...BinAritOperator) ArithmExpr {
++	ops := 0 // added by hardness: see enterArithmChain
++	defer func() { p.nesting -= ops / ArithmChainWeight }()
+ 	value := nextOp(compact)
+ 	for {
+ 		var foundOp BinAritOperator
+@@ -283,6 +285,9 @@
+ 		}
+ 
+ 		pos := p.pos
++		if !p.enterArithmChain(&ops) {
++			return nil
++		}
+ 		p.nextArithOp(compact)
+ 		y := nextOp(compact)
+ 		if y == nil {
 diff -ruN a/mvdan-sh/syntax/parser.go b/mvdan-sh/syntax/parser.go
 --- a/mvdan-sh/syntax/parser.go
 +++ b/mvdan-sh/syntax/parser.go

@@ -15,25 +15,25 @@ import (
 // even if Bash only supports native int sizes.
 
 func Arithm(cfg *Config, expr syntax.ArithmExpr) (int, error) {
+	// Added by hardness: see limits_hardness.go.
+	cfg.arithmDepth++
+	defer func() { cfg.arithmDepth-- }()
+	if cfg.arithmDepth > MaxArithmDepth {
+		return 0, ArithmDepthError{Limit: MaxArithmDepth}
+	}
 	switch expr := expr.(type) {
 	case *syntax.Word:
 		str, err := Literal(cfg, expr)
 		if err != nil {
 			return 0, err
 		}
-		// recursively fetch vars
-		i := 0
-		for syntax.ValidName(str) {
-			val := cfg.envGet(str)
-			if val == "" {
-				break
-			}
-			if i++; i >= maxNameRefDepth {
-				break
-			}
-			str = val
+		// Added by hardness: an operand such as $x may expand to 16 MiB.
+		if err := cfg.chargeArithm(len(str)); err != nil {
+			return 0, err
 		}
-		// default to 0
+		if syntax.ValidName(str) {
+			return cfg.arithmVar(str)
+		}
 		return int(atoi(str)), nil
 	case *syntax.ParenArithm:
 		return Arithm(cfg, expr.X)
@@ -41,7 +41,11 @@ func Arithm(cfg *Config, expr syntax.ArithmExpr) (int, error) {
 		switch expr.Op {
 		case syntax.Inc, syntax.Dec:
 			name := expr.X.(*syntax.Word).Lit()
-			old := atoi(cfg.envGet(name))
+			old_, err := cfg.arithmVar(name)
+			if err != nil {
+				return 0, err
+			}
+			old := int64(old_)
 			val := old
 			if expr.Op == syntax.Inc {
 				val++
@@ -85,20 +89,12 @@ func Arithm(cfg *Config, expr syntax.ArithmExpr) (int, error) {
 				return 0, err
 			}
 			b2 := expr.Y.(*syntax.BinaryArithm) // must have Op==TernColon
-			if cond == 1 {
+			if cond != 0 {
 				return Arithm(cfg, b2.X)
 			}
 			return Arithm(cfg, b2.Y)
 		}
-		left, err := Arithm(cfg, expr.X)
-		if err != nil {
-			return 0, err
-		}
-		right, err := Arithm(cfg, expr.Y)
-		if err != nil {
-			return 0, err
-		}
-		return binArit(expr.Op, left, right)
+		return cfg.arithmChain(expr) // added by hardness
 	default:
 		panic(fmt.Sprintf("unexpected arithm expr: %T", expr))
 	}
@@ -120,7 +116,14 @@ func atoi(s string) int64 {
 
 func (cfg *Config) assgnArit(b *syntax.BinaryArithm) (int, error) {
 	name := b.X.(*syntax.Word).Lit()
-	val := atoi(cfg.envGet(name))
+	var val int64
+	if b.Op != syntax.Assgn {
+		val_, err := cfg.arithmVar(name)
+		if err != nil {
+			return 0, err
+		}
+		val = int64(val_)
+	}
 	arg_, err := Arithm(cfg, b.Y)
 	if err != nil {
 		return 0, err

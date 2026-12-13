@@ -21,6 +21,12 @@ const DefaultMaxBytes = 64 << 20
 // byte quota alone does not bound the memory a tree takes.
 const DefaultMaxFiles = 100_000
 
+// DefaultMaxPathBytes is the total length of the paths of the files and
+// directories allowed when MemoryOptions.MaxPathBytes is zero. A snapshot
+// lists every path in full: within MaxFiles and MaxPath alone, the paths
+// could take 400 MB.
+const DefaultMaxPathBytes = 16 << 20
+
 // MemoryOptions configures an in-memory filesystem.
 type MemoryOptions struct {
 	// MaxBytes bounds the total size of file contents. Zero means DefaultMaxBytes.
@@ -28,6 +34,9 @@ type MemoryOptions struct {
 	// MaxFiles bounds the number of files and directories, the root apart.
 	// Zero means DefaultMaxFiles.
 	MaxFiles int
+	// MaxPathBytes bounds the sum of the lengths of the full paths of the
+	// files and directories. Zero means DefaultMaxPathBytes.
+	MaxPathBytes int64
 	// Now returns the current time. Nil means time.Now.
 	Now func() time.Time
 }
@@ -41,7 +50,10 @@ type Memory struct {
 	maxBytes int64
 	files    int
 	maxFiles int
-	now      func() time.Time
+	// pathBytes is the sum of the lengths of the full paths of the tree.
+	pathBytes    int64
+	maxPathBytes int64
+	now          func() time.Time
 
 	// generation counts the changes made to the tree and to file contents.
 	generation uint64
@@ -72,21 +84,25 @@ func NewMemory(opts MemoryOptions) *Memory {
 	if opts.MaxFiles <= 0 {
 		opts.MaxFiles = DefaultMaxFiles
 	}
+	if opts.MaxPathBytes <= 0 {
+		opts.MaxPathBytes = DefaultMaxPathBytes
+	}
 	if opts.Now == nil {
 		opts.Now = time.Now
 	}
 	return &Memory{
-		maxFiles: opts.MaxFiles,
-		root:     &node{name: "/", mode: fs.ModeDir | 0o755, mtime: opts.Now(), children: map[string]*node{}},
-		maxBytes: opts.MaxBytes,
-		now:      opts.Now,
-		changed:  map[string]uint64{},
+		maxPathBytes: opts.MaxPathBytes,
+		maxFiles:     opts.MaxFiles,
+		root:         &node{name: "/", mode: fs.ModeDir | 0o755, mtime: opts.Now(), children: map[string]*node{}},
+		maxBytes:     opts.MaxBytes,
+		now:          opts.Now,
+		changed:      map[string]uint64{},
 	}
 }
 
 // Sibling returns an empty filesystem with the limits and the clock of m.
 func (m *Memory) Sibling() *Memory {
-	return NewMemory(MemoryOptions{MaxBytes: m.maxBytes, MaxFiles: m.maxFiles, Now: m.now})
+	return NewMemory(MemoryOptions{MaxBytes: m.maxBytes, MaxFiles: m.maxFiles, MaxPathBytes: m.maxPathBytes, Now: m.now})
 }
 
 // ReplaceWith moves the tree of other into m, in place of the tree of m, and
@@ -112,15 +128,18 @@ func (m *Memory) ReplaceWith(other *Memory) error {
 	if other.files > m.maxFiles {
 		return ErrTooManyFiles
 	}
+	if other.pathBytes > m.maxPathBytes {
+		return ErrQuota
+	}
 	for name, child := range m.root.children {
 		m.touchTree("/"+name, child)
 	}
-	m.root, m.used, m.files = other.root, other.used, other.files
+	m.root, m.used, m.files, m.pathBytes = other.root, other.used, other.files, other.pathBytes
 	for name, child := range m.root.children {
 		m.touchTree("/"+name, child)
 	}
 	other.root = &node{name: "/", mode: fs.ModeDir | 0o755, mtime: other.now(), children: map[string]*node{}}
-	other.used, other.files = 0, 0
+	other.used, other.files, other.pathBytes = 0, 0, 0
 	other.changed = map[string]uint64{}
 	return nil
 }
@@ -130,6 +149,14 @@ func (m *Memory) Used() int64 {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	return m.used
+}
+
+// PathBytes returns the sum of the lengths of the full paths of the files
+// and directories.
+func (m *Memory) PathBytes() int64 {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.pathBytes
 }
 
 // Files returns the number of files and directories, the root apart.
@@ -197,6 +224,45 @@ func split(p string) []string {
 		return nil
 	}
 	return strings.Split(p, "/")
+}
+
+// checkPath returns ErrNameTooLong if the clean path p, or one of the paths
+// below it as measured by below, is past MaxPath, or if its base name is past
+// MaxName.
+func checkPath(p string, below int) error {
+	if len(path.Base(p)) > MaxName || len(p)+below > MaxPath {
+		return ErrNameTooLong
+	}
+	return nil
+}
+
+// reserve counts cost more bytes of paths, or returns ErrQuota past the
+// limit. The caller holds the lock.
+func (m *Memory) reserve(cost int64) error {
+	if cost > m.maxPathBytes-m.pathBytes {
+		return ErrQuota
+	}
+	m.pathBytes += cost
+	return nil
+}
+
+// subtree describes what lies below a node.
+type subtree struct {
+	// count is the number of files and directories below the node.
+	count int64
+	// longest is the length of the longest path below the node, relative
+	// to it: 5 for "/a/bc".
+	longest int
+}
+
+func measure(n *node) subtree {
+	var t subtree
+	for name, child := range n.children {
+		c := measure(child)
+		t.count += 1 + c.count
+		t.longest = max(t.longest, 1+len(name)+c.longest)
+	}
+	return t
 }
 
 // lookup returns the node at p. The caller holds the lock.
@@ -274,8 +340,14 @@ func (m *Memory) Mkdir(p string, perm fs.FileMode) error {
 	if _, ok := parent.children[base]; ok {
 		return pathErr("mkdir", p, fs.ErrExist)
 	}
+	if err := checkPath(p, 0); err != nil {
+		return pathErr("mkdir", p, err)
+	}
 	if m.files >= m.maxFiles {
 		return pathErr("mkdir", p, ErrTooManyFiles)
+	}
+	if err := m.reserve(int64(len(p))); err != nil {
+		return pathErr("mkdir", p, err)
 	}
 	m.files++
 	now := m.now()
@@ -303,6 +375,7 @@ func (m *Memory) Remove(p string) error {
 		return pathErr("remove", p, ErrNotEmpty)
 	}
 	m.used -= int64(len(n.data))
+	m.pathBytes -= int64(len(p))
 	delete(parent.children, base)
 	m.files--
 	parent.mtime = m.now()
@@ -342,10 +415,30 @@ func (m *Memory) Rename(oldPath, newPath string) error {
 	if err != nil {
 		return pathErr("rename", newPath, err)
 	}
-	if existing, ok := newParent.children[newBase]; ok {
-		if existing.isDir() {
-			return pathErr("rename", newPath, fs.ErrExist)
+	// Moving a tree walks it, as touchTree does below: every path of it
+	// changes, and the quota counts their lengths.
+	below := measure(n)
+	if err := checkPath(newPath, below.longest); err != nil {
+		return pathErr("rename", newPath, err)
+	}
+	existing, replaced := newParent.children[newBase]
+	if replaced && existing.isDir() {
+		return pathErr("rename", newPath, fs.ErrExist)
+	}
+	// Every path of the moved tree changes its prefix; a replaced file
+	// gives its path back.
+	delta := (1 + below.count) * int64(len(newPath)-len(oldPath))
+	if replaced {
+		delta -= int64(len(newPath))
+	}
+	if delta > 0 {
+		if err := m.reserve(delta); err != nil {
+			return pathErr("rename", newPath, err)
 		}
+	} else {
+		m.pathBytes += delta
+	}
+	if replaced {
 		m.used -= size(existing)
 		m.files--
 	}
@@ -406,8 +499,14 @@ func (m *Memory) OpenFile(p string, flag int, perm fs.FileMode) (File, error) {
 		if perr != nil {
 			return nil, pathErr("open", p, perr)
 		}
+		if err := checkPath(p, 0); err != nil {
+			return nil, pathErr("open", p, err)
+		}
 		if m.files >= m.maxFiles {
 			return nil, pathErr("open", p, ErrTooManyFiles)
+		}
+		if err := m.reserve(int64(len(p))); err != nil {
+			return nil, pathErr("open", p, err)
 		}
 		m.files++
 		now := m.now()

@@ -2,6 +2,7 @@ package shell_test
 
 import (
 	"context"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -401,5 +402,108 @@ func TestNestingIsBounded(t *testing.T) {
 		if res.ExitCode == 0 || !strings.Contains(res.Stderr, "nested more than 256 levels deep") {
 			t.Errorf("%s, 300 levels: exit %d, %q", name, res.ExitCode, res.Stderr)
 		}
+	}
+}
+
+func TestArithmeticEvaluatesTheValuesOfVariables(t *testing.T) {
+	// As upstream, an error in an expression does not stop the script and
+	// leaves the exit code at 0, unlike Bash; only a limit stops it.
+	cases := []struct {
+		script, stdout, stderr string
+		fatal                  bool
+	}{
+		{`x='1+2'; echo $((x))`, "3\n", "", false},
+		{`y=5; x='y*2'; echo $((x))`, "10\n", "", false},
+		{`x=' 4 '; echo $((x*2))`, "8\n", "", false},
+		{`x='b=9'; echo $((x)) $b`, "9 9\n", "", false},
+		{`x='1+2'; ((x+=1)); echo $x`, "4\n", "", false},
+		{`x='1+2'; ((x++)); echo $x`, "4\n", "", false},
+		{`x='1 +'; x=3; echo $((x))`, "3\n", "", false},
+		{`x=y; y=z; z=7; echo $((x))`, "7\n", "", false},
+		{`echo $(( 2 ? 5 : 6 ))`, "5\n", "", false},
+		{`x='x+1'; echo $((x)); echo after`, "", "expression recursion level exceeded", true},
+		{`x='1 +'; echo $((x))`, "", "arithmetic syntax error", false},
+		{`x='1 2'; echo $((x))`, "", "does not continue the expression", false},
+		{`x='$(echo 7)'; echo $((x))`, "", "operand expected", false},
+		{"x='`echo 7`'; echo $((x))", "", "operand expected", false},
+		{`a=(1 2); x='a[$(echo ran >&2; echo 1)]'; echo $((x))`, "", "operand expected", false},
+	}
+	sh := newShell(t, shell.Options{})
+	for _, c := range cases {
+		res := sh.Run(context.Background(), c.script)
+		if res.Stdout != c.stdout {
+			t.Errorf("%s: stdout %q, want %q", c.script, res.Stdout, c.stdout)
+		}
+		if (res.ExitCode != 0) != c.fatal || !strings.Contains(res.Stderr, c.stderr) || c.stderr == "" && res.Stderr != "" {
+			t.Errorf("%s: exit %d, stderr %q, want %q", c.script, res.ExitCode, res.Stderr, c.stderr)
+		}
+		if strings.Contains(res.Stderr, "ran\n") {
+			t.Errorf("%s ran a command substitution: %q", c.script, res.Stderr)
+		}
+	} // The levels of the expression and of the value it evaluates add up.
+	r := strings.Repeat
+	deep := func(n int) string {
+		return `y='` + r("(", n) + "1" + r(")", n) + `'; echo $(( ` + r("(", n) + "y" + r(")", n) + " ))"
+	}
+	if res := sh.Run(context.Background(), deep(100)); res.ExitCode != 0 || res.Stdout != "1\n" {
+		t.Errorf("100 levels and 100 more in a value: exit %d, %q, %q", res.ExitCode, res.Stdout, res.Stderr)
+	}
+	if res := sh.Run(context.Background(), deep(200)); res.ExitCode == 0 || !strings.Contains(res.Stderr, "expression recursion level exceeded") {
+		t.Errorf("200 levels and 200 more in a value: exit %d, %q", res.ExitCode, res.Stderr)
+	}
+	// Each value names the one below twice: 2^30 evaluations of v0 within
+	// one command, which the deadline cannot interrupt. The work is bounded.
+	doubling := "v0=1; "
+	for i := 1; i <= 30; i++ {
+		doubling += fmt.Sprintf("v%d='v%d+v%d'; ", i, i-1, i-1)
+	}
+	start := time.Now()
+	res := sh.Run(context.Background(), doubling+"echo $((v30)); echo after")
+	if res.ExitCode == 0 || !strings.Contains(res.Stderr, "reads more than") || res.Stdout != "" {
+		t.Errorf("doubling values: exit %d, %q, %q", res.ExitCode, res.Stdout, res.Stderr)
+	}
+	if elapsed := time.Since(start); elapsed > 5*time.Second {
+		t.Errorf("doubling values took %v", elapsed)
+	}
+	// The budget is per command, not per expansion.
+	res = sh.Run(context.Background(), doubling+"echo"+strings.Repeat(" $((v12))", 20)+"; echo after")
+	if res.ExitCode == 0 || !strings.Contains(res.Stderr, "reads more than") || res.Stdout != "" {
+		t.Errorf("20 expansions of v12 in one command: exit %d, %q, %q", res.ExitCode, res.Stdout, res.Stderr)
+	}
+	if res := sh.Run(context.Background(), doubling+strings.Repeat("echo $((v12)) >/dev/null; ", 20)+"echo after"); res.Stdout != "after\n" {
+		t.Errorf("20 commands each expanding v12: exit %d, %q, %q", res.ExitCode, res.Stdout, res.Stderr)
+	}
+	// A long value is charged each time it is read: as a name, or as the
+	// expansion of an operand.
+	long := `x=a; for i in $(seq 1 18); do x=$x$x; done; `
+	for _, expr := range []string{"x" + strings.Repeat("+x", 10), "$x" + strings.Repeat("+$x", 10)} {
+		res := sh.Run(context.Background(), long+"echo $(( "+expr+" )); echo after")
+		if res.ExitCode == 0 || !strings.Contains(res.Stderr, "reads more than") {
+			t.Errorf("%.6s... with a value of 256 KiB: exit %d, %q", expr, res.ExitCode, res.Stderr)
+		}
+	}
+}
+
+func TestFlatArithmeticChains(t *testing.T) {
+	sh := newShell(t, shell.Options{})
+	chain := func(n int) string { return `echo $(( 1` + strings.Repeat("+1", n) + ` ))` }
+	// Evaluated in a loop: no level of nesting, nor of recursion, per term.
+	if res := sh.Run(context.Background(), chain(4000)); res.ExitCode != 0 || res.Stdout != "4001\n" {
+		t.Errorf("4000 operators: exit %d, %q, %q", res.ExitCode, res.Stdout, res.Stderr)
+	}
+	// syntax.Walk and the printer still recurse once per operator.
+	if res := sh.Run(context.Background(), chain(5000)); res.ExitCode == 0 || !strings.Contains(res.Stderr, "nested more than 256 levels deep") {
+		t.Errorf("5000 operators: exit %d, %q", res.ExitCode, res.Stderr)
+	}
+	// The false branch of a ternary nests one level each.
+	ternaries := func(n int) string { return `echo $(( ` + strings.Repeat("0?1:", n) + `7 ))` }
+	if res := sh.Run(context.Background(), ternaries(60)); res.Stdout != "7\n" {
+		t.Errorf("60 ternaries: exit %d, %q, %q", res.ExitCode, res.Stdout, res.Stderr)
+	}
+	if res := sh.Run(context.Background(), ternaries(300)); res.ExitCode == 0 || !strings.Contains(res.Stderr, "nested more than 256 levels deep") {
+		t.Errorf("300 ternaries: exit %d, %q", res.ExitCode, res.Stderr)
+	}
+	if res := sh.Run(context.Background(), `echo $(( 10 - 2 - 3 )) $(( 2 * 3 + 4 * 5 )) $(( 1 - 1 - 1 ))`); res.Stdout != "5 26 -1\n" {
+		t.Errorf("associativity and precedence: %q, %q", res.Stdout, res.Stderr)
 	}
 }

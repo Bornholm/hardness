@@ -99,6 +99,13 @@ type Config struct {
 	// A pointer to a parameter expansion node, if we're inside one.
 	// Necessary for ${LINENO}.
 	curParam *syntax.ParamExp
+
+	// arithmDepth counts the nested calls of Arithm, the values of
+	// variables it evaluates included. Added by hardness.
+	arithmDepth int
+	// arithmWork counts the bytes of operands and of values of variables
+	// read since the last ResetArithmWork. Added by hardness.
+	arithmWork int
 }
 
 // UnexpectedCommandError is returned if a command substitution is encountered

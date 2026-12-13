@@ -1878,5 +1878,15 @@
   "script": "printf 'abcdef\\n' | cut -b2,4-5",
   "stdout": "bde\n",
   "code": 0
+ },
+ {
+  "script": "sed q1000 fruits; echo $?",
+  "stdout": "banana\n232\n",
+  "code": 0
+ },
+ {
+  "script": "sed 'q99999999999' fruits; echo $?",
+  "stdout": "banana\n255\n",
+  "code": 0
  }
 ]

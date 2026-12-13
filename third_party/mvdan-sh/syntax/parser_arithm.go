@@ -66,7 +66,7 @@ func (p *Parser) arithmExprTernary(compact bool) ArithmExpr {
 	}
 	colonPos := p.pos
 	p.nextArithOp(compact)
-	falseExpr := p.arithmExprTernary(compact)
+	falseExpr := p.nestedArithm(p.arithmExprTernary, compact) // nestedArithm added by hardness
 	if falseExpr == nil {
 		p.followErrExp(colonPos, TernColon)
 	}
@@ -264,6 +264,8 @@ func (p *Parser) nextArithOp(compact bool) {
 
 // arithmExprBinary is used for all left-associative binary operators
 func (p *Parser) arithmExprBinary(compact bool, nextOp func(bool) ArithmExpr, operators ...BinAritOperator) ArithmExpr {
+	ops := 0 // added by hardness: see enterArithmChain
+	defer func() { p.nesting -= ops / ArithmChainWeight }()
 	value := nextOp(compact)
 	for {
 		var foundOp BinAritOperator
@@ -283,6 +285,9 @@ func (p *Parser) arithmExprBinary(compact bool, nextOp func(bool) ArithmExpr, op
 		}
 
 		pos := p.pos
+		if !p.enterArithmChain(&ops) {
+			return nil
+		}
 		p.nextArithOp(compact)
 		y := nextOp(compact)
 		if y == nil {

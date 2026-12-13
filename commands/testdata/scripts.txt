@@ -381,3 +381,5 @@ sed '2q5' fruits; echo $?
 sed q fruits; echo $?
 cp fruits run.sh; chmod 755 run.sh; sed -i 's/a/b/' run.sh; ls -l run.sh | cut -c1-10; chmod 600 run.sh; sed -i 's/b/c/' run.sh; ls -l run.sh | cut -c1-10
 printf 'abcdef\n' | cut -b2,4-5
+sed q1000 fruits; echo $?
+sed 'q99999999999' fruits; echo $?

@@ -15,6 +15,12 @@ import (
 	"github.com/bornholm/hardness/mcp/wasmhost"
 )
 
+// testModule is the copy of the module that make build puts next to the
+// server, which embeds it. Go caches a test result until a file the test
+// opened changes, but only for files of the module of the test: a test that
+// read web/hardness.wasm would keep its result after the module is rebuilt.
+const testModule = "../cmd/hardness-mcp/hardness.wasm"
+
 var (
 	engineOnce sync.Once
 	engine     *wasmhost.Engine
@@ -26,7 +32,7 @@ var (
 func newInstance(t *testing.T, opts wasmhost.InstanceOptions) *wasmhost.Instance {
 	t.Helper()
 	engineOnce.Do(func() {
-		module, err := os.ReadFile("../../web/hardness.wasm")
+		module, err := os.ReadFile(testModule)
 		if err != nil {
 			engineErr = err
 			return
@@ -193,7 +199,7 @@ func TestClosedInstanceRefusesRequests(t *testing.T) {
 }
 
 func TestCacheDirMustBePrivate(t *testing.T) {
-	module, err := os.ReadFile("../../web/hardness.wasm")
+	module, err := os.ReadFile(testModule)
 	if err != nil {
 		t.Skip(err)
 	}
@@ -239,7 +245,7 @@ func TestFilesNearTheQuotaSurviveACrash(t *testing.T) {
 	if testing.Short() {
 		t.Skip("writes and restores 48 MiB")
 	}
-	module, err := os.ReadFile("../../web/hardness.wasm")
+	module, err := os.ReadFile(testModule)
 	if err != nil {
 		t.Skip(err)
 	}

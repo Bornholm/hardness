@@ -38,10 +38,12 @@ unless a host command gives it one.
 | Time of one script | `timeout_ms`, exit code 124. Under the MCP server, an instance that has not answered 5 s after it is closed and started again. | `Config` |
 | Output | `max_output_bytes` per stream | `Config` |
 | Files | `max_file_bytes` of content, `max_files` files and directories | `Config` |
+| Paths | 4095 bytes a path, 255 a name, 16 MiB for the paths of all the files of a `vfs.Memory`. A filesystem the host supplies sets its own limits, and a restore into it stages the files without that quota: their content comes from the host. | `vfs.MaxPath`, `vfs.MaxName`, `vfs.MemoryOptions` |
 | One value | `max_value_bytes`, `max_words`, `max_depth` | `Config` |
 | Memory of a session | `memory_bytes` under the MCP server, 512 MiB in a page | policy file, build |
 | Script size, commands started | `max_script_bytes`, `max_commands` | `Config` |
-| Nesting of a script | 256 levels of commands, words and expressions, a syntax error past them | `syntax.MaxNesting`, build |
+| Nesting of a script | 256 levels of commands, words and expressions, a syntax error past them; one level per command of a `\|` or `&&` chain, per 16 operators of a flat arithmetic chain; the values of variables evaluated in an expression included | `syntax.MaxNesting`, `syntax.ArithmChainWeight`, build |
+| Arithmetic work of one command | 256 KiB of operands and values of variables read, then the script stops | `expand.MaxArithmWork`, build |
 | Sessions, scripts per minute | `max_sessions`, `exec_per_minute`, `session_timeout` | policy file |
 
 A script that takes all the memory of its session crashes that session and no

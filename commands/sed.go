@@ -138,6 +138,16 @@ func (p *sedParser) number() (int, bool) {
 	return n, err == nil
 }
 
+// exitCode reads the exit code of q, keeping its low byte as an exit status
+// does: q1000 exits with 232, as in GNU sed, whatever the number of digits.
+func (p *sedParser) exitCode() int {
+	code := 0
+	for ; p.pos < len(p.src) && p.src[p.pos] >= '0' && p.src[p.pos] <= '9'; p.pos++ {
+		code = (code*10 + int(p.src[p.pos]-'0')) & 0xff
+	}
+	return code
+}
+
 // until reads up to the next delim that no backslash escapes, and moves past
 // it. An escaped delim loses its backslash; a "\n" becomes a line break.
 func (p *sedParser) until(delim byte) (string, bool) {
@@ -253,7 +263,7 @@ func (p *sedParser) commands(inBlock bool) ([]*sedCommand, error) {
 		case 'p', 'd':
 		case 'q':
 			p.skip(" \t")
-			cmd.exit, _ = p.number()
+			cmd.exit = p.exitCode()
 		case 's':
 			if err := p.substitution(cmd); err != nil {
 				return nil, err

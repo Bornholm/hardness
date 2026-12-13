@@ -23,9 +23,22 @@ var (
 	// ErrTooManyFiles is returned when a file or a directory would be one
 	// more than the filesystem allows.
 	ErrTooManyFiles = errors.New("too many files")
-	ErrIsDir        = errors.New("is a directory")
-	ErrNotDir       = errors.New("not a directory")
-	ErrNotEmpty     = errors.New("directory not empty")
+	// ErrNameTooLong is returned when a path or one of its names would be
+	// longer than MaxPath or MaxName.
+	ErrNameTooLong = errors.New("file name too long")
+	ErrIsDir       = errors.New("is a directory")
+	ErrNotDir      = errors.New("not a directory")
+	ErrNotEmpty    = errors.New("directory not empty")
+)
+
+// The limits of Linux on a path and on one name, in bytes. Memory refuses to
+// create a file or a directory past them, and to move a tree where one of its
+// paths would be past them, so that no path of a Memory is longer than
+// MaxPath: a snapshot lists every path in full, and a tree thousands of levels
+// deep would otherwise make it quadratic in the depth.
+const (
+	MaxPath = 4095
+	MaxName = 255
 )
 
 // FileSystem is what the shell and its commands need from a filesystem.

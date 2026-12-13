@@ -229,3 +229,92 @@ func TestMemoryReplaceWithBothWays(t *testing.T) {
 		t.Fatal("a.ReplaceWith(b) and b.ReplaceWith(a) deadlocked")
 	}
 }
+
+func TestMemoryRefusesPathsPastTheLimitsOfLinux(t *testing.T) {
+	m := vfs.NewMemory(vfs.MemoryOptions{})
+	long := "/" + strings.Repeat("n", vfs.MaxName+1)
+	if err := m.Mkdir(long, 0o755); !errors.Is(err, vfs.ErrNameTooLong) {
+		t.Errorf("Mkdir of a name of %d bytes: %v", vfs.MaxName+1, err)
+	}
+	if err := vfs.WriteFile(m, long, nil, 0o644); !errors.Is(err, vfs.ErrNameTooLong) {
+		t.Errorf("creating a file with a name of %d bytes: %v", vfs.MaxName+1, err)
+	}
+	// Directories of 99 bytes, 100 with the slash, up to MaxPath.
+	name := strings.Repeat("d", 99)
+	p := ""
+	for len(p)+100 <= vfs.MaxPath {
+		p += "/" + name
+		if err := m.Mkdir(p, 0o755); err != nil {
+			t.Fatalf("Mkdir at %d bytes: %v", len(p), err)
+		}
+	}
+	if err := m.Mkdir(p+"/"+name, 0o755); !errors.Is(err, vfs.ErrNameTooLong) {
+		t.Errorf("Mkdir past %d bytes: %v", vfs.MaxPath, err)
+	}
+	// A tree moved under a longer prefix cannot take its paths past it.
+	prefix := "/" + strings.Repeat("x", 99)
+	if err := m.Mkdir(prefix, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.Rename("/"+name, prefix+"/"+name); !errors.Is(err, vfs.ErrNameTooLong) {
+		t.Errorf("Rename of the deep tree 100 bytes lower: %v", err)
+	}
+	if _, err := m.Stat("/" + name); err != nil {
+		t.Errorf("the refused rename moved the tree: %v", err)
+	}
+}
+
+func TestMemoryCountsTheLengthOfPaths(t *testing.T) {
+	m := vfs.NewMemory(vfs.MemoryOptions{MaxPathBytes: 19})
+	for _, p := range []string{"/a", "/a/b", "/a/b/c"} { // 2+4+6 = 12 bytes
+		if err := m.Mkdir(p, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got := m.PathBytes(); got != 12 {
+		t.Errorf("PathBytes = %d, want 12", got)
+	}
+	if err := m.Mkdir("/a/b/c/d", 0o755); !errors.Is(err, vfs.ErrQuota) {
+		t.Errorf("Mkdir past the quota of paths: %v", err)
+	}
+	// /a to /aaa lengthens three paths by 2 bytes: 18.
+	if err := m.Rename("/a", "/aaa"); err != nil {
+		t.Fatal(err)
+	}
+	if got := m.PathBytes(); got != 18 {
+		t.Errorf("PathBytes after the rename = %d, want 18", got)
+	}
+	// /aaa to /aaaaa would need 24.
+	if err := m.Rename("/aaa", "/aaaaa"); !errors.Is(err, vfs.ErrQuota) {
+		t.Errorf("Rename past the quota of paths: %v", err)
+	}
+	if err := vfs.RemoveAll(m, "/aaa"); err != nil {
+		t.Fatal(err)
+	}
+	if got := m.PathBytes(); got != 0 {
+		t.Errorf("PathBytes of an empty filesystem = %d", got)
+	}
+}
+
+func TestMemoryCountsPathsWhenATreeReplacesAFile(t *testing.T) {
+	m := vfs.NewMemory(vfs.MemoryOptions{})
+	for _, p := range []string{"/d", "/d/x", "/d/x/y"} { // 2+4+6 = 12 bytes
+		if err := m.Mkdir(p, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := vfs.WriteFile(m, "/file", nil, 0o644); err != nil { // 5 bytes
+		t.Fatal(err)
+	}
+	// The three paths of the tree grow by 3 bytes each, the file goes:
+	// 12 + 9 = 21 bytes, "/file", "/file/x" and "/file/x/y".
+	if err := m.Rename("/d", "/file"); err != nil {
+		t.Fatal(err)
+	}
+	if got := m.PathBytes(); got != 21 {
+		t.Errorf("PathBytes = %d, want 21", got)
+	}
+	if got := m.Files(); got != 3 {
+		t.Errorf("Files = %d, want 3", got)
+	}
+}

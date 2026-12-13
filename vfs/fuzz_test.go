@@ -86,6 +86,9 @@ func FuzzMemory(f *testing.F) {
 		if count := countFiles(t, m, "/"); count != m.Files() {
 			t.Fatalf("the tree holds %d files and directories and the limit counts %d", count, m.Files())
 		}
+		if bytes := pathBytes(t, m, "/"); bytes != m.PathBytes() {
+			t.Fatalf("the paths of the tree take %d bytes and the quota counts %d", bytes, m.PathBytes())
+		}
 		total := used(t, m, "/")
 		if total != m.Used() {
 			t.Fatalf("the files hold %d bytes and the quota counts %d", total, m.Used())
@@ -103,8 +106,8 @@ func FuzzMemory(f *testing.F) {
 				t.Fatalf("RemoveAll(%q): %v", entry.Name(), err)
 			}
 		}
-		if m.Used() != 0 {
-			t.Fatalf("%d bytes are still counted in an empty filesystem", m.Used())
+		if m.Used() != 0 || m.PathBytes() != 0 {
+			t.Fatalf("%d bytes and %d bytes of paths are still counted in an empty filesystem", m.Used(), m.PathBytes())
 		}
 	})
 }
@@ -146,4 +149,21 @@ func countFiles(t *testing.T, m *vfs.Memory, dir string) int {
 		}
 	}
 	return count
+}
+
+// pathBytes adds up the lengths of the full paths below dir.
+func pathBytes(t *testing.T, m *vfs.Memory, dir string) int64 {
+	entries, err := m.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var total int64
+	for _, entry := range entries {
+		p := vfs.Clean(dir + "/" + entry.Name())
+		total += int64(len(p))
+		if entry.IsDir() {
+			total += pathBytes(t, m, p)
+		}
+	}
+	return total
 }
