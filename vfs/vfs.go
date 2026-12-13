@@ -54,10 +54,29 @@ type FileSystem interface {
 }
 
 // File is an open file.
+//
+// A file that also implements io.ReaderAt is read in parts without
+// rereading what comes before: without it, reading a file in parts, as
+// api does to copy the files of a session, takes time quadratic in its size.
 type File interface {
 	io.ReadWriteCloser
 	Stat() (fs.FileInfo, error)
 }
+
+// Replaceable is a filesystem whose whole tree can be swapped for another at
+// once, as *Memory does. api restores the files of a session that way,
+// without the copy it makes of any other filesystem to roll back a failed
+// restore. A filesystem that wraps a *Memory implements it by passing the
+// calls on, and may reset its own state in ReplaceWith.
+type Replaceable interface {
+	// Sibling returns an empty filesystem with the limits of this one.
+	Sibling() *Memory
+	// ReplaceWith moves the tree of other in place of this one, and leaves
+	// other empty: see Memory.ReplaceWith.
+	ReplaceWith(other *Memory) error
+}
+
+var _ Replaceable = (*Memory)(nil)
 
 // ChangeTracker is implemented by filesystems that can tell what changed, so
 // that a host can copy the changes elsewhere instead of the whole tree.

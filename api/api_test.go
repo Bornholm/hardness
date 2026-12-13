@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io/fs"
 	"reflect"
 	"strings"
 	"sync"
@@ -12,6 +13,7 @@ import (
 
 	"github.com/bornholm/hardness/api"
 	"github.com/bornholm/hardness/hostcmd"
+	"github.com/bornholm/hardness/vfs"
 )
 
 func call(t *testing.T, s *api.Session, req api.Request) api.Response {
@@ -647,5 +649,73 @@ func TestLargeFilesTravelInChunks(t *testing.T) {
 		if res := call(t, s, req); res.OK {
 			t.Errorf("%s was read", name)
 		}
+	}
+}
+
+// wrapped passes every call on to a *vfs.Memory and counts the ReadDir calls,
+// which copying its tree would make.
+type wrapped struct {
+	vfs.FileSystem
+	memory   *vfs.Memory
+	readDirs int
+}
+
+func (w *wrapped) ReadDir(p string) ([]fs.DirEntry, error) {
+	w.readDirs++
+	return w.FileSystem.ReadDir(p)
+}
+
+// replaceable is wrapped with vfs.Replaceable.
+type replaceable struct {
+	*wrapped
+	replaced int
+}
+
+func (r *replaceable) Sibling() *vfs.Memory { return r.memory.Sibling() }
+
+func (r *replaceable) ReplaceWith(other *vfs.Memory) error {
+	r.replaced++
+	return r.memory.ReplaceWith(other)
+}
+
+// A filesystem that wraps a vfs.Memory is restored without a copy when it
+// implements vfs.Replaceable, and with one otherwise.
+func TestRestoreIntoAWrappedFilesystem(t *testing.T) {
+	first := newSession(t)
+	call(t, first, api.Request{Op: "exec", Script: `mkdir d && echo kept > d/f`})
+	snapshot, contents := snapshotOf(t, first)
+
+	newWrapped := func() *wrapped {
+		memory := vfs.NewMemory(vfs.MemoryOptions{})
+		return &wrapped{FileSystem: memory, memory: memory}
+	}
+	plain := newWrapped()
+	swapping := &replaceable{wrapped: newWrapped()}
+	for name, w := range map[string]*wrapped{"without Replaceable": plain, "with Replaceable": swapping.wrapped} {
+		var fsys vfs.FileSystem = w
+		if w == swapping.wrapped {
+			fsys = swapping
+		}
+		s, err := api.NewSession(api.Options{FS: fsys})
+		if err != nil {
+			t.Fatal(err)
+		}
+		call(t, s, api.Request{Op: "exec", Script: `echo gone > g`})
+		w.readDirs = 0
+		if res := restore(s, snapshot, contents); !res.OK {
+			t.Fatalf("%s: %s", name, res.Error)
+		}
+		if name == "with Replaceable" && w.readDirs != 0 {
+			t.Errorf("with Replaceable: the restore read %d directories, a copy of the tree", w.readDirs)
+		}
+		if out := call(t, s, api.Request{Op: "exec", Script: `cat d/f; ls`}).Result.Stdout; out != "kept\nd/\n" {
+			t.Errorf("%s: after the restore: %q", name, out)
+		}
+	}
+	if swapping.replaced != 1 {
+		t.Errorf("with Replaceable: %d swaps, want one", swapping.replaced)
+	}
+	if plain.readDirs == 0 {
+		t.Error("without Replaceable: the tree was not copied")
 	}
 }

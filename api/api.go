@@ -656,7 +656,7 @@ type stagedFile struct{ size, written int64 }
 func (s *Session) restoreBegin(snapshot *Snapshot) error {
 	s.staged = nil
 	var staged *vfs.Memory
-	if live, ok := s.sh.FS().(*vfs.Memory); ok {
+	if live, ok := s.sh.FS().(vfs.Replaceable); ok {
 		staged = live.Sibling()
 	} else {
 		staged = vfs.NewMemory(vfs.MemoryOptions{MaxBytes: s.maxBytes, MaxFiles: s.maxFiles})
@@ -792,8 +792,8 @@ func (s *Session) restoreCommit(ctx context.Context) error {
 // replaceFiles puts the tree of staged in place of the files of the session.
 func (s *Session) replaceFiles(staged *vfs.Memory) error {
 	live := s.sh.FS()
-	if memory, ok := live.(*vfs.Memory); ok {
-		return memory.ReplaceWith(staged)
+	if replaceable, ok := live.(vfs.Replaceable); ok {
+		return replaceable.ReplaceWith(staged)
 	}
 	// Another filesystem is rewritten, after a copy of it that brings it
 	// back if the new files do not fit.
