@@ -9,7 +9,6 @@ permissions:
   contents: read
 
 env:
-  TINYGO_VERSION: "0.43.0"
   GOLANGCI_LINT_VERSION: "v2.15.0"
 
 jobs:
@@ -25,11 +24,6 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version: 26
-      - name: Install TinyGo
-        run: |
-          # Outside the checkout: goreleaser refuses a tree with stray files.
-          curl -fsSL -o "$RUNNER_TEMP/tinygo.deb" "https://github.com/tinygo-org/tinygo/releases/download/v${TINYGO_VERSION}/tinygo_${TINYGO_VERSION}_amd64.deb"
-          sudo dpkg -i "$RUNNER_TEMP/tinygo.deb"
       - name: Fork of mvdan/sh is upstream plus the patch
         run: make check-fork
       - name: Lint
@@ -55,8 +49,8 @@ jobs:
       - name: Fuzz
         run: make fuzz FUZZTIME=20s
 
-  # The library declares Go 1.25 in go.mod: this job keeps that promise. It
-  # needs no TinyGo, the native tests do not load the module.
+  # The library declares Go 1.25 in go.mod: this job keeps that promise with
+  # the native tests, which do not load the module.
   go-oldest:
     runs-on: ubuntu-latest
     steps:

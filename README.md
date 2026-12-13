@@ -3,7 +3,7 @@
 A shell and a virtual filesystem for LLM agents, small enough to run in a
 browser tab. Prototype.
 
-The shell is written in Go and compiled to WebAssembly with TinyGo. It never
+The shell is written in Go and compiled to WebAssembly by the Go toolchain. It never
 touches its host: files live in memory, and a command is either a shell builtin
 or a Go function registered by the embedder. Anything else is refused.
 
@@ -15,7 +15,7 @@ or a Go function registered by the embedder. Anything else is refused.
 | `shell/` | Shell session: runs scripts, routes commands, records what ran |
 | `commands/` | `cat`, `ls`, `grep`, `sed`, `find`… written in Go on top of `vfs` |
 | `api/` | JSON requests and responses around a session |
-| `cmd/hardness-wasm/` | The WebAssembly module (TinyGo, `wasip1` reactor) |
+| `cmd/hardness-wasm/` | The WebAssembly module (`wasip1` reactor, capped at 512 MiB) |
 | `web/hardness.js` | JavaScript host for the module, on the calling thread (browsers and Node) |
 | `web/hardness-async.js` | `HardnessWorker`: the same API with promises, the module in a Web Worker |
 | `web/hardness-worker.js` | The worker script started by `HardnessWorker` |
@@ -33,7 +33,7 @@ or a Go function registered by the embedder. Anything else is refused.
 ## Usage
 
 ```sh
-make build   # needs TinyGo, writes web/hardness.wasm
+make build   # writes web/hardness.wasm, needs Go 1.24 or later
 make test    # Go tests, then the module under Node
 make test-browser   # the Web Worker mode, in a headless Chromium
 make check-types    # the TypeScript declarations, needs tsc

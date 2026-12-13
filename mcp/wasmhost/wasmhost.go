@@ -532,6 +532,10 @@ func hostRead(ctx context.Context, m wasm.Module, ptr uint32) {
 type tail struct {
 	mu  sync.Mutex
 	buf bytes.Buffer
+	// line is the line being printed, reason the first reason of a crash
+	// printed, which the stacks printed after it would push out of buf.
+	line   []byte
+	reason string
 }
 
 const tailBytes = 4096
@@ -543,19 +547,54 @@ func (t *tail) Write(p []byte) (int, error) {
 	if extra := t.buf.Len() - tailBytes; extra > 0 {
 		t.buf.Next(extra)
 	}
+	t.line = append(t.line, p...)
+	for {
+		end := bytes.IndexByte(t.line, '\n')
+		if end < 0 {
+			break
+		}
+		if t.reason == "" {
+			t.reason = crashReason(string(t.line[:end]))
+		}
+		t.line = t.line[end+1:]
+	}
+	if len(t.line) > tailBytes {
+		t.line = t.line[len(t.line)-tailBytes:]
+	}
 	return len(p), nil
+}
+
+// crashReason returns the reason of a crash when line gives one, as in
+// "fatal error: out of memory", or "".
+func crashReason(line string) string {
+	line = strings.TrimSpace(line)
+	for _, prefix := range []string{"fatal error: ", "panic: "} {
+		if reason, ok := strings.CutPrefix(line, prefix); ok {
+			return reason
+		}
+	}
+	return ""
 }
 
 func (t *tail) reset() {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	t.buf.Reset()
+	t.line, t.reason = nil, ""
 }
 
-// last returns the last line printed that is not empty.
+// last returns the reason of a crash: the first one printed, as in
+// "fatal error: out of memory" without its prefix, or else the last line
+// printed that is not empty.
 func (t *tail) last() string {
 	t.mu.Lock()
 	defer t.mu.Unlock()
+	if t.reason != "" {
+		return t.reason
+	}
+	if reason := crashReason(string(t.line)); reason != "" {
+		return reason
+	}
 	lines := strings.Split(strings.TrimSpace(t.buf.String()), "\n")
 	return strings.TrimSpace(lines[len(lines)-1])
 }

@@ -2,8 +2,8 @@
 // module: the host instantiates it, calls _initialize once, then calls the
 // exported functions below. See web/hardness.js for a host.
 //
-// Build it with make build: the stack size and the memory cap it passes to
-// TinyGo are part of what bounds a script.
+// Build it with make build: the memory cap it writes into the module, and
+// the limits of limits_wasip1.go, are part of what bounds a script.
 package main
 
 import (

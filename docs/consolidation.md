@@ -161,7 +161,9 @@ Chaque correction a un test de régression, sauf mention contraire.
 - **Pile du module wasm.** TinyGo donne à chaque goroutine une pile fixe et
   ne détecte pas son débordement. Avec la taille par défaut, une fonction
   shell récursive plantait le module dès 5 niveaux. La pile passe à 2 Mo, ce
-  que demandent les 64 niveaux permis.
+  que demandent les 64 niveaux permis. Remplacé le 13 décembre 2026 par
+  le compilateur Go standard, voir la phase 4 : ses piles grandissent à la
+  demande et un débordement arrête le module proprement.
 - **Intégration continue.** `.github/workflows/ci.yml` lance le contrôle du
   fork, le lint, les tests Go avec `-race`, les tests Node, le budget de
   taille, les types, les tests Chromium et les fuzzers. Il n'a jamais tourné :
@@ -227,7 +229,7 @@ Reste ouvert après cette phase :
   utilisateur ou un proxy qui authentifie.
 - Le module `mcp/` dépend de la bibliothèque par un `replace`, comme la démo.
   `go install` ne peut pas le construire de toute façon : le binaire embarque
-  `hardness.wasm`, que seul TinyGo produit. Décidé le 12 décembre 2026 : il est
+  `hardness.wasm`, que produit `make build`. Décidé le 12 décembre 2026 : il est
   distribué par des releases GitHub construites par goreleaser, binaires et
   image sur ghcr.io.
 - Un appel coûte environ 100 ms sous wazero pour un script trivial, à mesurer
@@ -236,6 +238,17 @@ Reste ouvert après cette phase :
   3,7 s, et environ 0,12 s par Mio pour la copie que l'hôte lit après un
   appel. Le ramasse-miettes de TinyGo, déjà en mode précis, est le premier
   suspect, sans preuve.
+
+  Traité le 13 décembre 2026. Trois causes : des tubes sans tampon, qui
+  changeaient de goroutine à chaque ligne écrite ; une pile de 2 Mo allouée
+  et remise à zéro pour chaque goroutine, dont une par appel de fonction
+  exportée ; et les vérifications d'annulation que wazero insère dans chaque
+  boucle. Les tubes ont un tampon de 64 Kio, l'hôte réutilise ses tampons,
+  et le module est compilé par Go et non plus par TinyGo : `echo` passe de
+  48 ms à 0,5 ms sous wazero, et écrire 48 Mio de 25 s à 0,8 s. Le module
+  grossit de 0,86 à 2,2 Mo compressé ; le calcul pur est environ 30 % plus
+  lent. Les vérifications de wazero restent, pour pouvoir arrêter un module
+  qui ne rend pas la main.
 
 ## Phase 5 : après la v1
 

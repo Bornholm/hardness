@@ -7,12 +7,13 @@ HOSTS ?=
 
 .PHONY: build build-mcp test test-browser check-types check-size check-fork lint fuzz demo clean
 
-# Build the WebAssembly module with TinyGo. The target file caps the memory of
-# the module at 512 MiB. The stack of a goroutine has a fixed size and TinyGo
-# does not notice when it overflows, so it is sized for the deepest calls
-# shell.DefaultMaxDepth allows: raise both together.
+# Build the WebAssembly module with Go, as a WASI reactor. The Go linker does
+# not declare a maximum memory: wasm-max-memory writes one into the module, so
+# that it cannot grow past it in any runtime. Keep it in step with
+# maxMemoryBytes in cmd/hardness-wasm.
 build:
-	tinygo build -target=./cmd/hardness-wasm/target.json -buildmode=c-shared -no-debug -stack-size=2MB -o $(WASM) ./cmd/hardness-wasm
+	GOOS=wasip1 GOARCH=wasm go build -buildmode=c-shared -trimpath -ldflags="-s -w" -o $(WASM) ./cmd/hardness-wasm
+	go run ./scripts/wasm-max-memory -max 512MiB $(WASM)
 	cp -f $(WASM) $(MCP_WASM)
 
 # Build the MCP server → ./hardness-mcp, with the module inside.

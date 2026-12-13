@@ -7,8 +7,8 @@ project_name: hardness
 
 before:
   hooks:
-    # Builds web/hardness.wasm with TinyGo and copies it where hardness-mcp
-    # embeds it from. Needs TinyGo.
+    # Builds web/hardness.wasm and copies it where hardness-mcp embeds it
+    # from.
     - make build
 
 builds:

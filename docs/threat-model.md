@@ -84,7 +84,7 @@ builtins ends at the timeout.
 - **Timing between sessions.** Sessions of one server share a process and its
   caches. Nothing here addresses side channels.
 - **Bugs in the runtime.** The boundary is the WebAssembly runtime. A flaw in
-  wazero, in the engine of the browser or in the code TinyGo generates is a
+  wazero, in the engine of the browser or in the code Go generates is a
   flaw in the sandbox. The interpreter is a copy of mvdan.cc/sh kept as a
   patch: its fixes arrive when someone runs `scripts/fork-mvdan.sh apply`.
 

@@ -1,4 +1,0 @@
-{
-  "inherits": ["wasip1"],
-  "ldflags": ["--max-memory=536870912"]
-}

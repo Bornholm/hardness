@@ -14,7 +14,7 @@ qu'un fichier ou une page web peut lui dicter une commande.
 ## L'idée
 
 `hardness` est un shell écrit en Go, compilé en WebAssembly, qui tient dans un
-fichier de 2,5 Mo (850 Ko compressé). Il s'exécute là où se trouve
+fichier de 8 Mo (2,2 Mo compressé). Il s'exécute là où se trouve
 l'utilisateur, dans l'onglet de son navigateur.
 
 Il ne touche jamais la machine qui l'héberge :
@@ -153,7 +153,7 @@ sachant.
 
 ```sh
 cp .env.dist .env     # renseigner API_URL et API_KEY du fournisseur
-make demo             # nécessite Go et TinyGo
+make demo             # nécessite Go
 ```
 
 Sans fournisseur configuré, la page fonctionne quand même, sans le chat : le
