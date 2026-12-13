@@ -406,8 +406,7 @@ func TestNestingIsBounded(t *testing.T) {
 }
 
 func TestArithmeticEvaluatesTheValuesOfVariables(t *testing.T) {
-	// As upstream, an error in an expression does not stop the script and
-	// leaves the exit code at 0, unlike Bash; only a limit stops it.
+	// As in Bash, an error in $((...)) stops the script with 1.
 	cases := []struct {
 		script, stdout, stderr string
 		fatal                  bool
@@ -422,11 +421,11 @@ func TestArithmeticEvaluatesTheValuesOfVariables(t *testing.T) {
 		{`x=y; y=z; z=7; echo $((x))`, "7\n", "", false},
 		{`echo $(( 2 ? 5 : 6 ))`, "5\n", "", false},
 		{`x='x+1'; echo $((x)); echo after`, "", "expression recursion level exceeded", true},
-		{`x='1 +'; echo $((x))`, "", "arithmetic syntax error", false},
-		{`x='1 2'; echo $((x))`, "", "does not continue the expression", false},
-		{`x='$(echo 7)'; echo $((x))`, "", "operand expected", false},
-		{"x='`echo 7`'; echo $((x))", "", "operand expected", false},
-		{`a=(1 2); x='a[$(echo ran >&2; echo 1)]'; echo $((x))`, "", "operand expected", false},
+		{`x='1 +'; echo $((x))`, "", "arithmetic syntax error", true},
+		{`x='1 2'; echo $((x))`, "", "does not continue the expression", true},
+		{`x='$(echo 7)'; echo $((x))`, "", "operand expected", true},
+		{"x='`echo 7`'; echo $((x))", "", "operand expected", true},
+		{`a=(1 2); x='a[$(echo ran >&2; echo 1)]'; echo $((x))`, "", "operand expected", true},
 	}
 	sh := newShell(t, shell.Options{})
 	for _, c := range cases {
@@ -445,11 +444,12 @@ func TestArithmeticEvaluatesTheValuesOfVariables(t *testing.T) {
 	deep := func(n int) string {
 		return `y='` + r("(", n) + "1" + r(")", n) + `'; echo $(( ` + r("(", n) + "y" + r(")", n) + " ))"
 	}
-	if res := sh.Run(context.Background(), deep(100)); res.ExitCode != 0 || res.Stdout != "1\n" {
-		t.Errorf("100 levels and 100 more in a value: exit %d, %q, %q", res.ExitCode, res.Stdout, res.Stderr)
+	// A parenthesis counts two levels of the parser.
+	if res := sh.Run(context.Background(), deep(50)); res.ExitCode != 0 || res.Stdout != "1\n" {
+		t.Errorf("50 parentheses and 50 more in a value: exit %d, %q, %q", res.ExitCode, res.Stdout, res.Stderr)
 	}
-	if res := sh.Run(context.Background(), deep(200)); res.ExitCode == 0 || !strings.Contains(res.Stderr, "expression recursion level exceeded") {
-		t.Errorf("200 levels and 200 more in a value: exit %d, %q", res.ExitCode, res.Stderr)
+	if res := sh.Run(context.Background(), deep(100)); res.ExitCode == 0 || !strings.Contains(res.Stderr, "expression recursion level exceeded") {
+		t.Errorf("100 parentheses and 100 more in a value: exit %d, %q", res.ExitCode, res.Stderr)
 	}
 	// Each value names the one below twice: 2^30 evaluations of v0 within
 	// one command, which the deadline cannot interrupt. The work is bounded.
@@ -488,12 +488,12 @@ func TestFlatArithmeticChains(t *testing.T) {
 	sh := newShell(t, shell.Options{})
 	chain := func(n int) string { return `echo $(( 1` + strings.Repeat("+1", n) + ` ))` }
 	// Evaluated in a loop: no level of nesting, nor of recursion, per term.
-	if res := sh.Run(context.Background(), chain(4000)); res.ExitCode != 0 || res.Stdout != "4001\n" {
-		t.Errorf("4000 operators: exit %d, %q, %q", res.ExitCode, res.Stdout, res.Stderr)
+	if res := sh.Run(context.Background(), chain(2000)); res.ExitCode != 0 || res.Stdout != "2001\n" {
+		t.Errorf("2000 operators: exit %d, %q, %q", res.ExitCode, res.Stdout, res.Stderr)
 	}
 	// syntax.Walk and the printer still recurse once per operator.
-	if res := sh.Run(context.Background(), chain(5000)); res.ExitCode == 0 || !strings.Contains(res.Stderr, "nested more than 256 levels deep") {
-		t.Errorf("5000 operators: exit %d, %q", res.ExitCode, res.Stderr)
+	if res := sh.Run(context.Background(), chain(2100)); res.ExitCode == 0 || !strings.Contains(res.Stderr, "nested more than 256 levels deep") {
+		t.Errorf("2100 operators: exit %d, %q", res.ExitCode, res.Stderr)
 	}
 	// The false branch of a ternary nests one level each.
 	ternaries := func(n int) string { return `echo $(( ` + strings.Repeat("0?1:", n) + `7 ))` }

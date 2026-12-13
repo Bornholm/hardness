@@ -5,8 +5,6 @@ package expand
 
 import (
 	"fmt"
-	"strconv"
-	"strings"
 
 	"github.com/bornholm/hardness/third_party/mvdan-sh/syntax"
 )
@@ -14,51 +12,47 @@ import (
 // TODO(v4): the arithmetic APIs should return int64 for portability with 32-bit systems,
 // even if Bash only supports native int sizes.
 
-func Arithm(cfg *Config, expr syntax.ArithmExpr) (int, error) {
-	// Added by hardness: see limits_hardness.go.
-	cfg.arithmDepth++
-	defer func() { cfg.arithmDepth-- }()
-	if cfg.arithmDepth > MaxArithmDepth {
-		return 0, ArithmDepthError{Limit: MaxArithmDepth}
+func Arithm(cfg *Config, expr syntax.ArithmExpr) (n int, err error) {
+	// Added by hardness: see arith_hardness.go.
+	if err := cfg.arithmEnter(); err != nil {
+		return 0, err
+	}
+	defer cfg.arithmLeave(&err)
+	if cfg.arithmDepth == 1 && hasExpansion(expr) {
+		if expr, err = cfg.arithmExpand(expr); err != nil || expr == nil {
+			return 0, err
+		}
 	}
 	switch expr := expr.(type) {
 	case *syntax.Word:
-		str, err := Literal(cfg, expr)
-		if err != nil {
-			return 0, err
-		}
-		// Added by hardness: an operand such as $x may expand to 16 MiB.
-		if err := cfg.chargeArithm(len(str)); err != nil {
-			return 0, err
-		}
-		if syntax.ValidName(str) {
-			return cfg.arithmVar(str)
-		}
-		return int(atoi(str)), nil
+		return cfg.arithmWord(expr) // added by hardness
 	case *syntax.ParenArithm:
 		return Arithm(cfg, expr.X)
 	case *syntax.UnaryArithm:
 		switch expr.Op {
 		case syntax.Inc, syntax.Dec:
-			name := expr.X.(*syntax.Word).Lit()
-			old_, err := cfg.arithmVar(name)
+			// Added by hardness: the operand may be an element of an array.
+			t, err := cfg.arithmTargetOf(expr.X)
 			if err != nil {
 				return 0, err
 			}
-			old := int64(old_)
+			old, err := cfg.arithmGet(t)
+			if err != nil {
+				return 0, err
+			}
 			val := old
 			if expr.Op == syntax.Inc {
 				val++
 			} else {
 				val--
 			}
-			if err := cfg.envSet(name, strconv.FormatInt(val, 10)); err != nil {
+			if err := cfg.arithmSet(t, val); err != nil {
 				return 0, err
 			}
 			if expr.Post {
-				return int(old), nil
+				return old, nil
 			}
-			return int(val), nil
+			return val, nil
 		}
 		val, err := Arithm(cfg, expr.X)
 		if err != nil {
@@ -107,18 +101,16 @@ func oneIf(b bool) int {
 	return 0
 }
 
-// atoi is like [strconv.ParseInt](s, 10, 64), but it ignores errors and trims whitespace.
-func atoi(s string) int64 {
-	s = strings.TrimSpace(s)
-	n, _ := strconv.ParseInt(s, 10, 64)
-	return n
-}
-
 func (cfg *Config) assgnArit(b *syntax.BinaryArithm) (int, error) {
-	name := b.X.(*syntax.Word).Lit()
+	// Added by hardness: the target may be an element of an array, whose
+	// index is evaluated once.
+	t, err := cfg.arithmTargetOf(b.X)
+	if err != nil {
+		return 0, err
+	}
 	var val int64
 	if b.Op != syntax.Assgn {
-		val_, err := cfg.arithmVar(name)
+		val_, err := cfg.arithmGet(t)
 		if err != nil {
 			return 0, err
 		}
@@ -159,7 +151,7 @@ func (cfg *Config) assgnArit(b *syntax.BinaryArithm) (int, error) {
 	case syntax.ShrAssgn:
 		val >>= uint(arg)
 	}
-	if err := cfg.envSet(name, strconv.FormatInt(val, 10)); err != nil {
+	if err := cfg.arithmSet(t, int(val)); err != nil {
 		return 0, err
 	}
 	return int(val), nil

@@ -304,6 +304,37 @@ Reste ouvert après cette phase :
   leur module : Go gardait leur résultat après une reconstruction. Ils lisent
   maintenant la copie que `make build` place dans le module `mcp`.
 
+- **Arithmétique compatible avec bash.** Corrigé le 13 décembre 2026 :
+  `$(( $a * 2 ))` développe `$a` avant d'analyser l'expression, comme bash,
+  et `a='1+2'` donne 5 au lieu de 0. Les bases (`0x10`, `010`, `2#101`,
+  jusqu'à 64), `let "x=1+1"`, `(( $n = 4 ))`, la lecture, l'affectation et
+  l'incrément d'un élément de tableau ou de tableau associatif, les indices
+  négatifs, `[[ x -eq 3 ]]` et l'erreur de `[ abc -eq 0 ]`, qui renvoie 2,
+  se comportent comme dans bash. Une erreur dans `$((...))` arrête le script
+  avec 1 ; dans `((...))` et `let`, elle renvoie 1. Le texte développé est
+  réanalysé sans `$` ni backquote : une valeur ne peut toujours pas lancer de
+  commande. Un indice au-delà de la longueur maximale d'un tableau est
+  refusé avant que le tableau grandisse. `shell/testdata/arithmetic.tsv`
+  liste 74 scripts ; un test compare leur sortie et leur code de sortie à
+  ceux de hardness, un autre à ceux de bash quand il est installé.
+  `declare -i` reste refusé. La revue Conclave a relevé quatre défauts,
+  corrigés avant le commit : `&&` et `||` évaluaient leur opérande droit, et
+  `$(( n && total/n ))` arrêtait le script quand `n` valait 0 ; `a[-1]=9`
+  et `a+=([-1]=9)` faisaient paniquer l'interpréteur ; une clé de tableau
+  associatif écrite comme une expression, `m[1+1]`, était refusée, et
+  `${m[1+1]}` paniquait déjà avant ; une erreur de profondeur laissait le
+  compteur décalé d'un niveau. En corrigeant les indices, il est apparu que
+  `a=([100000000]=x)` allouait le tableau entier avant toute vérification :
+  l'indice est maintenant borné avant, comme dans `a[i]=x`.
+- **Marge de pile mesurée après croissance.** La première exécution d'un
+  script profond agrandit la pile Go du module, et les suivantes partent de
+  plus haut dans la pile de V8 : 250 parenthèses passaient au premier essai
+  et plantaient au deuxième avec la moitié de la pile par défaut. Les
+  mesures exécutent maintenant chaque script trois fois. Une parenthèse et
+  un indice comptent deux niveaux, une chaîne plate un niveau par 8
+  opérateurs : aucune construction ne fait plus planter le module dans ces
+  conditions, le parseur les refuse avant.
+
 ## Phase 5 : après la v1
 
 - **Modules WASI comme commandes**, avec accès aux fichiers.

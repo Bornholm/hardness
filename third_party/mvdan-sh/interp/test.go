@@ -43,6 +43,9 @@ func (r *Runner) bashTest(ctx context.Context, expr syntax.TestExpr, classic boo
 			}
 			return ""
 		}
+		if isIntTest(x.Op) { // added by hardness, see arith_hardness.go
+			return r.intTest(x.Op, r.bashTest(ctx, x.X, classic), r.bashTest(ctx, x.Y, classic), classic)
+		}
 		if r.binTest(ctx, x.Op, r.bashTest(ctx, x.X, classic), r.bashTest(ctx, x.Y, classic)) {
 			return "1"
 		}

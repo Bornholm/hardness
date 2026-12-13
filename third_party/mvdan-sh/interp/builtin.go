@@ -538,7 +538,11 @@ func (r *Runner) builtin(ctx context.Context, pos syntax.Pos, name string, args 
 			exit.code = 2
 			return exit
 		}
+		r.testFailed = false // added by hardness: see intTest
 		exit.oneIf(r.bashTest(ctx, expr, true) == "")
+		if r.testFailed {
+			exit.code = 2
+		}
 	case "exec":
 		// TODO: Consider unix.Exec, i.e. actually replacing
 		// the process. It's in theory what a shell should do,

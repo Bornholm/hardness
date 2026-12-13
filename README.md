@@ -366,14 +366,16 @@ policy file of the MCP server.
   synchronously and browser storage is asynchronous. OPFS has synchronous
   access from a worker and could back a `vfs.FileSystem` directly.
 - `read` cannot be interrupted while it waits on a pipe.
-- As upstream, an error in an arithmetic expression, such as a division by
-  zero, is printed but leaves the exit code at 0 and lets the script go on.
-  Bash ends the script with 1.
-- Arithmetic differs from Bash elsewhere, as upstream does: `$(( $a ))` reads
-  the expansion of `$a` as a number, so `a='1+2'` gives 0 where Bash expands
-  the text of the expression before it parses it and gives 3; `0x10`, `010`
-  and `2#101` are read as decimal numbers, 0 or 10; `let "x=1+1"` sets
-  nothing. `$((a))` and `let x=1+1` work.
+- `declare -i` is refused, as upstream: `declare -i n; n='2*3'` does not
+  evaluate the value. `n=$((2*3))` does.
+- Arithmetic matches Bash on the cases of `shell/testdata/arithmetic.tsv`,
+  where a test checks the expected output and exit code against bash itself.
+  An expression that Bash would only refuse when it evaluates it, such as
+  `$(( 1 + ))`, is a syntax error of the whole script here, with exit code 2.
+  Messages are worded differently, and an index before the first element,
+  which reads as 0, prints none. The key of an associative array written as
+  an expression loses its spaces, `m[1 + 1]` names the key `1+1`, and a key
+  that holds a single quote is refused in arithmetic.
 
 ## Changes to mvdan.cc/sh
 
@@ -404,8 +406,12 @@ operating system:
 - `Runner.EndScript` forgets the traps and the `set` options of a script;
 - the parser refuses a script nested more than 256 levels deep
   (`syntax.MaxNesting`). A chain of `|` or `&&` counts one level per
-  command, a flat arithmetic chain such as `1+1+...` one level per 16
-  operators: an expression that does not nest holds up to 4096;
+  command, a flat arithmetic chain such as `1+1+...` one level per 8
+  operators, and a parenthesis or the index of an array two levels: 124
+  nested parentheses hold, and a flat chain of 2048 operators. Measured in
+  Node with half the default stack of V8, once a first script has grown the
+  Go stack of the module, every construction is refused before the engine
+  runs out of stack;
 - in an arithmetic expression, the value of a variable is evaluated as an
   expression, as Bash does: `x='1+2'; echo $((x))` prints 3 where upstream
   prints 0. A value that holds `$` or a backquote is an error, even in the
@@ -416,7 +422,19 @@ operating system:
   `v1='v0+v0'; v2='v1+v1'; ...` would otherwise double the work at each
   level, within one command that the deadline cannot interrupt. A flat chain
   is evaluated in a loop. `a ? b : c` picks `b` for any `a` other than 0, not
-  only 1.
+  only 1;
+- arithmetic follows Bash where upstream does not. `$(( $a * 2 ))` expands
+  `$a` before it parses the expression, so `a='1+2'` gives 5. `0x10`, `010`,
+  `2#101` and `64#_` are numbers in their base. `let "x=1+1"` and
+  `(( $n = 4 ))` assign. `a[1]`, `m[key]` and `a[-1]` are read, assigned and
+  incremented as elements, and `&&` and `||` evaluate their right side only
+  when it can change the result. `a[-1]=x` and `a+=([0]=x)` assign the element
+  they name. `[[ x -eq 3 ]]` evaluates both sides, and
+  `[ abc -eq 0 ]` prints "integer expression expected" and returns 2. An error
+  in `$((...))` or in the index of an assignment stops the script with 1, as
+  Bash does; in `((...))` and `let` it returns 1 and the script goes on. An
+  index past the limit on the length of an array is an error before the array
+  grows.
 
 ## Licence
 

@@ -277,11 +277,11 @@ func (r *Runner) setVarWithIndex(prev expand.Variable, name string, index syntax
 	case expand.Associative:
 		// if the existing variable is already an AssocArray, try our
 		// best to convert the key to a string
-		w, ok := index.(*syntax.Word)
-		if !ok {
+		k, err := expand.ArithmKey(r.ecfg, index) // added by hardness: m[1+1]=x
+		if err != nil {
+			r.expandErr(err)
 			return
 		}
-		k := r.literal(w)
 
 		// TODO: only clone when inside a subshell and getting a var from outside for the first time
 		prev.Map = maps.Clone(prev.Map)
@@ -292,8 +292,8 @@ func (r *Runner) setVarWithIndex(prev expand.Variable, name string, index syntax
 		r.setVar(name, prev)
 		return
 	}
-	k := r.arithm(index)
-	if r.indexTooLarge(name, k) {
+	k, ok := r.arrayIndex(name, index, len(list)) // added by hardness
+	if !ok {
 		return
 	}
 	for len(list) < k+1 {
@@ -372,7 +372,11 @@ func (r *Runner) assignVal(prev expand.Variable, as *syntax.Assign, valType stri
 	if valType == "-A" {
 		amap := make(map[string]string, len(elems))
 		for _, elem := range elems {
-			k := r.literal(elem.Index.(*syntax.Word))
+			k, err := expand.ArithmKey(r.ecfg, elem.Index) // added by hardness: ([1+1]=x)
+			if err != nil {
+				r.expandErr(err)
+				return prev
+			}
 			amap[k] = r.literal(elem.Value)
 		}
 		if !as.Append {
@@ -383,50 +387,49 @@ func (r *Runner) assignVal(prev expand.Variable, as *syntax.Assign, valType stri
 		// TODO
 		return prev
 	}
-	// Evaluate values for each array element.
-	elemValues := make([]struct {
-		index  int
-		values []string
-	}, len(elems))
-	var index, maxIndex int
-	for i, elem := range elems {
+	// Changed by hardness: the elements are written into the list one after
+	// the other, as Bash does, so that an index is checked before the list
+	// grows to it, a negative one counts from the end, and a+=([0]=x)
+	// replaces the first element instead of adding one.
+	var list []string
+	if as.Append {
+		switch prev.Kind {
+		case expand.String:
+			list = []string{prev.Str}
+		case expand.Indexed:
+			list = slices.Clone(prev.List)
+		case expand.Associative:
+			return prev // TODO, as upstream
+		}
+	}
+	name := as.Name.Value
+	index := len(list)
+	for _, elem := range elems {
+		var values []string
 		if elem.Index != nil {
-			// Index resets our index with a literal value.
-			index = r.arithm(elem.Index)
-			elemValues[i].values = []string{r.literal(elem.Value)}
+			k, ok := r.arrayIndex(name, elem.Index, len(list))
+			if !ok {
+				return prev // the array stays as it was
+			}
+			index = k
+			values = []string{r.literal(elem.Value)}
 		} else {
 			// Implicit index, advancing for every word.
-			elemValues[i].values = r.fields(elem.Value)
+			values = r.fields(elem.Value)
 		}
-		elemValues[i].index = index
-		index += len(elemValues[i].values)
-		maxIndex = max(maxIndex, index)
-	}
-	// Flatten down the values.
-	strs := make([]string, maxIndex)
-	for _, ev := range elemValues {
-		for i, str := range ev.values {
-			strs[ev.index+i] = str
+		if len(values) == 0 {
+			continue
 		}
+		if r.indexTooLarge(name, index+len(values)-1) {
+			return prev
+		}
+		for len(list) < index+len(values) {
+			list = append(list, "")
+		}
+		copy(list[index:], values)
+		index += len(values)
 	}
-	if !as.Append {
-		prev.Kind = expand.Indexed
-		prev.List = strs
-		return prev
-	}
-	switch prev.Kind {
-	case expand.Unknown:
-		prev.Kind = expand.Indexed
-		prev.List = strs
-	case expand.String:
-		prev.Kind = expand.Indexed
-		prev.List = append([]string{prev.Str}, strs...)
-	case expand.Indexed:
-		prev.List = append(prev.List, strs...)
-	case expand.Associative:
-		// TODO
-	default:
-		panic(fmt.Sprintf("unhandled conversion of kind %d", prev.Kind))
-	}
+	prev.Kind = expand.Indexed
+	prev.List = list
 	return prev
 }

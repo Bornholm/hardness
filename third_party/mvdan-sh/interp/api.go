@@ -43,6 +43,8 @@ type Runner struct {
 	// limits and funcDepth are added by hardness, see limits_hardness.go.
 	limits    limits
 	funcDepth int
+	// testFailed is added by hardness, see arith_hardness.go.
+	testFailed bool
 
 	// Env specifies the initial environment for the interpreter, which must
 	// not be nil. It can only be set via [Env].

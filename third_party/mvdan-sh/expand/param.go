@@ -409,7 +409,7 @@ func (cfg *Config) varInd(vr Variable, idx syntax.ArithmExpr) (string, error) {
 			}
 			return strings.Join(strs, " "), nil
 		}
-		val, err := Literal(cfg, idx.(*syntax.Word))
+		val, err := cfg.arithmKey(idx) // added by hardness: m[1+1] does not panic
 		if err != nil {
 			return "", err
 		}

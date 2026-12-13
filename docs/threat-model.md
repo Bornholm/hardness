@@ -42,8 +42,9 @@ unless a host command gives it one.
 | One value | `max_value_bytes`, `max_words`, `max_depth` | `Config` |
 | Memory of a session | `memory_bytes` under the MCP server, 512 MiB in a page | policy file, build |
 | Script size, commands started | `max_script_bytes`, `max_commands` | `Config` |
-| Nesting of a script | 256 levels of commands, words and expressions, a syntax error past them; one level per command of a `\|` or `&&` chain, per 16 operators of a flat arithmetic chain; the values of variables evaluated in an expression included | `syntax.MaxNesting`, `syntax.ArithmChainWeight`, build |
+| Nesting of a script | 256 levels of commands, words and expressions, a syntax error past them; one level per command of a `\|` or `&&` chain, per 8 operators of a flat arithmetic chain, two per parenthesis or array index; the values of variables evaluated in an expression included | `syntax.MaxNesting`, `syntax.ArithmChainWeight`, build |
 | Arithmetic work of one command | 256 KiB of operands and values of variables read, then the script stops | `expand.MaxArithmWork`, build |
+| Index of an array | below `max_words` for an indexed array, checked before the array grows, in arithmetic as in `a[i]=x` and `a=([i]=x)`; past it the script stops. The keys of an associative array count in `max_value_bytes` | `Config` |
 | Sessions, scripts per minute | `max_sessions`, `exec_per_minute`, `session_timeout` | policy file |
 
 A script that takes all the memory of its session crashes that session and no

@@ -1,20 +1,32 @@
 diff -ruN a/mvdan-sh/expand/arith.go b/mvdan-sh/expand/arith.go
 --- a/mvdan-sh/expand/arith.go
 +++ b/mvdan-sh/expand/arith.go
-@@ -15,25 +15,25 @@
+@@ -5,8 +5,6 @@
+ 
+ import (
+ 	"fmt"
+-	"strconv"
+-	"strings"
+ 
+ 	"github.com/bornholm/hardness/third_party/mvdan-sh/syntax"
+ )
+@@ -14,47 +12,47 @@
+ // TODO(v4): the arithmetic APIs should return int64 for portability with 32-bit systems,
  // even if Bash only supports native int sizes.
  
- func Arithm(cfg *Config, expr syntax.ArithmExpr) (int, error) {
-+	// Added by hardness: see limits_hardness.go.
-+	cfg.arithmDepth++
-+	defer func() { cfg.arithmDepth-- }()
-+	if cfg.arithmDepth > MaxArithmDepth {
-+		return 0, ArithmDepthError{Limit: MaxArithmDepth}
+-func Arithm(cfg *Config, expr syntax.ArithmExpr) (int, error) {
+-	switch expr := expr.(type) {
+-	case *syntax.Word:
+-		str, err := Literal(cfg, expr)
+-		if err != nil {
++func Arithm(cfg *Config, expr syntax.ArithmExpr) (n int, err error) {
++	// Added by hardness: see arith_hardness.go.
++	if err := cfg.arithmEnter(); err != nil {
++		return 0, err
 +	}
- 	switch expr := expr.(type) {
- 	case *syntax.Word:
- 		str, err := Literal(cfg, expr)
- 		if err != nil {
++	defer cfg.arithmLeave(&err)
++	if cfg.arithmDepth == 1 && hasExpansion(expr) {
++		if expr, err = cfg.arithmExpand(expr); err != nil || expr == nil {
  			return 0, err
  		}
 -		// recursively fetch vars
@@ -28,31 +40,49 @@ diff -ruN a/mvdan-sh/expand/arith.go b/mvdan-sh/expand/arith.go
 -				break
 -			}
 -			str = val
-+		// Added by hardness: an operand such as $x may expand to 16 MiB.
-+		if err := cfg.chargeArithm(len(str)); err != nil {
-+			return 0, err
-+		}
-+		if syntax.ValidName(str) {
-+			return cfg.arithmVar(str)
- 		}
+-		}
 -		// default to 0
- 		return int(atoi(str)), nil
+-		return int(atoi(str)), nil
++	}
++	switch expr := expr.(type) {
++	case *syntax.Word:
++		return cfg.arithmWord(expr) // added by hardness
  	case *syntax.ParenArithm:
  		return Arithm(cfg, expr.X)
-@@ -41,7 +41,11 @@
+ 	case *syntax.UnaryArithm:
  		switch expr.Op {
  		case syntax.Inc, syntax.Dec:
- 			name := expr.X.(*syntax.Word).Lit()
+-			name := expr.X.(*syntax.Word).Lit()
 -			old := atoi(cfg.envGet(name))
-+			old_, err := cfg.arithmVar(name)
++			// Added by hardness: the operand may be an element of an array.
++			t, err := cfg.arithmTargetOf(expr.X)
 +			if err != nil {
 +				return 0, err
 +			}
-+			old := int64(old_)
++			old, err := cfg.arithmGet(t)
++			if err != nil {
++				return 0, err
++			}
  			val := old
  			if expr.Op == syntax.Inc {
  				val++
-@@ -85,20 +89,12 @@
+ 			} else {
+ 				val--
+ 			}
+-			if err := cfg.envSet(name, strconv.FormatInt(val, 10)); err != nil {
++			if err := cfg.arithmSet(t, val); err != nil {
+ 				return 0, err
+ 			}
+ 			if expr.Post {
+-				return int(old), nil
++				return old, nil
+ 			}
+-			return int(val), nil
++			return val, nil
+ 		}
+ 		val, err := Arithm(cfg, expr.X)
+ 		if err != nil {
+@@ -85,20 +83,12 @@
  				return 0, err
  			}
  			b2 := expr.Y.(*syntax.BinaryArithm) // must have Op==TernColon
@@ -75,14 +105,29 @@ diff -ruN a/mvdan-sh/expand/arith.go b/mvdan-sh/expand/arith.go
  	default:
  		panic(fmt.Sprintf("unexpected arithm expr: %T", expr))
  	}
-@@ -120,7 +116,14 @@
+@@ -111,16 +101,21 @@
+ 	return 0
+ }
  
+-// atoi is like [strconv.ParseInt](s, 10, 64), but it ignores errors and trims whitespace.
+-func atoi(s string) int64 {
+-	s = strings.TrimSpace(s)
+-	n, _ := strconv.ParseInt(s, 10, 64)
+-	return n
+-}
+-
  func (cfg *Config) assgnArit(b *syntax.BinaryArithm) (int, error) {
- 	name := b.X.(*syntax.Word).Lit()
+-	name := b.X.(*syntax.Word).Lit()
 -	val := atoi(cfg.envGet(name))
++	// Added by hardness: the target may be an element of an array, whose
++	// index is evaluated once.
++	t, err := cfg.arithmTargetOf(b.X)
++	if err != nil {
++		return 0, err
++	}
 +	var val int64
 +	if b.Op != syntax.Assgn {
-+		val_, err := cfg.arithmVar(name)
++		val_, err := cfg.arithmGet(t)
 +		if err != nil {
 +			return 0, err
 +		}
@@ -91,18 +136,41 @@ diff -ruN a/mvdan-sh/expand/arith.go b/mvdan-sh/expand/arith.go
  	arg_, err := Arithm(cfg, b.Y)
  	if err != nil {
  		return 0, err
+@@ -156,7 +151,7 @@
+ 	case syntax.ShrAssgn:
+ 		val >>= uint(arg)
+ 	}
+-	if err := cfg.envSet(name, strconv.FormatInt(val, 10)); err != nil {
++	if err := cfg.arithmSet(t, int(val)); err != nil {
+ 		return 0, err
+ 	}
+ 	return int(val), nil
 diff -ruN a/mvdan-sh/expand/arith_hardness.go b/mvdan-sh/expand/arith_hardness.go
 --- a/mvdan-sh/expand/arith_hardness.go
 +++ b/mvdan-sh/expand/arith_hardness.go
-@@ -0,0 +1,154 @@
-+// Added by hardness: Bash evaluates the value of a variable named in an
-+// arithmetic expression as an expression of its own, where upstream reads
-+// only a number. x='1+2'; echo $((x)) prints 3.
+@@ -0,0 +1,650 @@
++// Added by hardness: arithmetic as Bash evaluates it, where upstream differs
++// without an error.
++//
++//   - A word that expands, $a or "$a" or $(cmd), is replaced by its text
++//     before the expression is parsed: a='1+2'; echo $(( $a * 2 )) prints 5.
++//   - The value of a variable, or of an element of an array, is evaluated as
++//     an expression of its own: x='1+2'; echo $(( x * 2 )) prints 6.
++//   - Numbers are decimal, 0x hexadecimal, 0 octal or base#digits, and a
++//     number that is none of these is an error.
++//   - An element of an array can be assigned and incremented.
++//
++// Unlike Bash, the text of an expansion or of a value may not hold $ or `:
++// Bash reports an error for both, except inside the index of an array, where
++// it runs a command substitution it finds there. Here it is always an error.
 +
 +package expand
 +
 +import (
++	"errors"
 +	"fmt"
++	"maps"
++	"slices"
 +	"strconv"
 +	"strings"
 +
@@ -127,17 +195,17 @@ diff -ruN a/mvdan-sh/expand/arith_hardness.go b/mvdan-sh/expand/arith_hardness.g
 +}
 +
 +// MaxArithmWork bounds the bytes of the operands and of the values of
-+// variables that arithmetic expressions read, parses and evaluate between two
-+// calls of [Config.ResetArithmWork]: the interpreter makes one per command,
++// variables that arithmetic expressions read, parse and evaluate between two
++// calls of [Config.ResetArithmWork]. The interpreter makes one per command,
 +// where it checks the deadline, so that echo $((x)) $((x)) ... shares one
-+// budget. The depth alone does not bound
-+// the work: v1='v0+v0'; v2='v1+v1'; ... evaluates v0 2^n times within one
-+// command, which the deadline of the script, checked between commands, cannot
-+// interrupt.
++// budget. The depth alone does not bound the work: v1='v0+v0'; v2='v1+v1';
++// ... evaluates v0 2^n times within one command, which the deadline of the
++// script, checked between commands, cannot interrupt.
 +const MaxArithmWork = 256 << 10
 +
 +// ArithmWorkError is returned for an expression that reads more than
-+// MaxArithmWork bytes of operands and values. The interpreter stops the script there.
++// MaxArithmWork bytes of operands and values. The interpreter stops the
++// script there.
 +type ArithmWorkError struct {
 +	Limit int
 +}
@@ -145,6 +213,28 @@ diff -ruN a/mvdan-sh/expand/arith_hardness.go b/mvdan-sh/expand/arith_hardness.g
 +func (e ArithmWorkError) Error() string {
 +	return fmt.Sprintf("arithmetic expression reads more than %d bytes of values", e.Limit)
 +}
++
++// ArrayIndexError is returned for an element of an array assigned past
++// [Config.MaxBraceWords], the bound on the length of an array. The
++// interpreter stops the script there.
++type ArrayIndexError struct {
++	Name  string
++	Limit int
++}
++
++func (e ArrayIndexError) Error() string {
++	return fmt.Sprintf("array %s over the limit of %d elements", e.Name, e.Limit)
++}
++
++// ArithmError is any error of an arithmetic expression, as [Arithm] and
++// [ArithmText] return it. Bash stops a script whose expansion fails this way,
++// in $((...)) or in ${s:offset}; the command (( )) and let only fail.
++type ArithmError struct {
++	Err error
++}
++
++func (e ArithmError) Error() string { return e.Err.Error() }
++func (e ArithmError) Unwrap() error { return e.Err }
 +
 +// ResetArithmWork starts a new budget of MaxArithmWork bytes.
 +func (cfg *Config) ResetArithmWork() { cfg.arithmWork = 0 }
@@ -156,6 +246,505 @@ diff -ruN a/mvdan-sh/expand/arith_hardness.go b/mvdan-sh/expand/arith_hardness.g
 +		return ArithmWorkError{Limit: MaxArithmWork}
 +	}
 +	return nil
++}
++
++// arithmEnter counts one more level of evaluation, unless it returns an
++// error. Each arithmEnter that succeeds is followed by an arithmLeave.
++func (cfg *Config) arithmEnter() error {
++	if cfg.arithmDepth >= MaxArithmDepth {
++		return ArithmDepthError{Limit: MaxArithmDepth}
++	}
++	cfg.arithmDepth++
++	return nil
++}
++
++// arithmLeave counts one level less, and wraps the error of the outermost
++// level in an ArithmError.
++func (cfg *Config) arithmLeave(err *error) {
++	cfg.arithmDepth--
++	if *err != nil && cfg.arithmDepth == 0 && !errors.As(*err, &ArithmError{}) {
++		*err = ArithmError{Err: *err}
++	}
++}
++
++// ArithmText evaluates s as Bash does each side of [[ a -eq b ]]: a name, a
++// number or an expression.
++func ArithmText(cfg *Config, s string) (n int, err error) {
++	if err := cfg.arithmEnter(); err != nil {
++		return 0, err
++	}
++	defer cfg.arithmLeave(&err)
++	if err := cfg.chargeArithm(len(s)); err != nil {
++		return 0, err
++	}
++	return cfg.arithmValue(s)
++}
++
++// nakedIndex reports whether p is an element of an array named without $ in
++// an expression, a[i].
++func nakedIndex(p *syntax.ParamExp) bool {
++	return p.Short && p.Index != nil && !p.Dollar.IsValid() && p.Param != nil
++}
++
++// hasExpansion reports whether expr holds a word that expands to text.
++func hasExpansion(expr syntax.ArithmExpr) bool {
++	switch x := expr.(type) {
++	case *syntax.Word:
++		for _, part := range x.Parts {
++			switch part := part.(type) {
++			case *syntax.Lit:
++			case *syntax.ParamExp:
++				if !nakedIndex(part) || hasExpansion(part.Index) {
++					return true
++				}
++			default:
++				return true
++			}
++		}
++		return false
++	case *syntax.ParenArithm:
++		return hasExpansion(x.X)
++	case *syntax.UnaryArithm:
++		return hasExpansion(x.X)
++	case *syntax.BinaryArithm:
++		return hasExpansion(x.X) || hasExpansion(x.Y)
++	}
++	return false
++}
++
++// arithmExpand writes expr back as text with each word expanded, and parses
++// that text: the expression Bash evaluates.
++func (cfg *Config) arithmExpand(expr syntax.ArithmExpr) (syntax.ArithmExpr, error) {
++	var b strings.Builder
++	if err := cfg.arithmRender(&b, expr); err != nil {
++		return nil, err
++	}
++	return cfg.arithmParse(b.String())
++}
++
++func (cfg *Config) arithmRender(b *strings.Builder, expr syntax.ArithmExpr) error {
++	switch x := expr.(type) {
++	case *syntax.Word:
++		if len(x.Parts) == 1 {
++			if p, ok := x.Parts[0].(*syntax.ParamExp); ok && nakedIndex(p) {
++				b.WriteString(p.Param.Value)
++				if cfg.Env.Get(p.Param.Value).Kind == Associative {
++					// The key, quoted so that it parses back as one word.
++					key, err := cfg.arithmKey(p.Index)
++					if err != nil {
++						return err
++					}
++					if strings.Contains(key, "'") {
++						return fmt.Errorf("%s[%s]: a key with a quote is not supported in arithmetic", p.Param.Value, key)
++					}
++					b.WriteString("['" + key + "']")
++					return nil
++				}
++				b.WriteByte('[')
++				if err := cfg.arithmRender(b, p.Index); err != nil {
++					return err
++				}
++				b.WriteByte(']')
++				return nil
++			}
++		}
++		s, err := Literal(cfg, x)
++		if err != nil {
++			return err
++		}
++		if err := cfg.chargeArithm(len(s)); err != nil {
++			return err
++		}
++		b.WriteString(s)
++	case *syntax.ParenArithm:
++		b.WriteByte('(')
++		if err := cfg.arithmRender(b, x.X); err != nil {
++			return err
++		}
++		b.WriteByte(')')
++	case *syntax.UnaryArithm:
++		if !x.Post {
++			// A space keeps - -1 from reading as --1.
++			b.WriteString(x.Op.String() + " ")
++		}
++		if err := cfg.arithmRender(b, x.X); err != nil {
++			return err
++		}
++		if x.Post {
++			b.WriteString(x.Op.String())
++		}
++	case *syntax.BinaryArithm:
++		if err := cfg.arithmRender(b, x.X); err != nil {
++			return err
++		}
++		b.WriteString(" " + x.Op.String() + " ")
++		return cfg.arithmRender(b, x.Y)
++	}
++	return nil
++}
++
++// arithmParse parses text as an expression that sits as deep as the current
++// evaluation: the levels of both share one budget. Text that holds $ or ` is
++// refused, so that what it expands to is never expanded again.
++func (cfg *Config) arithmParse(text string) (syntax.ArithmExpr, error) {
++	trimmed := strings.TrimSpace(text)
++	if strings.ContainsAny(outsideQuotes(text), "$`") {
++		return nil, fmt.Errorf("%s: arithmetic syntax error: operand expected", trimmed)
++	}
++	expr, err := syntax.NewParser().ArithmeticAt(strings.NewReader(text), cfg.arithmDepth)
++	if syntax.IsNestingError(err) {
++		// x='x+1' nests one level more each time it is evaluated.
++		return nil, ArithmDepthError{Limit: MaxArithmDepth}
++	}
++	if err != nil {
++		return nil, fmt.Errorf("%s: arithmetic syntax error: %w", trimmed, err)
++	}
++	return expr, nil
++}
++
++// outsideQuotes returns text without what it holds in single quotes, which
++// the parser reads as it is.
++func outsideQuotes(text string) string {
++	var b strings.Builder
++	for i, part := range strings.Split(text, "'") {
++		if i%2 == 0 {
++			b.WriteString(part)
++		}
++	}
++	return b.String()
++}
++
++// ArithmKey returns the key that the index of an associative array names: as
++// in Bash, its text, with the words in it expanded, and not its value.
++func ArithmKey(cfg *Config, index syntax.ArithmExpr) (string, error) {
++	return cfg.arithmKey(index)
++}
++
++func (cfg *Config) arithmKey(index syntax.ArithmExpr) (string, error) {
++	if w, ok := index.(*syntax.Word); ok {
++		return Literal(cfg, w)
++	}
++	var b strings.Builder
++	if err := cfg.keyRender(&b, index); err != nil {
++		return "", err
++	}
++	return b.String(), nil
++}
++
++// keyRender writes index back as text, as arithmRender does, but with no
++// space around the operators: 1+1 names the key "1+1". The spaces of the
++// script are not kept, so m[1 + 1] names the same key, where Bash names
++// "1 + 1".
++func (cfg *Config) keyRender(b *strings.Builder, expr syntax.ArithmExpr) error {
++	switch x := expr.(type) {
++	case *syntax.Word:
++		if len(x.Parts) == 1 {
++			if p, ok := x.Parts[0].(*syntax.ParamExp); ok && nakedIndex(p) {
++				b.WriteString(p.Param.Value + "[")
++				if err := cfg.keyRender(b, p.Index); err != nil {
++					return err
++				}
++				b.WriteByte(']')
++				return nil
++			}
++		}
++		s, err := Literal(cfg, x)
++		if err != nil {
++			return err
++		}
++		if err := cfg.chargeArithm(len(s)); err != nil {
++			return err
++		}
++		b.WriteString(s)
++	case *syntax.ParenArithm:
++		b.WriteByte('(')
++		if err := cfg.keyRender(b, x.X); err != nil {
++			return err
++		}
++		b.WriteByte(')')
++	case *syntax.UnaryArithm:
++		if !x.Post {
++			b.WriteString(x.Op.String())
++		}
++		if err := cfg.keyRender(b, x.X); err != nil {
++			return err
++		}
++		if x.Post {
++			b.WriteString(x.Op.String())
++		}
++	case *syntax.BinaryArithm:
++		if err := cfg.keyRender(b, x.X); err != nil {
++			return err
++		}
++		b.WriteString(x.Op.String())
++		return cfg.keyRender(b, x.Y)
++	}
++	return nil
++}
++
++// arithmWord evaluates an operand: a name, an element of an array, a number,
++// or a word that expands to one of those or to an expression.
++func (cfg *Config) arithmWord(w *syntax.Word) (int, error) {
++	if t, ok, err := cfg.arithmTarget(w); ok || err != nil {
++		if err != nil {
++			return 0, err
++		}
++		return cfg.arithmGet(t)
++	}
++	if lit := w.Lit(); lit != "" {
++		// Not a name: a number, or a token that is neither.
++		n, isNumber, err := arithmNumber(lit)
++		if !isNumber {
++			return 0, fmt.Errorf("%s: arithmetic syntax error: invalid arithmetic operator", lit)
++		}
++		return n, err
++	}
++	str, err := Literal(cfg, w)
++	if err != nil {
++		return 0, err
++	}
++	// An operand such as $x may expand to 16 MiB.
++	if err := cfg.chargeArithm(len(str)); err != nil {
++		return 0, err
++	}
++	return cfg.arithmValue(str)
++}
++
++// arithmValue evaluates the text of a value: a name, a number or an
++// expression.
++func (cfg *Config) arithmValue(str string) (int, error) {
++	trimmed := strings.TrimSpace(str)
++	if syntax.ValidName(trimmed) {
++		return cfg.arithmVar(trimmed)
++	}
++	return cfg.arithmText(str)
++}
++
++// arithmVar returns the value of the variable name. A name that holds
++// another name is followed; a value that is neither a name nor a number is
++// evaluated as an expression.
++func (cfg *Config) arithmVar(name string) (int, error) {
++	str := name
++	for i := 0; syntax.ValidName(str); i++ {
++		val := cfg.envGet(str)
++		if val == "" || i >= maxNameRefDepth {
++			// An unset variable, or a chain too long to follow, counts as 0.
++			return 0, nil
++		}
++		// Every value read is scanned, as a name, a number or an
++		// expression: a value of 16 MiB named by each of 4096 operands
++		// would otherwise be read 4096 times within one command.
++		if err := cfg.chargeArithm(len(val)); err != nil {
++			return 0, err
++		}
++		str = strings.TrimSpace(val)
++	}
++	return cfg.arithmText(str)
++}
++
++// arithmText evaluates text that is not a name: a number, or an expression.
++func (cfg *Config) arithmText(str string) (int, error) {
++	trimmed := strings.TrimSpace(str)
++	if trimmed == "" {
++		return 0, nil
++	}
++	if n, isNumber, err := arithmNumber(trimmed); isNumber {
++		return n, err
++	}
++	expr, err := cfg.arithmParse(str)
++	if err != nil || expr == nil {
++		return 0, err
++	}
++	return Arithm(cfg, expr)
++}
++
++// arithmNumber reads s as Bash reads a number in an expression: decimal, 0x
++// hexadecimal, 0 octal, or base#digits with a base from 2 to 64, whose digits
++// are 0-9, a-z, A-Z, @ and _, letters of either case being the same up to
++// base 36. Like Bash, it wraps around past 64 bits. isNumber is false when s
++// is not a single token that starts with a digit: a name, or an expression.
++func arithmNumber(s string) (n int, isNumber bool, err error) {
++	if s == "" || s[0] < '0' || s[0] > '9' {
++		return 0, false, nil
++	}
++	for i := 0; i < len(s); i++ {
++		c := s[i]
++		if !(c >= '0' && c <= '9' || c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c == '#' || c == '@' || c == '_') {
++			return 0, false, nil
++		}
++	}
++	base, digits := uint64(10), s
++	switch {
++	case strings.Contains(s, "#"):
++		i := strings.IndexByte(s, '#')
++		b, err := strconv.Atoi(s[:i])
++		if err != nil || b < 2 || b > 64 {
++			return 0, true, fmt.Errorf("%s: invalid arithmetic base", s)
++		}
++		base, digits = uint64(b), s[i+1:]
++	case len(s) > 1 && s[0] == '0' && (s[1] == 'x' || s[1] == 'X'):
++		base, digits = 16, s[2:]
++	case len(s) > 1 && s[0] == '0':
++		base, digits = 8, s[1:]
++	}
++	if digits == "" && base != 16 { // Bash reads 0x as 0
++		return 0, true, fmt.Errorf("%s: invalid number", s)
++	}
++	var v uint64
++	for i := 0; i < len(digits); i++ {
++		c := digits[i]
++		var d uint64
++		switch {
++		case c >= '0' && c <= '9':
++			d = uint64(c - '0')
++		case c >= 'a' && c <= 'z':
++			d = uint64(c-'a') + 10
++		case c >= 'A' && c <= 'Z':
++			d = uint64(c-'A') + 10
++			if base > 36 {
++				d += 26
++			}
++		case c == '@':
++			d = 62
++		case c == '_':
++			d = 63
++		default: // a second #
++			return 0, true, fmt.Errorf("%s: invalid number", s)
++		}
++		if d >= base {
++			return 0, true, fmt.Errorf("%s: value too great for base", s)
++		}
++		v = v*base + d
++	}
++	return int(int64(v)), true, nil
++}
++
++// arithmTarget is a variable an expression reads or writes: a name, or an
++// element of an array whose index or key is already evaluated.
++type arithmTarget struct {
++	name  string
++	elem  bool
++	assoc bool
++	index int
++	key   string
++}
++
++// arithmTargetOf returns the variable x names, for an assignment or ++.
++func (cfg *Config) arithmTargetOf(x syntax.ArithmExpr) (arithmTarget, error) {
++	if w, ok := x.(*syntax.Word); ok {
++		t, ok, err := cfg.arithmTarget(w)
++		if ok || err != nil {
++			return t, err
++		}
++		s, _ := Literal(cfg, w)
++		return arithmTarget{}, fmt.Errorf("%s: attempted assignment to non-variable", s)
++	}
++	return arithmTarget{}, fmt.Errorf("attempted assignment to non-variable")
++}
++
++// arithmTarget returns the variable w names, if it is a name or a[i]. The
++// index is evaluated now, once.
++func (cfg *Config) arithmTarget(w *syntax.Word) (arithmTarget, bool, error) {
++	if len(w.Parts) != 1 {
++		return arithmTarget{}, false, nil
++	}
++	switch p := w.Parts[0].(type) {
++	case *syntax.Lit:
++		if syntax.ValidName(p.Value) {
++			return arithmTarget{name: p.Value}, true, nil
++		}
++	case *syntax.ParamExp:
++		if !nakedIndex(p) {
++			break
++		}
++		t := arithmTarget{name: p.Param.Value, elem: true}
++		vr := cfg.Env.Get(t.name)
++		if vr.Kind == Associative {
++			key, err := cfg.arithmKey(p.Index)
++			t.assoc, t.key = true, key
++			return t, true, err
++		}
++		i, err := Arithm(cfg, p.Index)
++		if err != nil {
++			return t, true, err
++		}
++		if i < 0 && vr.Kind == Indexed {
++			// As in Bash, a negative index counts from the end.
++			i += len(vr.List)
++		}
++		// Still negative, the index names no element: as in Bash, it reads
++		// as 0 and an assignment to it is lost, without the message.
++		t.index = i
++		return t, true, nil
++	}
++	return arithmTarget{}, false, nil
++}
++
++// arithmGet returns the value of t, evaluated as an expression.
++func (cfg *Config) arithmGet(t arithmTarget) (int, error) {
++	if !t.elem {
++		return cfg.arithmVar(t.name)
++	}
++	vr := cfg.Env.Get(t.name)
++	var val string
++	switch {
++	case t.assoc:
++		val = vr.Map[t.key]
++	case t.index < 0:
++	case vr.Kind == Indexed && t.index < len(vr.List):
++		val = vr.List[t.index]
++	case vr.Kind == String && t.index == 0:
++		val = vr.Str
++	}
++	if err := cfg.chargeArithm(len(val)); err != nil {
++		return 0, err
++	}
++	return cfg.arithmValue(val)
++}
++
++// arithmSet assigns n to t.
++func (cfg *Config) arithmSet(t arithmTarget, n int) error {
++	s := strconv.Itoa(n)
++	if !t.elem {
++		return cfg.envSet(t.name, s)
++	}
++	wenv, ok := cfg.Env.(WriteEnviron)
++	if !ok {
++		return fmt.Errorf("environment is read-only")
++	}
++	vr := cfg.Env.Get(t.name)
++	vr.Set = true
++	if t.assoc {
++		m := maps.Clone(vr.Map)
++		if m == nil {
++			m = map[string]string{}
++		}
++		m[t.key] = s
++		vr.Map = m
++		return wenv.Set(t.name, vr)
++	}
++	if t.index < 0 {
++		return nil
++	}
++	// Bound the index before the list grows to it.
++	if cfg.MaxBraceWords > 0 && t.index >= cfg.MaxBraceWords {
++		return ArrayIndexError{Name: t.name, Limit: cfg.MaxBraceWords}
++	}
++	var list []string
++	switch vr.Kind {
++	case String:
++		if vr.IsSet() {
++			list = []string{vr.Str}
++		}
++	case Indexed:
++		list = slices.Clone(vr.List)
++	}
++	for len(list) <= t.index {
++		list = append(list, "")
++	}
++	list[t.index] = s
++	vr.Kind, vr.List, vr.Str = Indexed, list, ""
++	return wenv.Set(t.name, vr)
 +}
 +
 +// arithmChain evaluates a binary operation. A flat chain such as 1+1+...+1
@@ -177,6 +766,15 @@ diff -ruN a/mvdan-sh/expand/arith_hardness.go b/mvdan-sh/expand/arith_hardness.g
 +		return 0, err
 +	}
 +	for i := len(spine) - 1; i >= 0; i-- {
++		// As in Bash, && and || do not evaluate an operand that cannot
++		// change their result: n && total/n is 0 when n is.
++		switch op := spine[i].Op; {
++		case op == syntax.AndArit && left == 0:
++			continue
++		case op == syntax.OrArit && left != 0:
++			left = 1
++			continue
++		}
 +		right, err := Arithm(cfg, spine[i].Y)
 +		if err != nil {
 +			return 0, err
@@ -200,54 +798,6 @@ diff -ruN a/mvdan-sh/expand/arith_hardness.go b/mvdan-sh/expand/arith_hardness.g
 +		return false
 +	}
 +	return true
-+}
-+
-+// arithmVar returns the value of the variable name in an arithmetic
-+// expression. A name that holds another name is followed, as upstream does; a
-+// value that is neither a name nor a number is evaluated as an expression.
-+//
-+// Unlike Bash, a value may not hold $ or `: Bash reports an error for both,
-+// except inside the index of an array, where it runs a command substitution
-+// it finds there. Here it is always an error.
-+func (cfg *Config) arithmVar(name string) (int, error) {
-+	str := name
-+	for i := 0; syntax.ValidName(str); i++ {
-+		val := cfg.envGet(str)
-+		if val == "" || i >= maxNameRefDepth {
-+			// An unset variable, or a chain too long to follow, counts as 0.
-+			return 0, nil
-+		}
-+		// Every value read is scanned, as a name, a number or an
-+		// expression: a value of 16 MiB named by each of 4096 operands
-+		// would otherwise be read 4096 times within one command.
-+		if err := cfg.chargeArithm(len(val)); err != nil {
-+			return 0, err
-+		}
-+		str = val
-+	}
-+	trimmed := strings.TrimSpace(str)
-+	if trimmed == "" {
-+		return 0, nil
-+	}
-+	if n, err := strconv.ParseInt(trimmed, 10, 64); err == nil {
-+		return int(n), nil
-+	}
-+	if strings.ContainsAny(str, "$`") {
-+		return 0, fmt.Errorf("%s: arithmetic syntax error: operand expected", trimmed)
-+	}
-+	// The levels of the expression and of the value share one budget.
-+	expr, err := syntax.NewParser().ArithmeticAt(strings.NewReader(str), cfg.arithmDepth)
-+	if syntax.IsNestingError(err) {
-+		// x='x+1' nests one level more each time it is evaluated.
-+		return 0, ArithmDepthError{Limit: MaxArithmDepth}
-+	}
-+	if err != nil {
-+		return 0, fmt.Errorf("%s: arithmetic syntax error: %w", trimmed, err)
-+	}
-+	if expr == nil {
-+		return 0, nil
-+	}
-+	return Arithm(cfg, expr)
 +}
 diff -ruN a/mvdan-sh/expand/expand.go b/mvdan-sh/expand/expand.go
 --- a/mvdan-sh/expand/expand.go
@@ -375,21 +925,35 @@ diff -ruN a/mvdan-sh/expand/limits_hardness.go b/mvdan-sh/expand/limits_hardness
 +	}
 +	return span/incr + 1
 +}
+diff -ruN a/mvdan-sh/expand/param.go b/mvdan-sh/expand/param.go
+--- a/mvdan-sh/expand/param.go
++++ b/mvdan-sh/expand/param.go
+@@ -409,7 +409,7 @@
+ 			}
+ 			return strings.Join(strs, " "), nil
+ 		}
+-		val, err := Literal(cfg, idx.(*syntax.Word))
++		val, err := cfg.arithmKey(idx) // added by hardness: m[1+1] does not panic
+ 		if err != nil {
+ 			return "", err
+ 		}
 diff -ruN a/mvdan-sh/interp/api.go b/mvdan-sh/interp/api.go
 --- a/mvdan-sh/interp/api.go
 +++ b/mvdan-sh/interp/api.go
-@@ -40,6 +40,10 @@
+@@ -40,6 +40,12 @@
  // Runner's exported fields are meant to be configured via [RunnerOption];
  // once a Runner has been created, the fields should be treated as read-only.
  type Runner struct {
 +	// limits and funcDepth are added by hardness, see limits_hardness.go.
 +	limits    limits
 +	funcDepth int
++	// testFailed is added by hardness, see arith_hardness.go.
++	testFailed bool
 +
  	// Env specifies the initial environment for the interpreter, which must
  	// not be nil. It can only be set via [Env].
  	//
-@@ -97,7 +101,7 @@
+@@ -97,7 +103,7 @@
  	// statHandler is a function responsible for getting file stat. It must be non-nil.
  	statHandler StatHandlerFunc
  
@@ -398,7 +962,7 @@ diff -ruN a/mvdan-sh/interp/api.go b/mvdan-sh/interp/api.go
  	stdout io.Writer
  	stderr io.Writer
  
-@@ -150,7 +154,7 @@
+@@ -150,7 +156,7 @@
  	origDir    string
  	origParams []string
  	origOpts   runnerOpts
@@ -407,7 +971,7 @@ diff -ruN a/mvdan-sh/interp/api.go b/mvdan-sh/interp/api.go
  	origStdout io.Writer
  	origStderr io.Writer
  
-@@ -332,13 +336,7 @@
+@@ -332,13 +338,7 @@
  		if err != nil {
  			return fmt.Errorf("could not get absolute dir: %w", err)
  		}
@@ -422,7 +986,7 @@ diff -ruN a/mvdan-sh/interp/api.go b/mvdan-sh/interp/api.go
  		r.Dir = path
  		return nil
  	}
-@@ -510,22 +508,14 @@
+@@ -510,22 +510,14 @@
  	}
  }
  
@@ -449,7 +1013,7 @@ diff -ruN a/mvdan-sh/interp/api.go b/mvdan-sh/interp/api.go
  	}
  }
  
-@@ -801,6 +791,7 @@
+@@ -801,6 +793,7 @@
  		openHandler:    r.openHandler,
  		readDirHandler: r.readDirHandler,
  		statHandler:    r.statHandler,
@@ -457,7 +1021,7 @@ diff -ruN a/mvdan-sh/interp/api.go b/mvdan-sh/interp/api.go
  
  		// These can be set by functions like [Dir] or [Params], but
  		// builtins can overwrite them; reset the fields to whatever the
-@@ -997,6 +988,9 @@
+@@ -997,6 +990,9 @@
  		lastExit:       r.lastExit,
  
  		origStdout: r.origStdout, // used for process substitutions
@@ -467,6 +1031,131 @@ diff -ruN a/mvdan-sh/interp/api.go b/mvdan-sh/interp/api.go
  	}
  	r2.writeEnv = newOverlayEnviron(r.writeEnv, background)
  	// Funcs are copied, since they might be modified.
+diff -ruN a/mvdan-sh/interp/arith_hardness.go b/mvdan-sh/interp/arith_hardness.go
+--- a/mvdan-sh/interp/arith_hardness.go
++++ b/mvdan-sh/interp/arith_hardness.go
+@@ -0,0 +1,121 @@
++// Added by hardness: arithmetic errors and integer tests as in Bash.
++
++package interp
++
++import (
++	"errors"
++	"fmt"
++	"strconv"
++	"strings"
++
++	"github.com/bornholm/hardness/third_party/mvdan-sh/expand"
++	"github.com/bornholm/hardness/third_party/mvdan-sh/syntax"
++)
++
++// arithmOK evaluates expr for (( )), let, for (( )) and the index of an
++// array assignment. An error is printed and the command fails with 1, as in
++// Bash; only a limit or an unset variable under set -u stops the script.
++// Within a word, $((...)), the error goes to expandErr, which stops it.
++func (r *Runner) arithmOK(expr syntax.ArithmExpr) (int, bool) {
++	n, err := expand.Arithm(r.ecfg, expr)
++	if err == nil {
++		return n, true
++	}
++	if isLimitError(err) || errors.As(err, &expand.UnsetParameterError{}) {
++		r.expandErr(err)
++		return 0, false
++	}
++	r.errf("%v\n", err)
++	r.exit.code = 1
++	return 0, false
++}
++
++// arithmIndex evaluates the index of an array assignment, a[i]=x. As in
++// Bash, an error there stops the script, as one in $((...)) does.
++func (r *Runner) arithmIndex(expr syntax.ArithmExpr) (int, bool) {
++	n, err := expand.Arithm(r.ecfg, expr)
++	r.expandErr(err)
++	return n, err == nil
++}
++
++// arrayIndex evaluates the index of an element of the indexed array name, of
++// length elements. As in Bash, a negative index counts from the end, and one
++// before the first element stops the script, as does one over the limit on
++// the length of an array.
++func (r *Runner) arrayIndex(name string, expr syntax.ArithmExpr, length int) (int, bool) {
++	k, ok := r.arithmIndex(expr)
++	if !ok {
++		return 0, false
++	}
++	if k < 0 {
++		if k += length; k < 0 {
++			r.expandErr(expand.ArithmError{Err: fmt.Errorf("%s: bad array subscript", name)})
++			return 0, false
++		}
++	}
++	return k, !r.indexTooLarge(name, k)
++}
++
++func isIntTest(op syntax.BinTestOperator) bool {
++	switch op {
++	case syntax.TsEql, syntax.TsNeq, syntax.TsLeq, syntax.TsGeq, syntax.TsLss, syntax.TsGtr:
++		return true
++	}
++	return false
++}
++
++// intTest compares x and y for -eq and the like. [[ ]] evaluates each side as
++// an expression, as Bash does: [[ x -eq 3 ]] reads the variable x. test and
++// [ take integers only, and fail with 2 on anything else, where upstream
++// read it as 0.
++func (r *Runner) intTest(op syntax.BinTestOperator, xs, ys string, classic bool) string {
++	x, ok := r.testInt(xs, classic)
++	if !ok {
++		return ""
++	}
++	y, ok := r.testInt(ys, classic)
++	if !ok {
++		return ""
++	}
++	var result bool
++	switch op {
++	case syntax.TsEql:
++		result = x == y
++	case syntax.TsNeq:
++		result = x != y
++	case syntax.TsLeq:
++		result = x <= y
++	case syntax.TsGeq:
++		result = x >= y
++	case syntax.TsLss:
++		result = x < y
++	case syntax.TsGtr:
++		result = x > y
++	}
++	if result {
++		return "1"
++	}
++	return ""
++}
++
++func (r *Runner) testInt(s string, classic bool) (int, bool) {
++	if classic {
++		n, err := strconv.ParseInt(strings.TrimSpace(s), 10, 64)
++		if err != nil {
++			r.errf("%s: integer expression expected\n", s)
++			r.testFailed = true
++			return 0, false
++		}
++		return int(n), true
++	}
++	n, err := expand.ArithmText(r.ecfg, s)
++	if err != nil {
++		if isLimitError(err) {
++			r.expandErr(err)
++		} else {
++			r.errf("%v\n", err)
++		}
++		return 0, false
++	}
++	return n, true
++}
 diff -ruN a/mvdan-sh/interp/builtin.go b/mvdan-sh/interp/builtin.go
 --- a/mvdan-sh/interp/builtin.go
 +++ b/mvdan-sh/interp/builtin.go
@@ -541,7 +1230,19 @@ diff -ruN a/mvdan-sh/interp/builtin.go b/mvdan-sh/interp/builtin.go
  
  		exit = r.exit
  		exit.returning = false
-@@ -699,8 +716,8 @@
+@@ -521,7 +538,11 @@
+ 			exit.code = 2
+ 			return exit
+ 		}
++		r.testFailed = false // added by hardness: see intTest
+ 		exit.oneIf(r.bashTest(ctx, expr, true) == "")
++		if r.testFailed {
++			exit.code = 2
++		}
+ 	case "exec":
+ 		// TODO: Consider unix.Exec, i.e. actually replacing
+ 		// the process. It's in theory what a shell should do,
+@@ -699,8 +720,8 @@
  		var line []byte
  		var err error
  		if silent {
@@ -552,7 +1253,7 @@ diff -ruN a/mvdan-sh/interp/builtin.go b/mvdan-sh/interp/builtin.go
  		} else {
  			line, err = r.readLine(ctx, raw)
  		}
-@@ -1037,7 +1054,7 @@
+@@ -1037,7 +1058,7 @@
  
  	stopc := make(chan struct{})
  	stop := context.AfterFunc(ctx, func() {
@@ -561,7 +1262,7 @@ diff -ruN a/mvdan-sh/interp/builtin.go b/mvdan-sh/interp/builtin.go
  		close(stopc)
  	})
  	defer func() {
-@@ -1045,7 +1062,7 @@
+@@ -1045,7 +1066,7 @@
  			// The AfterFunc was started.
  			// Wait for it to complete, and reset the file's deadline.
  			<-stopc
@@ -697,7 +1398,7 @@ diff -ruN a/mvdan-sh/interp/limits_hardness.go b/mvdan-sh/interp/limits_hardness
 +
 +func isLimitError(err error) bool {
 +	return errors.As(err, &LimitError{}) || errors.As(err, &expand.BraceLimitError{}) || errors.As(err, &expand.ArithmDepthError{}) ||
-+		errors.As(err, &expand.ArithmWorkError{})
++		errors.As(err, &expand.ArithmWorkError{}) || errors.As(err, &expand.ArrayIndexError{})
 +}
 +
 +// PanicError is the fatal error of a script whose left side of a pipe
@@ -926,7 +1627,7 @@ diff -ruN a/mvdan-sh/interp/runner.go b/mvdan-sh/interp/runner.go
  			return nil
  		},
  		ProcSubst: func(ps *syntax.ProcSubst) (string, error) {
-@@ -190,6 +195,10 @@
+@@ -190,10 +195,17 @@
  	if err == nil {
  		return
  	}
@@ -937,7 +1638,24 @@ diff -ruN a/mvdan-sh/interp/runner.go b/mvdan-sh/interp/runner.go
  	errMsg := err.Error()
  	fmt.Fprintln(r.stderr, errMsg)
  	switch {
-@@ -303,6 +312,7 @@
+ 	case errors.As(err, &expand.UnsetParameterError{}):
++	case errors.As(err, &expand.ArithmError{}):
++		// Added by hardness: as in Bash, an expansion such as $((1/0))
++		// ends the script with 1. The command (( )) and let only fail.
+ 	case errMsg == "invalid indirect expansion":
+ 		// TODO: These errors are treated as fatal by bash.
+ 		// Make the error type reflect that.
+@@ -205,8 +217,7 @@
+ }
+ 
+ func (r *Runner) arithm(expr syntax.ArithmExpr) int {
+-	n, err := expand.Arithm(r.ecfg, expr)
+-	r.expandErr(err)
++	n, _ := r.arithmOK(expr) // added by hardness, see arith_hardness.go
+ 	return n
+ }
+ 
+@@ -303,6 +314,7 @@
  	if r.stop(ctx) {
  		return
  	}
@@ -945,7 +1663,7 @@ diff -ruN a/mvdan-sh/interp/runner.go b/mvdan-sh/interp/runner.go
  	r.exit = exitStatus{}
  	if st.Background || st.Disown {
  		r2 := r.subshell(true)
-@@ -475,7 +485,7 @@
+@@ -475,7 +487,7 @@
  				r.stmt(ctx, cm.Y)
  			}
  		case syntax.Pipe, syntax.PipeAll:
@@ -954,7 +1672,7 @@ diff -ruN a/mvdan-sh/interp/runner.go b/mvdan-sh/interp/runner.go
  			if err != nil {
  				r.exit.fatal(err) // not being able to create a pipe is rare but critical
  				return
-@@ -490,9 +500,16 @@
+@@ -490,9 +502,16 @@
  			r.stdin = pr
  			var wg sync.WaitGroup
  			wg.Go(func() {
@@ -972,7 +1690,7 @@ diff -ruN a/mvdan-sh/interp/runner.go b/mvdan-sh/interp/runner.go
  			})
  			r.stmt(ctx, cm.Y)
  			pr.Close()
-@@ -885,8 +902,8 @@
+@@ -885,8 +904,8 @@
  	}
  }
  
@@ -983,7 +1701,7 @@ diff -ruN a/mvdan-sh/interp/runner.go b/mvdan-sh/interp/runner.go
  	if err != nil {
  		return nil, err
  	}
-@@ -897,7 +914,7 @@
+@@ -897,7 +916,7 @@
  	if rd.Op != syntax.DashHdoc {
  		hdoc := r.document(rd.Hdoc)
  		go func() {
@@ -992,7 +1710,7 @@ diff -ruN a/mvdan-sh/interp/runner.go b/mvdan-sh/interp/runner.go
  			pw.Close()
  		}()
  		return pr, nil
-@@ -957,13 +974,14 @@
+@@ -957,13 +976,14 @@
  		case "2":
  			orig = &r.stderr
  		default:
@@ -1009,7 +1727,7 @@ diff -ruN a/mvdan-sh/interp/runner.go b/mvdan-sh/interp/runner.go
  		if err != nil {
  			return nil, err
  		}
-@@ -971,8 +989,8 @@
+@@ -971,8 +991,8 @@
  		// We write to the pipe in a new goroutine,
  		// as pipe writes may block once the buffer gets full.
  		go func() {
@@ -1020,7 +1738,7 @@ diff -ruN a/mvdan-sh/interp/runner.go b/mvdan-sh/interp/runner.go
  			pw.Close()
  		}()
  		return pr, nil
-@@ -985,7 +1003,8 @@
+@@ -985,7 +1005,8 @@
  		case "-":
  			*orig = io.Discard // closing the output writer
  		default:
@@ -1030,7 +1748,7 @@ diff -ruN a/mvdan-sh/interp/runner.go b/mvdan-sh/interp/runner.go
  		}
  		return nil, nil
  	case syntax.RdrIn, syntax.RdrOut, syntax.AppOut,
-@@ -996,7 +1015,8 @@
+@@ -996,7 +1017,8 @@
  		case "-":
  			r.stdin = nil // closing the input file
  		default:
@@ -1040,7 +1758,7 @@ diff -ruN a/mvdan-sh/interp/runner.go b/mvdan-sh/interp/runner.go
  		}
  		return nil, nil
  	default:
-@@ -1064,6 +1084,11 @@
+@@ -1064,6 +1086,11 @@
  	}
  	name := args[0]
  	if body := r.Funcs[name]; body != nil {
@@ -1052,7 +1770,7 @@ diff -ruN a/mvdan-sh/interp/runner.go b/mvdan-sh/interp/runner.go
  		// stack them to support nested func calls
  		oldParams := r.Params
  		r.Params = args[1:]
-@@ -1075,12 +1100,16 @@
+@@ -1075,12 +1102,16 @@
  		origEnv := r.writeEnv
  		r.writeEnv = &overlayEnviron{parent: r.writeEnv, funcScope: true}
  
@@ -1205,7 +1923,17 @@ diff -ruN a/mvdan-sh/interp/test.go b/mvdan-sh/interp/test.go
  	"github.com/bornholm/hardness/third_party/mvdan-sh/expand"
  	"github.com/bornholm/hardness/third_party/mvdan-sh/syntax"
  )
-@@ -97,7 +95,7 @@
+@@ -45,6 +43,9 @@
+ 			}
+ 			return ""
+ 		}
++		if isIntTest(x.Op) { // added by hardness, see arith_hardness.go
++			return r.intTest(x.Op, r.bashTest(ctx, x.X, classic), r.bashTest(ctx, x.Y, classic), classic)
++		}
+ 		if r.binTest(ctx, x.Op, r.bashTest(ctx, x.X, classic), r.bashTest(ctx, x.Y, classic)) {
+ 			return "1"
+ 		}
+@@ -97,7 +98,7 @@
  		if err1 != nil || err2 != nil {
  			return false
  		}
@@ -1214,7 +1942,7 @@ diff -ruN a/mvdan-sh/interp/test.go b/mvdan-sh/interp/test.go
  	case syntax.TsEql:
  		return atoi(x) == atoi(y)
  	case syntax.TsNeq:
-@@ -187,12 +185,7 @@
+@@ -187,12 +188,7 @@
  		case 2:
  			f = r.stderr
  		}
@@ -1241,20 +1969,177 @@ diff -ruN a/mvdan-sh/interp/vars.go b/mvdan-sh/interp/vars.go
  	if r.opts[optAllExport] {
  		vr.Exported = true
  	}
-@@ -290,6 +293,9 @@
+@@ -274,11 +277,11 @@
+ 	case expand.Associative:
+ 		// if the existing variable is already an AssocArray, try our
+ 		// best to convert the key to a string
+-		w, ok := index.(*syntax.Word)
+-		if !ok {
++		k, err := expand.ArithmKey(r.ecfg, index) // added by hardness: m[1+1]=x
++		if err != nil {
++			r.expandErr(err)
+ 			return
+ 		}
+-		k := r.literal(w)
+ 
+ 		// TODO: only clone when inside a subshell and getting a var from outside for the first time
+ 		prev.Map = maps.Clone(prev.Map)
+@@ -289,7 +292,10 @@
+ 		r.setVar(name, prev)
  		return
  	}
- 	k := r.arithm(index)
-+	if r.indexTooLarge(name, k) {
+-	k := r.arithm(index)
++	k, ok := r.arrayIndex(name, index, len(list)) // added by hardness
++	if !ok {
 +		return
 +	}
  	for len(list) < k+1 {
  		list = append(list, "")
  	}
+@@ -366,7 +372,11 @@
+ 	if valType == "-A" {
+ 		amap := make(map[string]string, len(elems))
+ 		for _, elem := range elems {
+-			k := r.literal(elem.Index.(*syntax.Word))
++			k, err := expand.ArithmKey(r.ecfg, elem.Index) // added by hardness: ([1+1]=x)
++			if err != nil {
++				r.expandErr(err)
++				return prev
++			}
+ 			amap[k] = r.literal(elem.Value)
+ 		}
+ 		if !as.Append {
+@@ -377,50 +387,49 @@
+ 		// TODO
+ 		return prev
+ 	}
+-	// Evaluate values for each array element.
+-	elemValues := make([]struct {
+-		index  int
+-		values []string
+-	}, len(elems))
+-	var index, maxIndex int
+-	for i, elem := range elems {
++	// Changed by hardness: the elements are written into the list one after
++	// the other, as Bash does, so that an index is checked before the list
++	// grows to it, a negative one counts from the end, and a+=([0]=x)
++	// replaces the first element instead of adding one.
++	var list []string
++	if as.Append {
++		switch prev.Kind {
++		case expand.String:
++			list = []string{prev.Str}
++		case expand.Indexed:
++			list = slices.Clone(prev.List)
++		case expand.Associative:
++			return prev // TODO, as upstream
++		}
++	}
++	name := as.Name.Value
++	index := len(list)
++	for _, elem := range elems {
++		var values []string
+ 		if elem.Index != nil {
+-			// Index resets our index with a literal value.
+-			index = r.arithm(elem.Index)
+-			elemValues[i].values = []string{r.literal(elem.Value)}
++			k, ok := r.arrayIndex(name, elem.Index, len(list))
++			if !ok {
++				return prev // the array stays as it was
++			}
++			index = k
++			values = []string{r.literal(elem.Value)}
+ 		} else {
+ 			// Implicit index, advancing for every word.
+-			elemValues[i].values = r.fields(elem.Value)
++			values = r.fields(elem.Value)
+ 		}
+-		elemValues[i].index = index
+-		index += len(elemValues[i].values)
+-		maxIndex = max(maxIndex, index)
+-	}
+-	// Flatten down the values.
+-	strs := make([]string, maxIndex)
+-	for _, ev := range elemValues {
+-		for i, str := range ev.values {
+-			strs[ev.index+i] = str
+-		}
+-	}
+-	if !as.Append {
+-		prev.Kind = expand.Indexed
+-		prev.List = strs
+-		return prev
+-	}
+-	switch prev.Kind {
+-	case expand.Unknown:
+-		prev.Kind = expand.Indexed
+-		prev.List = strs
+-	case expand.String:
+-		prev.Kind = expand.Indexed
+-		prev.List = append([]string{prev.Str}, strs...)
+-	case expand.Indexed:
+-		prev.List = append(prev.List, strs...)
+-	case expand.Associative:
+-		// TODO
+-	default:
+-		panic(fmt.Sprintf("unhandled conversion of kind %d", prev.Kind))
++		if len(values) == 0 {
++			continue
++		}
++		if r.indexTooLarge(name, index+len(values)-1) {
++			return prev
++		}
++		for len(list) < index+len(values) {
++			list = append(list, "")
++		}
++		copy(list[index:], values)
++		index += len(values)
+ 	}
++	prev.Kind = expand.Indexed
++	prev.List = list
+ 	return prev
+ }
+diff -ruN a/mvdan-sh/syntax/arith_hardness.go b/mvdan-sh/syntax/arith_hardness.go
+--- a/mvdan-sh/syntax/arith_hardness.go
++++ b/mvdan-sh/syntax/arith_hardness.go
+@@ -0,0 +1,33 @@
++// Added by hardness: Bash expands the words of an arithmetic expression as
++// text before it parses the expression, so that n=x; echo $(( $n = 4 ))
++// assigns x. The parser accepts a word that expands where a name is
++// expected; the interpreter checks the text it expands to.
++
++package syntax
++
++// wordExpands reports whether w holds an expansion, such as $n, "$n" or
++// $(cmd), other than the index of an array named without $, a[i].
++func wordExpands(w *Word) bool {
++	for _, part := range w.Parts {
++		switch part := part.(type) {
++		case *Lit:
++		case *ParamExp:
++			if !part.nakedIndex() {
++				return true
++			}
++		default:
++			return true
++		}
++	}
++	return false
++}
++
++// expandsInArithm reports whether tok starts a word that expands, after ++
++// or -- in an arithmetic expression: ++$n increments the variable n names.
++func expandsInArithm(tok token) bool {
++	switch tok {
++	case dollar, dollBrace, dollParen, dollDblParen, dblQuote, bckQuote:
++		return true
++	}
++	return false
++}
 diff -ruN a/mvdan-sh/syntax/limits_hardness.go b/mvdan-sh/syntax/limits_hardness.go
 --- a/mvdan-sh/syntax/limits_hardness.go
 +++ b/mvdan-sh/syntax/limits_hardness.go
-@@ -0,0 +1,105 @@
+@@ -0,0 +1,121 @@
 +package syntax
 +
 +import (
@@ -1295,6 +2180,17 @@ diff -ruN a/mvdan-sh/syntax/limits_hardness.go b/mvdan-sh/syntax/limits_hardness
 +
 +func (p *Parser) leave() { p.nesting-- }
 +
++// wholeArithm parses a whole expression, as in parentheses or in the index
++// of an array, two levels deeper. It goes down every level of precedence,
++// some fifteen calls, where a block or an operator takes a few: measured
++// once the Go stack of the module has grown, so that no call is unwound, V8
++// with half its default stack holds 128 nested parentheses and 250 blocks.
++func (p *Parser) wholeArithm(parse func(bool) ArithmExpr, compact bool) ArithmExpr {
++	p.nesting++
++	defer func() { p.nesting-- }()
++	return p.nestedArithm(parse, compact)
++}
++
 +// nestedArithm parses an expression one level deeper.
 +func (p *Parser) nestedArithm(parse func(bool) ArithmExpr, compact bool) ArithmExpr {
 +	defer p.leave()
@@ -1322,11 +2218,12 @@ diff -ruN a/mvdan-sh/syntax/limits_hardness.go b/mvdan-sh/syntax/limits_hardness
 +// such as 1+1+...+1, that count as one level of nesting. The interpreter
 +// evaluates such a chain in a loop, but the tree leans left, one node per
 +// operator, and syntax.Walk and the printer recurse once per node: V8 runs
-+// out of call stack near 16 000 operators. One chain of operators of the same
++// out of call stack near 4000 operators once the Go stack of the module has
++// grown, with half its default stack. One chain of operators of the same
 +// precedence, along the left spine the walkers recurse on, holds at most
-+// MaxNesting × ArithmChainWeight = 4096 operators; operators of a higher
++// MaxNesting × ArithmChainWeight = 2048 operators; operators of a higher
 +// precedence form chains of their own, each counted the same way.
-+const ArithmChainWeight = 16
++const ArithmChainWeight = 8
 +
 +// enterArithmChain counts one operator of a flat arithmetic chain, and a
 +// level of nesting every ArithmChainWeight operators. *ops counts the
@@ -1356,7 +2253,11 @@ diff -ruN a/mvdan-sh/syntax/limits_hardness.go b/mvdan-sh/syntax/limits_hardness
 +	p.next()
 +	expr := p.arithmExpr(false)
 +	if p.err == nil && p.tok != _EOF {
-+		p.curErr("%#q does not continue the expression", p.tok)
++		text := p.tok.String()
++		if p.val != "" {
++			text = p.val
++		}
++		p.curErr("%#q does not continue the expression", text)
 +	}
 +	return expr, p.err
 +}
@@ -1368,7 +2269,7 @@ diff -ruN a/mvdan-sh/syntax/parser_arithm.go b/mvdan-sh/syntax/parser_arithm.go
  // This is true for let
  func (p *Parser) arithmExpr(compact bool) ArithmExpr {
 -	return p.arithmExprComma(compact)
-+	return p.nestedArithm(p.arithmExprComma, compact)
++	return p.wholeArithm(p.arithmExprComma, compact) // wholeArithm added by hardness
  }
  
  // These function names are inspired by Bash's expr.c
@@ -1408,8 +2309,12 @@ diff -ruN a/mvdan-sh/syntax/parser_arithm.go b/mvdan-sh/syntax/parser_arithm.go
  			p.followErrExp(ue.OpPos, ue.Op)
  		}
  		return ue
-@@ -175,7 +175,7 @@
- 		if p.tok != _LitWord {
+@@ -172,10 +172,10 @@
+ 	case addAdd, subSub:
+ 		ue := &UnaryArithm{OpPos: p.pos, Op: UnAritOperator(p.tok)}
+ 		p.nextArith(compact)
+-		if p.tok != _LitWord {
++		if p.tok != _LitWord && !expandsInArithm(p.tok) { // expandsInArithm added by hardness
  			p.followErr(ue.OpPos, ue.Op, noQuote("a literal"))
  		}
 -		ue.X = p.arithmExprValue(compact)
@@ -1436,6 +2341,16 @@ diff -ruN a/mvdan-sh/syntax/parser_arithm.go b/mvdan-sh/syntax/parser_arithm.go
  		p.nextArithOp(compact)
  		y := nextOp(compact)
  		if y == nil {
+@@ -300,6 +305,9 @@
+ 
+ func isArithName(left ArithmExpr) bool {
+ 	w, ok := left.(*Word)
++	if ok && wordExpands(w) {
++		return true // added by hardness: see wordExpands
++	}
+ 	if !ok || len(w.Parts) != 1 {
+ 		return false
+ 	}
 diff -ruN a/mvdan-sh/syntax/parser.go b/mvdan-sh/syntax/parser.go
 --- a/mvdan-sh/syntax/parser.go
 +++ b/mvdan-sh/syntax/parser.go

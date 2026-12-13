@@ -38,6 +38,17 @@ func (p *Parser) enter() bool {
 
 func (p *Parser) leave() { p.nesting-- }
 
+// wholeArithm parses a whole expression, as in parentheses or in the index
+// of an array, two levels deeper. It goes down every level of precedence,
+// some fifteen calls, where a block or an operator takes a few: measured
+// once the Go stack of the module has grown, so that no call is unwound, V8
+// with half its default stack holds 128 nested parentheses and 250 blocks.
+func (p *Parser) wholeArithm(parse func(bool) ArithmExpr, compact bool) ArithmExpr {
+	p.nesting++
+	defer func() { p.nesting-- }()
+	return p.nestedArithm(parse, compact)
+}
+
 // nestedArithm parses an expression one level deeper.
 func (p *Parser) nestedArithm(parse func(bool) ArithmExpr, compact bool) ArithmExpr {
 	defer p.leave()
@@ -65,11 +76,12 @@ func (p *Parser) enterChain(chain *int) bool {
 // such as 1+1+...+1, that count as one level of nesting. The interpreter
 // evaluates such a chain in a loop, but the tree leans left, one node per
 // operator, and syntax.Walk and the printer recurse once per node: V8 runs
-// out of call stack near 16 000 operators. One chain of operators of the same
+// out of call stack near 4000 operators once the Go stack of the module has
+// grown, with half its default stack. One chain of operators of the same
 // precedence, along the left spine the walkers recurse on, holds at most
-// MaxNesting × ArithmChainWeight = 4096 operators; operators of a higher
+// MaxNesting × ArithmChainWeight = 2048 operators; operators of a higher
 // precedence form chains of their own, each counted the same way.
-const ArithmChainWeight = 16
+const ArithmChainWeight = 8
 
 // enterArithmChain counts one operator of a flat arithmetic chain, and a
 // level of nesting every ArithmChainWeight operators. *ops counts the
@@ -99,7 +111,11 @@ func (p *Parser) ArithmeticAt(r io.Reader, depth int) (ArithmExpr, error) {
 	p.next()
 	expr := p.arithmExpr(false)
 	if p.err == nil && p.tok != _EOF {
-		p.curErr("%#q does not continue the expression", p.tok)
+		text := p.tok.String()
+		if p.val != "" {
+			text = p.val
+		}
+		p.curErr("%#q does not continue the expression", text)
 	}
 	return expr, p.err
 }

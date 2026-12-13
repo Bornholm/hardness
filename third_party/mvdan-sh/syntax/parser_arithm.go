@@ -3,7 +3,7 @@ package syntax
 // compact specifies whether we allow spaces between expressions.
 // This is true for let
 func (p *Parser) arithmExpr(compact bool) ArithmExpr {
-	return p.nestedArithm(p.arithmExprComma, compact)
+	return p.wholeArithm(p.arithmExprComma, compact) // wholeArithm added by hardness
 }
 
 // These function names are inspired by Bash's expr.c
@@ -172,7 +172,7 @@ func (p *Parser) arithmExprValue(compact bool) ArithmExpr {
 	case addAdd, subSub:
 		ue := &UnaryArithm{OpPos: p.pos, Op: UnAritOperator(p.tok)}
 		p.nextArith(compact)
-		if p.tok != _LitWord {
+		if p.tok != _LitWord && !expandsInArithm(p.tok) { // expandsInArithm added by hardness
 			p.followErr(ue.OpPos, ue.Op, noQuote("a literal"))
 		}
 		ue.X = p.nestedArithm(p.arithmExprValue, compact)
@@ -305,6 +305,9 @@ func (p *Parser) arithmExprBinary(compact bool, nextOp func(bool) ArithmExpr, op
 
 func isArithName(left ArithmExpr) bool {
 	w, ok := left.(*Word)
+	if ok && wordExpands(w) {
+		return true // added by hardness: see wordExpands
+	}
 	if !ok || len(w.Parts) != 1 {
 		return false
 	}

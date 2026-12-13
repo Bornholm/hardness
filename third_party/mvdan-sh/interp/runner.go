@@ -203,6 +203,9 @@ func (r *Runner) expandErr(err error) {
 	fmt.Fprintln(r.stderr, errMsg)
 	switch {
 	case errors.As(err, &expand.UnsetParameterError{}):
+	case errors.As(err, &expand.ArithmError{}):
+		// Added by hardness: as in Bash, an expansion such as $((1/0))
+		// ends the script with 1. The command (( )) and let only fail.
 	case errMsg == "invalid indirect expansion":
 		// TODO: These errors are treated as fatal by bash.
 		// Make the error type reflect that.
@@ -214,8 +217,7 @@ func (r *Runner) expandErr(err error) {
 }
 
 func (r *Runner) arithm(expr syntax.ArithmExpr) int {
-	n, err := expand.Arithm(r.ecfg, expr)
-	r.expandErr(err)
+	n, _ := r.arithmOK(expr) // added by hardness, see arith_hardness.go
 	return n
 }
 

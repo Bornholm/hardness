@@ -253,20 +253,20 @@ test("reports a module that ran out of memory", async () => {
 
 test("reports a module whose call ran out of the call stack of the engine", async () => {
   // The nesting limit of the parser keeps the stack of V8 at its default size;
-  // a third of it is not enough for 250 levels of parentheses. A call cut
+  // a tenth of it is not enough for 120 levels of parentheses. A call cut
   // short by a RangeError leaves the Go runtime halfway through a function.
   const module = (name) => JSON.stringify(new URL(name, import.meta.url).href);
   const child = spawnSync(
     process.execPath,
     [
-      "--stack-size=300",
+      "--stack-size=100",
       "--input-type=module",
       "-e",
       `import { readFile } from "node:fs/promises";
        import { Hardness } from ${module("./hardness.js")};
        const hardness = await Hardness.load(await readFile(new URL(${module("./hardness.wasm")})));
        const errors = [];
-       for (const script of ["echo $(( ${"(".repeat(250)}1${")".repeat(250)} ))", "echo alive"]) {
+       for (const script of ["echo $(( ${"(".repeat(120)}1${")".repeat(120)} ))", "echo alive"]) {
          try { hardness.exec(script); errors.push("none"); } catch (err) { errors.push(err.constructor.name + ": " + err.message); }
        }
        console.log(JSON.stringify({ crashed: hardness.crashed, errors }));`,
