@@ -14,6 +14,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"sort"
 	"strings"
 	"sync"
@@ -42,6 +44,12 @@ type EngineOptions struct {
 	// MemoryBytes bounds the memory of one instance. Zero means
 	// DefaultMemoryBytes.
 	MemoryBytes int64
+	// CacheDir keeps the module compiled to machine code from one start to
+	// the next, which saves seconds. The code there runs outside the
+	// sandbox: whoever can write to the directory runs code with the rights
+	// of the process, so NewEngine refuses one that others can write to.
+	// Empty compiles at each start.
+	CacheDir string
 }
 
 // Engine holds the compiled module, shared by its instances.
@@ -61,7 +69,18 @@ func NewEngine(ctx context.Context, module []byte, opts EngineOptions) (*Engine,
 	if pages > 65536 {
 		pages = 65536
 	}
-	runtime := wazero.NewRuntimeWithConfig(ctx, wazero.NewRuntimeConfig().
+	config := wazero.NewRuntimeConfig()
+	if opts.CacheDir != "" {
+		if err := privateDir(opts.CacheDir); err != nil {
+			return nil, err
+		}
+		cache, err := wazero.NewCompilationCacheWithDir(opts.CacheDir)
+		if err != nil {
+			return nil, fmt.Errorf("wasmhost: compilation cache: %w", err)
+		}
+		config = config.WithCompilationCache(cache)
+	}
+	runtime := wazero.NewRuntimeWithConfig(ctx, config.
 		WithMemoryLimitPages(uint32(pages)).
 		// A call whose context ends closes the module under it: the last
 		// resort against a script that does not stop at its timeout.
@@ -85,6 +104,33 @@ func NewEngine(ctx context.Context, module []byte, opts EngineOptions) (*Engine,
 		return fail(fmt.Errorf("wasmhost: compile: %w", err))
 	}
 	return &Engine{runtime: runtime, compiled: compiled}, nil
+}
+
+// privateDir creates dir for this user only, or checks that no one else can
+// write to it or to the directories it is in, up to one owned by root.
+func privateDir(dir string) error {
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return fmt.Errorf("wasmhost: compilation cache: %w", err)
+	}
+	abs, err := filepath.Abs(dir)
+	if err != nil {
+		return err
+	}
+	for p := abs; ; p = filepath.Dir(p) {
+		info, err := os.Stat(p)
+		if err != nil {
+			return fmt.Errorf("wasmhost: compilation cache: %w", err)
+		}
+		// A sticky directory such as /tmp lets others create entries, not
+		// replace ours.
+		sticky := info.Mode()&os.ModeSticky != 0
+		if info.Mode().Perm()&0o022 != 0 && (!sticky || p == abs) {
+			return fmt.Errorf("wasmhost: compilation cache %s: %s can be written by other users, and the cache holds code that runs outside the sandbox", abs, p)
+		}
+		if p == filepath.Dir(p) {
+			return nil
+		}
+	}
 }
 
 // Close releases the engine and every instance made from it.

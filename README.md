@@ -114,7 +114,14 @@ and an unknown field is an error.
 ```
 
 Over HTTP the server refuses to listen on an address other machines reach
-unless `HARDNESS_MCP_TOKEN` holds the bearer token clients must send. It
+unless `HARDNESS_MCP_TOKEN` holds the bearer token clients must send. A request
+without it gets 403, not 401: MCP clients take 401 for a request to start
+OAuth, which this server does not do.
+
+The module is compiled to machine code at start, which takes one to three
+seconds. `-cache-dir` keeps the result for the next start, by default in the
+cache directory of the user. The image has no such directory: mount a volume
+and pass `-cache-dir` to keep the cache there. It
 speaks plain HTTP: put TLS in front of it. `-audit FILE` appends one JSON line
 per script, `-audit -` writes them to stderr.
 

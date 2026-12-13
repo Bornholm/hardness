@@ -3,6 +3,7 @@ package server
 import (
 	"crypto/sha256"
 	"crypto/subtle"
+	"encoding/json"
 	"net/http"
 	"strings"
 	"time"
@@ -43,11 +44,21 @@ func (s *Server) HTTPHandler(opts HTTPOptions) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		scheme, token, _ := strings.Cut(r.Header.Get("Authorization"), " ")
 		got := sha256.Sum256([]byte(strings.TrimSpace(token)))
-		if !strings.EqualFold(scheme, "Bearer") || subtle.ConstantTimeCompare(got[:], want[:]) != 1 {
-			w.Header().Set("WWW-Authenticate", `Bearer realm="hardness"`)
-			http.Error(w, "a bearer token is required", http.StatusUnauthorized)
+		if strings.EqualFold(scheme, "Bearer") && subtle.ConstantTimeCompare(got[:], want[:]) == 1 {
+			handler.ServeHTTP(w, r)
 			return
 		}
-		handler.ServeHTTP(w, r)
+		// Not 401: to an MCP client, 401 means "start OAuth", which this
+		// server does not do, and the client then reports a failed OAuth
+		// flow instead of a wrong token. 403 reaches the user with this text.
+		message := "this server needs the header Authorization: Bearer <token>, with the token set in HARDNESS_MCP_TOKEN"
+		if r.Header.Get("Authorization") != "" {
+			message = "the bearer token is not the one this server expects"
+		}
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusForbidden)
+		encoder := json.NewEncoder(w)
+		encoder.SetEscapeHTML(false) // the message shows <token>
+		_ = encoder.Encode(map[string]string{"error": message})
 	})
 }

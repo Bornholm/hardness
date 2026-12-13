@@ -98,6 +98,12 @@ builtins ends at the timeout.
   an authenticating proxy in front.
 - **MCP over stdio.** The client that starts the process owns the session.
   Nothing to configure.
+- **Compilation cache.** `hardness-mcp` keeps the module compiled to machine
+  code in `-cache-dir`, by default `hardness-mcp` in the cache directory of the
+  user. That code runs outside the sandbox: whoever can write there runs code
+  as the server. The server creates the directory readable by its owner only
+  and starts without a cache when it or a parent can be written by others.
+  `-cache-dir ""` turns it off.
 - **Audit log.** `-audit` writes one JSON line per script: the session, the
   first 4096 bytes of the script and its SHA-256, each command with its
   arguments, exit code and whether it was refused. Scripts can contain what

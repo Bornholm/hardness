@@ -190,3 +190,43 @@ func TestClosedInstanceRefusesRequests(t *testing.T) {
 		t.Fatal("a closed instance answered")
 	}
 }
+
+func TestCacheDirMustBePrivate(t *testing.T) {
+	module, err := os.ReadFile("../../web/hardness.wasm")
+	if err != nil {
+		t.Skip(err)
+	}
+	ctx := context.Background()
+	shared := t.TempDir() + "/shared"
+	if err := os.Mkdir(shared, 0o777); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(shared, 0o777); err != nil { // past the umask
+		t.Fatal(err)
+	}
+	if _, err := wasmhost.NewEngine(ctx, module, wasmhost.EngineOptions{CacheDir: shared + "/cache"}); err == nil || !strings.Contains(err.Error(), "other users") {
+		t.Fatalf("a cache under a directory others write to: %v", err)
+	}
+
+	// A private cache is filled at the first start and used at the next.
+	private := t.TempDir() + "/cache"
+	for i := range 2 {
+		start := time.Now()
+		e, err := wasmhost.NewEngine(ctx, module, wasmhost.EngineOptions{CacheDir: private})
+		if err != nil {
+			t.Fatal(err)
+		}
+		in, err := e.NewInstance(ctx, wasmhost.InstanceOptions{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if res := exec(t, in, "echo ok"); res.Result.Stdout != "ok\n" {
+			t.Fatalf("start %d: %+v", i, res.Result)
+		}
+		_ = e.Close(ctx)
+		t.Logf("start %d took %s", i, time.Since(start).Round(time.Millisecond))
+	}
+	if info, err := os.Stat(private); err != nil || info.Mode().Perm() != 0o700 {
+		t.Fatalf("cache directory: %v %v", info.Mode(), err)
+	}
+}

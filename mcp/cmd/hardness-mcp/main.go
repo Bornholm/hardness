@@ -21,6 +21,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"syscall"
 	"time"
 
@@ -93,6 +94,7 @@ func run() error {
 	httpAddr := flag.String("http", "", "serve streamable HTTP on this address, such as 127.0.0.1:8080, instead of stdin and stdout")
 	policyPath := flag.String("policy", "", "JSON file with the limits and the policy of the sessions")
 	auditPath := flag.String("audit", "", `file that receives one JSON line for each script, or "-" for stderr`)
+	cacheDir := flag.String("cache-dir", defaultCacheDir(), `directory that keeps the module compiled between starts, "" to compile at each start`)
 	showVersion := flag.Bool("version", false, "print the version and exit")
 	flag.Parse()
 	if *showVersion {
@@ -124,7 +126,23 @@ func run() error {
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	engine, err := wasmhost.NewEngine(ctx, module, wasmhost.EngineOptions{MemoryBytes: policy.MemoryBytes})
+	// The port opens before the module is compiled, which takes seconds
+	// without a cache: a client that connects meanwhile waits instead of
+	// being refused.
+	var listener net.Listener
+	token := os.Getenv(tokenEnv)
+	if *httpAddr != "" {
+		if listener, err = listen(*httpAddr, token); err != nil {
+			return err
+		}
+		defer func() { _ = listener.Close() }()
+	}
+	engine, err := wasmhost.NewEngine(ctx, module, wasmhost.EngineOptions{MemoryBytes: policy.MemoryBytes, CacheDir: *cacheDir})
+	if err != nil && *cacheDir != "" {
+		// A cache is a saving, not a requirement.
+		logger.Warn("starting without a compilation cache", "error", err)
+		engine, err = wasmhost.NewEngine(ctx, module, wasmhost.EngineOptions{MemoryBytes: policy.MemoryBytes})
+	}
 	if err != nil {
 		return err
 	}
@@ -150,21 +168,32 @@ func run() error {
 		}
 		return err
 	}
-	return serveHTTP(ctx, logger, srv, *httpAddr, os.Getenv(tokenEnv), sessionTimeout)
+	return serveHTTP(ctx, logger, srv, listener, token, sessionTimeout)
 }
 
-func serveHTTP(ctx context.Context, logger *slog.Logger, srv *server.Server, addr, token string, sessionTimeout time.Duration) error {
+// defaultCacheDir is hardness-mcp in the cache directory of the user, or ""
+// when there is none, as in a container without HOME.
+func defaultCacheDir() string {
+	dir, err := os.UserCacheDir()
+	if err != nil {
+		return ""
+	}
+	return filepath.Join(dir, "hardness-mcp")
+}
+
+// listen opens addr, which must be a loopback address unless a token is set.
+func listen(addr, token string) (net.Listener, error) {
 	host, _, err := net.SplitHostPort(addr)
 	if err != nil {
-		return fmt.Errorf("-http %s: %w", addr, err)
+		return nil, fmt.Errorf("-http %s: %w", addr, err)
 	}
 	if token == "" && !loopback(host) {
-		return fmt.Errorf("-http %s is reachable from other machines: set %s to the token clients must send, or listen on 127.0.0.1", addr, tokenEnv)
+		return nil, fmt.Errorf("-http %s is reachable from other machines: set %s to the token clients must send, or listen on 127.0.0.1", addr, tokenEnv)
 	}
-	listener, err := net.Listen("tcp", addr)
-	if err != nil {
-		return err
-	}
+	return net.Listen("tcp", addr)
+}
+
+func serveHTTP(ctx context.Context, logger *slog.Logger, srv *server.Server, listener net.Listener, token string, sessionTimeout time.Duration) error {
 	web := &http.Server{
 		Handler:           srv.HTTPHandler(server.HTTPOptions{Token: token, SessionTimeout: sessionTimeout}),
 		ReadHeaderTimeout: 10 * time.Second,
