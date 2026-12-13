@@ -245,7 +245,8 @@ export class Hardness {
   // of a read_chunk response comes back as response.payload.
   //
   // It throws a HardnessError when the module crashes, which is what happens
-  // when a script takes more memory than the module may have. The module is
+  // when a script takes more memory than the module may have, or more of the
+  // call stack of the engine. The module is
   // then unusable, with the files it held: load another one. HardnessWorker
   // does it by itself and brings back the files of the last completed call.
   callRaw(request) {
@@ -268,9 +269,13 @@ export class Hardness {
       hardness_free(ptr);
       if (payloadPtr !== 0) hardness_free(payloadPtr);
     } catch (err) {
-      if (!(err instanceof WebAssembly.RuntimeError)) throw err;
+      // Whatever leaves the module in the middle of a call stopped the Go
+      // runtime between two instructions: a trap, the call stack of the
+      // engine running out (a RangeError in V8), or an exception thrown by an
+      // import. The module cannot be called again.
       const { reason, said, line } = this.#runtime;
-      this.#crashed = reason || crashReason(line) || line.trim() || said || err.message;
+      const stack = err instanceof RangeError ? "the call stack of the engine ran out" : "";
+      this.#crashed = reason || crashReason(line) || stack || line.trim() || said || err.message;
       throw new HardnessError(`the hardness module crashed: ${this.#crashed}`);
     }
     const outPtr = Number(located >> 32n);

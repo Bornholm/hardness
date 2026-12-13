@@ -161,6 +161,10 @@ func ls(ctx context.Context, c *shell.Call) int {
 			print(info, target)
 			return
 		}
+		if ctx.Err() != nil {
+			code = 2
+			return
+		}
 		if header {
 			fmt.Fprintf(c.Stdout, "%s:\n", target)
 		}
@@ -298,6 +302,10 @@ func chmod(ctx context.Context, c *shell.Call) int {
 		if !recursive || !info.IsDir() {
 			return
 		}
+		if ctx.Err() != nil {
+			code = 1
+			return
+		}
 		entries, err := c.FS.ReadDir(p)
 		if err != nil {
 			c.Errorf("cannot read directory '%s': %s", name, errText(err))
@@ -395,7 +403,21 @@ func validTarget(c *shell.Call, sources []string, dst string) bool {
 	return false
 }
 
-func copyTree(fsys vfs.FileSystem, src, dst string) error {
+// copyTree copies src to dst, whose parent directories it creates. It stops
+// when ctx ends: a command on WebAssembly is not interrupted otherwise.
+func copyTree(ctx context.Context, fsys vfs.FileSystem, src, dst string) error {
+	return copyNode(ctx, fsys, src, dst, func(dir string, mode fs.FileMode) error {
+		return vfs.MkdirAll(fsys, dir, mode)
+	})
+}
+
+// copyNode copies src to dst with mkdir creating a directory. Below the
+// first level, the parent of dst exists: Mkdir is enough, where MkdirAll
+// would look up every directory of the path again at each level.
+func copyNode(ctx context.Context, fsys vfs.FileSystem, src, dst string, mkdir func(string, fs.FileMode) error) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	info, err := fsys.Stat(src)
 	if err != nil {
 		return err
@@ -407,7 +429,7 @@ func copyTree(fsys vfs.FileSystem, src, dst string) error {
 		}
 		return vfs.WriteFile(fsys, dst, data, info.Mode())
 	}
-	if err := vfs.MkdirAll(fsys, dst, info.Mode()); err != nil {
+	if err := mkdir(dst, info.Mode()); err != nil && !errors.Is(err, fs.ErrExist) {
 		return err
 	}
 	entries, err := fsys.ReadDir(src)
@@ -415,7 +437,7 @@ func copyTree(fsys vfs.FileSystem, src, dst string) error {
 		return err
 	}
 	for _, entry := range entries {
-		if err := copyTree(fsys, path.Join(src, entry.Name()), path.Join(dst, entry.Name())); err != nil {
+		if err := copyNode(ctx, fsys, path.Join(src, entry.Name()), path.Join(dst, entry.Name()), fsys.Mkdir); err != nil {
 			return err
 		}
 	}
@@ -452,7 +474,7 @@ func cp(ctx context.Context, c *shell.Call) int {
 			code = 1
 			continue
 		}
-		if err := copyTree(c.FS, src, target); err != nil {
+		if err := copyTree(ctx, c.FS, src, target); err != nil {
 			c.Errorf("cannot copy '%s': %s", name, errText(err))
 			code = 1
 		}
@@ -535,6 +557,10 @@ func find(ctx context.Context, c *shell.Call) int {
 			fmt.Fprintln(c.Stdout, display)
 		}
 		if !info.IsDir() || maxDepth >= 0 && depth >= maxDepth {
+			return
+		}
+		if ctx.Err() != nil {
+			code = 1
 			return
 		}
 		entries, _ := c.FS.ReadDir(p)

@@ -478,6 +478,8 @@ func (p *Parser) Arithmetic(r io.Reader) (ArithmExpr, error) {
 // Parser holds the internal state of the parsing mechanism of a
 // program.
 type Parser struct {
+	nesting int // see MaxNesting
+
 	src io.Reader
 	bs  []byte // current chunk of read bytes
 	bsp uint   // offset within [Parser.bs] for the rune after [Parser.r]
@@ -567,6 +569,7 @@ func (p *Parser) reset() {
 	p.err, p.readErr, p.readEOF = nil, nil, false
 	p.quote, p.forbidNested = noState, false
 	p.openNodes = 0
+	p.nesting = 0
 	p.recoveredErrors = 0
 	p.heredocs, p.buriedHdocs = p.heredocs[:0], 0
 	p.hdocStops = nil
@@ -1194,6 +1197,10 @@ func (p *Parser) ensureNoNested(pos Pos) {
 }
 
 func (p *Parser) wordPart() WordPart {
+	defer p.leave()
+	if !p.enter() {
+		return nil
+	}
 	switch p.tok {
 	case _Lit, _LitWord, _LitRedir:
 		l := p.lit(p.pos, p.val)
@@ -2032,6 +2039,10 @@ func (p *Parser) doRedirect(s *Stmt) {
 }
 
 func (p *Parser) getStmt(readEnd, binCmd, fnBody bool) *Stmt {
+	defer p.leave()
+	if !p.enter() {
+		return nil
+	}
 	pos, ok := p.gotRsrv("!")
 	s := &Stmt{Position: pos}
 	if ok {
@@ -2047,11 +2058,16 @@ func (p *Parser) getStmt(readEnd, binCmd, fnBody bool) *Stmt {
 		return nil
 	}
 	// instead of using recursion, iterate manually
+	chain := 0
+	defer func() { p.nesting -= chain }()
 	for p.tok == andAnd || p.tok == orOr {
 		if binCmd {
 			// left associativity: in a list of BinaryCmds, the
 			// right recursion should only read a single element
 			return s
+		}
+		if !p.enterChain(&chain) {
+			return nil
 		}
 		b := &BinaryCmd{
 			OpPos: p.pos,
@@ -2256,11 +2272,16 @@ func (p *Parser) gotStmtPipe(s *Stmt, binCmd bool) *Stmt {
 		p.doRedirect(s)
 	}
 	// instead of using recursion, iterate manually
+	chain := 0
+	defer func() { p.nesting -= chain }()
 	for p.tok == or || p.tok == orAnd {
 		if binCmd {
 			// left associativity: in a list of BinaryCmds, the
 			// right recursion should only read a single element
 			return s
+		}
+		if !p.enterChain(&chain) {
+			return nil
 		}
 		if p.tok == orAnd && p.lang.in(LangMirBSDKorn) {
 			// No need to check for LangPOSIX, as on that language
@@ -2562,6 +2583,10 @@ func (p *Parser) testClause(s *Stmt) {
 }
 
 func (p *Parser) testExprBinary(pastAndOr bool) TestExpr {
+	defer p.leave()
+	if !p.enter() {
+		return nil
+	}
 	p.got(_Newl)
 	var left TestExpr
 	if pastAndOr {
@@ -2622,6 +2647,10 @@ func (p *Parser) testExprBinary(pastAndOr bool) TestExpr {
 }
 
 func (p *Parser) testExprUnary() TestExpr {
+	defer p.leave()
+	if !p.enter() {
+		return nil
+	}
 	switch p.tok {
 	case _EOF, rightParen:
 		return nil

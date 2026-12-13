@@ -41,12 +41,15 @@ unless a host command gives it one.
 | One value | `max_value_bytes`, `max_words`, `max_depth` | `Config` |
 | Memory of a session | `memory_bytes` under the MCP server, 512 MiB in a page | policy file, build |
 | Script size, commands started | `max_script_bytes`, `max_commands` | `Config` |
+| Nesting of a script | 256 levels of commands, words and expressions, a syntax error past them | `syntax.MaxNesting`, build |
 | Sessions, scripts per minute | `max_sessions`, `exec_per_minute`, `session_timeout` | policy file |
 
 A script that takes all the memory of its session crashes that session and no
 other. It starts again with its files as they were after the last call that
 completed, without its variables and functions, and the call returns an error
-that says so.
+that says so. The same goes for a call that runs out of the call stack of the
+engine, in a page or in Node: the nesting limit keeps a script well below it
+with the default stack of V8, which goes about three times deeper.
 
 ## What the policy is and is not
 

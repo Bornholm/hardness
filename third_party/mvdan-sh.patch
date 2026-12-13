@@ -977,3 +977,199 @@ diff -ruN a/mvdan-sh/interp/vars.go b/mvdan-sh/interp/vars.go
  	for len(list) < k+1 {
  		list = append(list, "")
  	}
+diff -ruN a/mvdan-sh/syntax/limits_hardness.go b/mvdan-sh/syntax/limits_hardness.go
+--- a/mvdan-sh/syntax/limits_hardness.go
++++ b/mvdan-sh/syntax/limits_hardness.go
+@@ -0,0 +1,44 @@
++package syntax
++
++// MaxNesting bounds how deep the commands, the words and the expressions of
++// a script nest. Each level takes a few Go calls, and Go on WebAssembly
++// makes each a call of the engine: V8 runs out of call stack near 900
++// levels of parentheses, and the module cannot be called again after that.
++// Bash scripts seldom nest more than a few dozen levels.
++const MaxNesting = 256
++
++// enter counts one level of nesting, and reports an error past MaxNesting.
++// Each enter is followed by a leave, whatever it returns.
++func (p *Parser) enter() bool {
++	p.nesting++
++	if p.nesting > MaxNesting {
++		p.curErr("nested more than %d levels deep", MaxNesting)
++		return false
++	}
++	return true
++}
++
++func (p *Parser) leave() { p.nesting-- }
++
++// nestedArithm parses an expression one level deeper.
++func (p *Parser) nestedArithm(parse func(bool) ArithmExpr, compact bool) ArithmExpr {
++	defer p.leave()
++	if !p.enter() {
++		return nil
++	}
++	return parse(compact)
++}
++
++// enterChain counts one more command of a list joined by &&, || or a pipe.
++// The parser builds such a list in a loop, but as a tree that leans left:
++// the interpreter recurses once per command. *chain counts the levels to
++// leave once the list is read.
++func (p *Parser) enterChain(chain *int) bool {
++	*chain++
++	p.nesting++
++	if p.nesting > MaxNesting {
++		p.curErr("nested more than %d levels deep", MaxNesting)
++		return false
++	}
++	return true
++}
+diff -ruN a/mvdan-sh/syntax/parser_arithm.go b/mvdan-sh/syntax/parser_arithm.go
+--- a/mvdan-sh/syntax/parser_arithm.go
++++ b/mvdan-sh/syntax/parser_arithm.go
+@@ -3,7 +3,7 @@
+ // compact specifies whether we allow spaces between expressions.
+ // This is true for let
+ func (p *Parser) arithmExpr(compact bool) ArithmExpr {
+-	return p.arithmExprComma(compact)
++	return p.nestedArithm(p.arithmExprComma, compact)
+ }
+ 
+ // These function names are inspired by Bash's expr.c
+@@ -29,7 +29,7 @@
+ 		pos := p.pos
+ 		tok := p.tok
+ 		p.nextArithOp(compact)
+-		y := p.arithmExprAssign(compact)
++		y := p.nestedArithm(p.arithmExprAssign, compact)
+ 		if y == nil {
+ 			p.followErrExp(pos, tok)
+ 		}
+@@ -137,7 +137,7 @@
+ 	op := p.tok
+ 	pos := p.pos
+ 	p.nextArithOp(compact)
+-	y := p.arithmExprPower(compact)
++	y := p.nestedArithm(p.arithmExprPower, compact)
+ 	if y == nil {
+ 		p.followErrExp(pos, op)
+ 	}
+@@ -158,7 +158,7 @@
+ 	case Not, BitNegation, Plus, Minus:
+ 		ue := &UnaryArithm{OpPos: p.pos, Op: UnAritOperator(p.tok)}
+ 		p.nextArithOp(compact)
+-		if ue.X = p.arithmExprUnary(compact); ue.X == nil {
++		if ue.X = p.nestedArithm(p.arithmExprUnary, compact); ue.X == nil {
+ 			p.followErrExp(ue.OpPos, ue.Op)
+ 		}
+ 		return ue
+@@ -175,7 +175,7 @@
+ 		if p.tok != _LitWord {
+ 			p.followErr(ue.OpPos, ue.Op, noQuote("a literal"))
+ 		}
+-		ue.X = p.arithmExprValue(compact)
++		ue.X = p.nestedArithm(p.arithmExprValue, compact)
+ 		return ue
+ 	case leftParen:
+ 		if p.quote == paramExpArithm && p.lang.in(LangZsh) {
+diff -ruN a/mvdan-sh/syntax/parser.go b/mvdan-sh/syntax/parser.go
+--- a/mvdan-sh/syntax/parser.go
++++ b/mvdan-sh/syntax/parser.go
+@@ -478,6 +478,8 @@
+ // Parser holds the internal state of the parsing mechanism of a
+ // program.
+ type Parser struct {
++	nesting int // see MaxNesting
++
+ 	src io.Reader
+ 	bs  []byte // current chunk of read bytes
+ 	bsp uint   // offset within [Parser.bs] for the rune after [Parser.r]
+@@ -567,6 +569,7 @@
+ 	p.err, p.readErr, p.readEOF = nil, nil, false
+ 	p.quote, p.forbidNested = noState, false
+ 	p.openNodes = 0
++	p.nesting = 0
+ 	p.recoveredErrors = 0
+ 	p.heredocs, p.buriedHdocs = p.heredocs[:0], 0
+ 	p.hdocStops = nil
+@@ -1194,6 +1197,10 @@
+ }
+ 
+ func (p *Parser) wordPart() WordPart {
++	defer p.leave()
++	if !p.enter() {
++		return nil
++	}
+ 	switch p.tok {
+ 	case _Lit, _LitWord, _LitRedir:
+ 		l := p.lit(p.pos, p.val)
+@@ -2032,6 +2039,10 @@
+ }
+ 
+ func (p *Parser) getStmt(readEnd, binCmd, fnBody bool) *Stmt {
++	defer p.leave()
++	if !p.enter() {
++		return nil
++	}
+ 	pos, ok := p.gotRsrv("!")
+ 	s := &Stmt{Position: pos}
+ 	if ok {
+@@ -2047,12 +2058,17 @@
+ 		return nil
+ 	}
+ 	// instead of using recursion, iterate manually
++	chain := 0
++	defer func() { p.nesting -= chain }()
+ 	for p.tok == andAnd || p.tok == orOr {
+ 		if binCmd {
+ 			// left associativity: in a list of BinaryCmds, the
+ 			// right recursion should only read a single element
+ 			return s
+ 		}
++		if !p.enterChain(&chain) {
++			return nil
++		}
+ 		b := &BinaryCmd{
+ 			OpPos: p.pos,
+ 			Op:    BinCmdOperator(p.tok),
+@@ -2256,12 +2272,17 @@
+ 		p.doRedirect(s)
+ 	}
+ 	// instead of using recursion, iterate manually
++	chain := 0
++	defer func() { p.nesting -= chain }()
+ 	for p.tok == or || p.tok == orAnd {
+ 		if binCmd {
+ 			// left associativity: in a list of BinaryCmds, the
+ 			// right recursion should only read a single element
+ 			return s
+ 		}
++		if !p.enterChain(&chain) {
++			return nil
++		}
+ 		if p.tok == orAnd && p.lang.in(LangMirBSDKorn) {
+ 			// No need to check for LangPOSIX, as on that language
+ 			// we parse |& as two tokens.
+@@ -2562,6 +2583,10 @@
+ }
+ 
+ func (p *Parser) testExprBinary(pastAndOr bool) TestExpr {
++	defer p.leave()
++	if !p.enter() {
++		return nil
++	}
+ 	p.got(_Newl)
+ 	var left TestExpr
+ 	if pastAndOr {
+@@ -2622,6 +2647,10 @@
+ }
+ 
+ func (p *Parser) testExprUnary() TestExpr {
++	defer p.leave()
++	if !p.enter() {
++		return nil
++	}
+ 	switch p.tok {
+ 	case _EOF, rightParen:
+ 		return nil

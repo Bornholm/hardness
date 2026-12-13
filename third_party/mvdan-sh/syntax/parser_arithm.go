@@ -3,7 +3,7 @@ package syntax
 // compact specifies whether we allow spaces between expressions.
 // This is true for let
 func (p *Parser) arithmExpr(compact bool) ArithmExpr {
-	return p.arithmExprComma(compact)
+	return p.nestedArithm(p.arithmExprComma, compact)
 }
 
 // These function names are inspired by Bash's expr.c
@@ -29,7 +29,7 @@ func (p *Parser) arithmExprAssign(compact bool) ArithmExpr {
 		pos := p.pos
 		tok := p.tok
 		p.nextArithOp(compact)
-		y := p.arithmExprAssign(compact)
+		y := p.nestedArithm(p.arithmExprAssign, compact)
 		if y == nil {
 			p.followErrExp(pos, tok)
 		}
@@ -137,7 +137,7 @@ func (p *Parser) arithmExprPower(compact bool) ArithmExpr {
 	op := p.tok
 	pos := p.pos
 	p.nextArithOp(compact)
-	y := p.arithmExprPower(compact)
+	y := p.nestedArithm(p.arithmExprPower, compact)
 	if y == nil {
 		p.followErrExp(pos, op)
 	}
@@ -158,7 +158,7 @@ func (p *Parser) arithmExprUnary(compact bool) ArithmExpr {
 	case Not, BitNegation, Plus, Minus:
 		ue := &UnaryArithm{OpPos: p.pos, Op: UnAritOperator(p.tok)}
 		p.nextArithOp(compact)
-		if ue.X = p.arithmExprUnary(compact); ue.X == nil {
+		if ue.X = p.nestedArithm(p.arithmExprUnary, compact); ue.X == nil {
 			p.followErrExp(ue.OpPos, ue.Op)
 		}
 		return ue
@@ -175,7 +175,7 @@ func (p *Parser) arithmExprValue(compact bool) ArithmExpr {
 		if p.tok != _LitWord {
 			p.followErr(ue.OpPos, ue.Op, noQuote("a literal"))
 		}
-		ue.X = p.arithmExprValue(compact)
+		ue.X = p.nestedArithm(p.arithmExprValue, compact)
 		return ue
 	case leftParen:
 		if p.quote == paramExpArithm && p.lang.in(LangZsh) {

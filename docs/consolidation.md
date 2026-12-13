@@ -249,6 +249,21 @@ Reste ouvert après cette phase :
   grossit de 0,86 à 2,2 Mo compressé ; le calcul pur est environ 30 % plus
   lent. Les vérifications de wazero restent, pour pouvoir arrêter un module
   qui ne rend pas la main.
+- **Imbrication sans limite.** Signalé aussi par la session lightness. Go sur
+  WebAssembly fait de chaque appel Go un appel du moteur : dans Node,
+  environ 900 parenthèses imbriquées dans `$(( ))` épuisaient la pile de V8.
+  Le `RangeError` laissait le runtime Go au milieu d'une fonction sans
+  marquer le module comme planté, et l'appel suivant échouait sur un
+  « deadlock ». Corrigé le 13 décembre 2026 : le parseur refuse plus de 256
+  niveaux d'imbrication, chaînes de `|` et de `&&` comprises, et
+  `hardness.js` tient pour planté un module dont un appel lève quoi que ce
+  soit. Les appels de fonctions shell et les tubes ne coûtent presque rien
+  en pile, chaque goroutine repartant d'une pile neuve. Sous wazero, la
+  pile n'est bornée que par les 64 Mio de Go. Dans la même passe, `cp -r`
+  appelait `MkdirAll` à chaque niveau, ce qui coûtait 24 s pour 1000
+  niveaux, au-delà du délai du script ; il prend maintenant 0,3 s, et
+  `cp -r`, `find`, `ls -R` et `chmod -R` vérifient le délai à chaque
+  répertoire.
 
 ## Phase 5 : après la v1
 

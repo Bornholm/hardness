@@ -373,3 +373,33 @@ func TestPolicyBoundsAScript(t *testing.T) {
 		t.Errorf("a short script after a refused one: %+v", res)
 	}
 }
+
+// A script nested deeper than syntax.MaxNesting is a syntax error, whatever
+// nests: on WebAssembly, deeper would run out of the call stack of the
+// engine.
+func TestNestingIsBounded(t *testing.T) {
+	r := strings.Repeat
+	deep := map[string]func(n int) string{
+		"parentheses":            func(n int) string { return `echo $(( ` + r("(", n) + "1" + r(")", n) + ` ))` },
+		"command substitutions":  func(n int) string { return `echo ` + r("$(echo ", n) + "x" + r(")", n) },
+		"blocks":                 func(n int) string { return r("{ ", n) + "echo x" + r("; }", n) },
+		"pipes":                  func(n int) string { return "echo x" + r(" | cat", n) },
+		"and lists":              func(n int) string { return "true" + r(" && true", n) + " && echo x" },
+		"test expressions":       func(n int) string { return `[[ ` + r("( ", n) + "a == a" + r(" )", n) + ` ]] && echo x` },
+		"array indexes":          func(n int) string { return `a=(1); echo ${a[` + r("a[", n) + "0" + r("]", n) + `]}` },
+		"unary operators":        func(n int) string { return `echo $(( ` + r("- ", n) + "1 ))" },
+		"powers":                 func(n int) string { return `echo $(( 1` + r("**1", n) + " ))" },
+		"nested in an evaluated": func(n int) string { return `eval 'echo $(( ` + r("(", n) + "1" + r(")", n) + ` ))'` },
+	}
+	sh := newShell(t, shell.Options{})
+	for name, script := range deep {
+		// A parenthesis of a test expression counts two levels.
+		if res := sh.Run(context.Background(), script(60)); res.ExitCode != 0 {
+			t.Errorf("%s, 60 levels: exit %d, %s", name, res.ExitCode, res.Stderr)
+		}
+		res := sh.Run(context.Background(), script(300))
+		if res.ExitCode == 0 || !strings.Contains(res.Stderr, "nested more than 256 levels deep") {
+			t.Errorf("%s, 300 levels: exit %d, %q", name, res.ExitCode, res.Stderr)
+		}
+	}
+}

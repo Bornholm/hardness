@@ -1,5 +1,6 @@
 // End-to-end test of the WebAssembly module: node --test web/
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { readFile } from "node:fs/promises";
 import { test } from "node:test";
 
@@ -248,6 +249,34 @@ test("reports a module that ran out of memory", async () => {
     'x=aaaaaaaa; while [ ${#x} -lt 8000000 ]; do x="$x$x"; done; x="$x${x:0:8000000}"; i=0; while [ $i -lt 200 ]; do declare "v$i=$x$i"; i=$((i+1)); done';
   assert.throws(() => hardness.exec(script), (err) => err instanceof HardnessError && /crashed: out of memory/.test(err.message));
   assert.throws(() => hardness.exec("echo alive"), (err) => err instanceof HardnessError && /crashed earlier/.test(err.message));
+});
+
+test("reports a module whose call ran out of the call stack of the engine", async () => {
+  // The nesting limit of the parser keeps the stack of V8 at its default size;
+  // a third of it is not enough for 250 levels of parentheses. A call cut
+  // short by a RangeError leaves the Go runtime halfway through a function.
+  const module = (name) => JSON.stringify(new URL(name, import.meta.url).href);
+  const child = spawnSync(
+    process.execPath,
+    [
+      "--stack-size=300",
+      "--input-type=module",
+      "-e",
+      `import { readFile } from "node:fs/promises";
+       import { Hardness } from ${module("./hardness.js")};
+       const hardness = await Hardness.load(await readFile(new URL(${module("./hardness.wasm")})));
+       const errors = [];
+       for (const script of ["echo $(( ${"(".repeat(250)}1${")".repeat(250)} ))", "echo alive"]) {
+         try { hardness.exec(script); errors.push("none"); } catch (err) { errors.push(err.constructor.name + ": " + err.message); }
+       }
+       console.log(JSON.stringify({ crashed: hardness.crashed, errors }));`,
+    ],
+    { encoding: "utf8" },
+  );
+  const { crashed, errors } = JSON.parse(child.stdout.trim().split("\n").at(-1));
+  assert.equal(crashed, true, child.stderr);
+  assert.match(errors[0], /^HardnessError: the hardness module crashed: the call stack of the engine ran out/);
+  assert.match(errors[1], /^HardnessError: the hardness module crashed earlier: the call stack of the engine ran out/);
 });
 
 test("takes its limits and its policy from the host", async () => {
