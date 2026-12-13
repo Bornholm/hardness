@@ -893,13 +893,17 @@ func seq(ctx context.Context, c *shell.Call) int {
 		c.Errorf("STEP must not be zero")
 		return 1
 	}
+	out := bufio.NewWriter(c.Stdout)
+	line := make([]byte, 0, 24)
 	for i := first; step > 0 && i <= last || step < 0 && i >= last; i += step {
 		if ctx.Err() != nil {
 			return 1
 		}
-		if _, err := fmt.Fprintln(c.Stdout, i); err != nil {
+		line = append(strconv.AppendInt(line[:0], int64(i), 10), '\n')
+		if _, err := out.Write(line); err != nil {
 			return 0
 		}
 	}
+	_ = out.Flush() // a reader that is gone does not make seq fail
 	return 0
 }

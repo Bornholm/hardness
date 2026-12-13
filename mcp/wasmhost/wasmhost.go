@@ -195,6 +195,10 @@ type Instance struct {
 	// module has read it.
 	hostResult []byte
 	commands   map[string]hostcmd.Func
+	// request and payload are buffers of the module kept from one request
+	// to the next: each call of an exported function starts a goroutine in
+	// the module, whose stack it allocates and clears.
+	request, payload moduleBuffer
 
 	// The copy of the files, unless ForgetFiles.
 	entries    map[string]api.SnapshotEntry
@@ -264,6 +268,7 @@ func (in *Instance) start(ctx context.Context) error {
 }
 
 func (in *Instance) drop(ctx context.Context) {
+	in.request, in.payload = moduleBuffer{}, moduleBuffer{}
 	if in.mod != nil {
 		_ = in.mod.Close(ctx)
 		in.mod = nil
@@ -303,13 +308,13 @@ func (in *Instance) send(ctx context.Context, req api.Request) (api.Response, er
 		return res, err
 	}
 	ctx = context.WithValue(ctx, instanceKey{}, in)
-	ptr, err := in.put(ctx, data)
+	ptr, err := in.put(ctx, &in.request, data)
 	if err != nil {
 		return res, err
 	}
 	var payloadPtr uint32
 	if len(req.Payload) > 0 {
-		if payloadPtr, err = in.put(ctx, req.Payload); err != nil {
+		if payloadPtr, err = in.put(ctx, &in.payload, req.Payload); err != nil {
 			return res, err
 		}
 	}
@@ -325,7 +330,10 @@ func (in *Instance) send(ctx context.Context, req api.Request) (api.Response, er
 	if err := json.Unmarshal(out, &res); err != nil {
 		return res, fmt.Errorf("the module gave a response that is not JSON: %w", err)
 	}
-	if located, err = in.mod.ExportedFunction("hardness_payload").Call(ctx); err != nil {
+	// Only read_chunk answers with a payload.
+	if req.Op != "read_chunk" {
+		located = []uint64{0}
+	} else if located, err = in.mod.ExportedFunction("hardness_payload").Call(ctx); err != nil {
 		return res, err
 	}
 	if located[0] != 0 {
@@ -335,32 +343,40 @@ func (in *Instance) send(ctx context.Context, req api.Request) (api.Response, er
 		}
 		res.Payload = bytes.Clone(view)
 	}
-	free := in.mod.ExportedFunction("hardness_free")
-	for _, p := range []uint32{ptr, payloadPtr} {
-		if p == 0 {
-			continue
-		}
-		if _, err := free.Call(ctx, uint64(p)); err != nil {
-			return res, err
-		}
-	}
 	if !res.OK {
 		return res, api.RequestError(res.Error)
 	}
 	return res, nil
 }
 
-// put copies data into a buffer of the module and returns its address.
-func (in *Instance) put(ctx context.Context, data []byte) (uint32, error) {
-	located, err := in.mod.ExportedFunction("hardness_alloc").Call(ctx, uint64(len(data)))
-	if err != nil {
-		return 0, err
+// moduleBuffer is a buffer of hardness_alloc that the host keeps.
+type moduleBuffer struct{ ptr, size uint32 }
+
+// put copies data into buf, which it replaces by a larger buffer of the
+// module when needed, and returns its address.
+func (in *Instance) put(ctx context.Context, buf *moduleBuffer, data []byte) (uint32, error) {
+	if uint64(len(data)) > uint64(buf.size) {
+		if buf.ptr != 0 {
+			if _, err := in.mod.ExportedFunction("hardness_free").Call(ctx, uint64(buf.ptr)); err != nil {
+				return 0, err
+			}
+			*buf = moduleBuffer{}
+		}
+		// Room to grow, so that most requests reuse it.
+		size := max(uint32(len(data)), 4<<10)
+		if size < 1<<20 {
+			size = max(size, uint32(len(data))*2)
+		}
+		located, err := in.mod.ExportedFunction("hardness_alloc").Call(ctx, uint64(size))
+		if err != nil {
+			return 0, err
+		}
+		*buf = moduleBuffer{ptr: uint32(located[0]), size: size}
 	}
-	ptr := uint32(located[0])
-	if !in.mod.Memory().Write(ptr, data) {
+	if !in.mod.Memory().Write(buf.ptr, data) {
 		return 0, errors.New("the module gave a buffer outside its memory")
 	}
-	return ptr, nil
+	return buf.ptr, nil
 }
 
 // Do runs one request and returns its response. A request the session
