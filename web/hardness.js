@@ -309,6 +309,11 @@ export class Hardness {
     const contents = new Map();
     const entries = (snapshot.entries ?? []).map(({ data, ...entry }) => {
       if (entry.is_dir) return entry;
+      // Protocol 1 left out the data of an empty file, and stores keep
+      // what it gave; a file with a size and no data lost its content.
+      if (data === undefined && entry.size > 0) {
+        throw new HardnessError(`restore: no content for ${entry.path}`);
+      }
       const bytes = decodeBase64(data);
       contents.set(entry.path, bytes);
       return { ...entry, size: bytes.length };

@@ -81,7 +81,7 @@ type Snapshot struct {
 	Dir string `json:"cwd"`
 	// Generation is set by a snapshot request: a changes request sent with
 	// it as Since returns what happened after the snapshot.
-	Generation uint64 `json:"generation,omitempty"`
+	Generation uint64 `json:"generation"`
 	// Entries lists every directory before the entries it contains.
 	Entries []SnapshotEntry `json:"entries"`
 }
@@ -141,8 +141,7 @@ type Response struct {
 	// Changes answers a changes request.
 	Changes *ChangeSet `json:"changes,omitempty"`
 	// Payload is the content a read_chunk request read. It travels outside
-	// the JSON: see HandleJSONWithPayload. The session reuses its memory: it
-	// is valid until the next request.
+	// the JSON: see HandleJSONWithPayload.
 	Payload []byte `json:"-"`
 	// Generation changes whenever the filesystem does. A host compares it
 	// between two responses to know whether a changes request is worth
@@ -253,12 +252,10 @@ type Session struct {
 	// staged is the restore under way, between restore_begin and
 	// restore_commit.
 	staged *staging
-	// chunk holds the content of the last read_chunk response: a payload
-	// is valid until the next request, and reusing the buffer spares an
-	// allocation of a chunk per request.
-	chunk []byte
 	// maxBytes and maxFiles bound the filesystem a restore stages, when the
-	// one of the session is not a *vfs.Memory.
+	// one of the session is not vfs.Replaceable. They are those of the
+	// filesystem the session created, or none for one the caller gave: its
+	// own limits apply when the staged files are copied into it.
 	maxBytes int64
 	maxFiles int
 }
@@ -267,6 +264,8 @@ type Session struct {
 func NewSession(opts Options) (*Session, error) {
 	if opts.FS == nil {
 		opts.FS = vfs.NewMemory(vfs.MemoryOptions{MaxBytes: opts.MaxBytes, MaxFiles: opts.MaxFiles})
+	} else {
+		opts.MaxBytes, opts.MaxFiles = 1<<62, maxInt
 	}
 	opts.Shell.FS, opts.Shell.Timeout = opts.FS, opts.Timeout
 	sh, err := shell.New(opts.Shell)
@@ -380,7 +379,7 @@ func (s *Session) handle(ctx context.Context, req Request) (Response, error) {
 		return Response{Content: &content}, nil
 
 	case "read_chunk":
-		data, err := readChunk(fsys, p, req.Offset, req.Length, &s.chunk)
+		data, err := readChunk(fsys, p, req.Offset, req.Length)
 		return Response{Payload: data}, err
 
 	case "read_bytes":
@@ -535,11 +534,13 @@ func snapshotEntry(p string, info fs.FileInfo) SnapshotEntry {
 	return item
 }
 
-// readChunk reads at most length bytes of the file p from offset, into
-// *buffer, which it grows when needed.
-func readChunk(fsys vfs.FileSystem, p string, offset int64, length int, buffer *[]byte) ([]byte, error) {
-	if offset < 0 || length < 0 || length > MaxChunkBytes {
-		return nil, fmt.Errorf("read_chunk %s: offset must be positive and length at most %d", p, MaxChunkBytes)
+// readChunk reads at most length bytes of the file p from offset.
+func readChunk(fsys vfs.FileSystem, p string, offset int64, length int) ([]byte, error) {
+	if offset < 0 {
+		return nil, fmt.Errorf("read_chunk %s: offset must not be negative", p)
+	}
+	if length < 0 || length > MaxChunkBytes {
+		return nil, fmt.Errorf("read_chunk %s: length must be between 0 and %d", p, MaxChunkBytes)
 	}
 	if length == 0 {
 		length = ChunkBytes
@@ -559,11 +560,7 @@ func readChunk(fsys vfs.FileSystem, p string, offset int64, length int, buffer *
 	if offset >= info.Size() {
 		return []byte{}, nil
 	}
-	want := int(min(int64(length), info.Size()-offset))
-	if cap(*buffer) < want {
-		*buffer = make([]byte, want)
-	}
-	buf := (*buffer)[:want]
+	buf := make([]byte, min(int64(length), info.Size()-offset))
 	var n int
 	if at, ok := f.(io.ReaderAt); ok {
 		n, err = at.ReadAt(buf, offset)

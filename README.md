@@ -33,7 +33,7 @@ or a Go function registered by the embedder. Anything else is refused.
 ## Usage
 
 ```sh
-make build   # writes web/hardness.wasm, needs Go 1.24 or later
+make build   # writes web/hardness.wasm, needs Go 1.25 or later
 make test    # Go tests, then the module under Node
 make test-browser   # the Web Worker mode, in a headless Chromium
 make check-types    # the TypeScript declarations, needs tsc

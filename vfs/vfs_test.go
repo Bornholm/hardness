@@ -4,9 +4,11 @@ import (
 	"errors"
 	"io"
 	"io/fs"
+	"math"
 	"os"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/bornholm/hardness/vfs"
 )
@@ -191,5 +193,39 @@ func mustWrite(t *testing.T, fsys vfs.FileSystem, p, content string) {
 	t.Helper()
 	if err := vfs.WriteFile(fsys, p, []byte(content), 0o644); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// WriteAt refuses an offset whose end would overflow an int.
+func TestMemoryFileWriteAtRefusesAnOverflow(t *testing.T) {
+	m := vfs.NewMemory(vfs.MemoryOptions{})
+	f, err := m.OpenFile("/f", os.O_RDWR|os.O_CREATE, 0o644)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	w := f.(io.WriterAt)
+	if _, err := w.WriteAt([]byte("ab"), int64(math.MaxInt)-1); !errors.Is(err, fs.ErrInvalid) {
+		t.Errorf("WriteAt near the largest int: %v", err)
+	}
+}
+
+// Two trees swapped both ways at once do not wait on each other.
+func TestMemoryReplaceWithBothWays(t *testing.T) {
+	a, b := vfs.NewMemory(vfs.MemoryOptions{}), vfs.NewMemory(vfs.MemoryOptions{})
+	done := make(chan struct{})
+	go func() {
+		for range 1000 {
+			_ = a.ReplaceWith(b)
+		}
+		close(done)
+	}()
+	for range 1000 {
+		_ = b.ReplaceWith(a)
+	}
+	select {
+	case <-done:
+	case <-time.After(10 * time.Second):
+		t.Fatal("a.ReplaceWith(b) and b.ReplaceWith(a) deadlocked")
 	}
 }

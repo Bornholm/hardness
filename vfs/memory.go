@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unsafe"
 )
 
 // DefaultMaxBytes is the quota applied when MemoryOptions.MaxBytes is zero.
@@ -96,10 +97,15 @@ func (m *Memory) ReplaceWith(other *Memory) error {
 	if other == m {
 		return nil
 	}
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	other.mu.Lock()
-	defer other.mu.Unlock()
+	// Always in the same order, whichever of the two is the receiver.
+	first, second := m, other
+	if uintptr(unsafe.Pointer(second)) < uintptr(unsafe.Pointer(first)) {
+		first, second = second, first
+	}
+	first.mu.Lock()
+	defer first.mu.Unlock()
+	second.mu.Lock()
+	defer second.mu.Unlock()
 	if other.used > m.maxBytes {
 		return ErrQuota
 	}
@@ -481,7 +487,7 @@ func (f *memoryFile) Write(p []byte) (int, error) {
 func (f *memoryFile) WriteAt(p []byte, off int64) (int, error) {
 	f.fs.mu.Lock()
 	defer f.fs.mu.Unlock()
-	if off < 0 || off > int64(maxInt) {
+	if off < 0 || off > int64(maxInt-len(p)) {
 		return 0, pathErr("write", f.path, fs.ErrInvalid)
 	}
 	return f.writeAt(p, int(off))

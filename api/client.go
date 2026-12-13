@@ -47,13 +47,15 @@ func readContents(call Caller, entries []SnapshotEntry, generation uint64) (Cont
 		if entry.IsDir {
 			continue
 		}
-		data := make([]byte, 0, entry.Size)
+		// The size comes from the session: it is checked as the parts
+		// arrive, not trusted for an allocation.
+		data := make([]byte, 0, min(max(entry.Size, 0), ChunkBytes))
 		for int64(len(data)) < entry.Size {
 			res, err := do(call, Request{Op: "read_chunk", Path: entry.Path, Offset: int64(len(data)), Length: ChunkBytes})
 			if err != nil {
 				return nil, err
 			}
-			if res.Generation != generation || len(res.Payload) == 0 {
+			if res.Generation != generation || len(res.Payload) == 0 || int64(len(data)+len(res.Payload)) > entry.Size {
 				return nil, fmt.Errorf("read_chunk %s: the file changed while it was read", entry.Path)
 			}
 			data = append(data, res.Payload...)
@@ -65,14 +67,18 @@ func readContents(call Caller, entries []SnapshotEntry, generation uint64) (Cont
 
 // Restore brings back the files of a snapshot, whose content is in
 // contents, in place of those of the session: see restore_commit. The size
-// of each file is taken from contents. It returns the response of
-// restore_commit.
+// of each file is taken from contents, which must hold every file of the
+// snapshot, empty ones included. It returns the response of restore_commit.
 func Restore(call Caller, snapshot *Snapshot, contents Contents) (Response, error) {
 	sized := *snapshot
 	sized.Entries = make([]SnapshotEntry, len(snapshot.Entries))
 	for i, entry := range snapshot.Entries {
 		if !entry.IsDir {
-			entry.Size = int64(len(contents[entry.Path]))
+			data, ok := contents[entry.Path]
+			if !ok {
+				return Response{}, fmt.Errorf("restore: no content for %s", entry.Path)
+			}
+			entry.Size = int64(len(data))
 		}
 		sized.Entries[i] = entry
 	}

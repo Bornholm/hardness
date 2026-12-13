@@ -719,3 +719,31 @@ func TestRestoreIntoAWrappedFilesystem(t *testing.T) {
 		t.Error("without Replaceable: the tree was not copied")
 	}
 }
+
+// A file of the snapshot with no content fails the restore instead of
+// coming back empty.
+func TestRestoreRefusesAMissingContent(t *testing.T) {
+	first := newSession(t)
+	call(t, first, api.Request{Op: "exec", Script: `echo kept > f`})
+	snapshot, contents := snapshotOf(t, first)
+	delete(contents, "/home/user/f")
+	second := newSession(t)
+	call(t, second, api.Request{Op: "exec", Script: `echo mine > g`})
+	if _, err := api.Restore(caller(second), snapshot, contents); err == nil || !strings.Contains(err.Error(), "no content for /home/user/f") {
+		t.Fatalf("restore without the content of f: %v", err)
+	}
+	if out := call(t, second, api.Request{Op: "exec", Script: `cat g`}).Result.Stdout; out != "mine\n" {
+		t.Errorf("the failed restore changed the session: %q", out)
+	}
+}
+
+// A snapshot names its generation even when it is 0.
+func TestSnapshotNamesGenerationZero(t *testing.T) {
+	data, err := json.Marshal(api.Snapshot{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(data), `"generation":0`) {
+		t.Errorf("snapshot JSON: %s", data)
+	}
+}
