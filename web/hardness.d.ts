@@ -47,7 +47,12 @@ export interface Entry {
 export interface SnapshotEntry {
   path: string;
   is_dir?: boolean;
-  /** Content of a file, in base64. */
+  /** Size of a file, which is all the snapshot and changes requests give of it. */
+  size?: number;
+  /**
+   * Content of a file, in base64: in what Hardness.snapshot and Hardness.changes
+   * return and Hardness.restore takes, read and written in parts.
+   */
   data?: string;
   /** RFC 3339. */
   mod_time?: string;
@@ -86,8 +91,11 @@ export type Request =
   | { op: "write_file"; path: string; content: string }
   | { op: "remove"; path: string; recursive?: boolean }
   | { op: "snapshot" }
-  | { op: "restore"; snapshot: Snapshot }
   | { op: "changes"; since?: number }
+  | { op: "read_chunk"; path: string; offset?: number; length?: number }
+  | { op: "restore_begin"; snapshot: Snapshot }
+  | { op: "restore_write"; path: string; offset?: number; payload: Uint8Array }
+  | { op: "restore_commit" }
   | { op: "register_commands"; commands: CommandInfo[] }
   | { op: "configure"; config: Config };
 
@@ -135,6 +143,8 @@ export interface Response {
   entry?: Entry;
   snapshot?: Snapshot;
   changes?: ChangeSet;
+  /** Answer to read_chunk, outside the JSON. */
+  payload?: Uint8Array;
   /** Changes whenever the files do. */
   generation: number;
   cwd: string;
@@ -187,6 +197,14 @@ export declare class Hardness {
   callRaw(request: Request): Response;
   /** callRaw, except that a failed request throws a HardnessError. */
   call(request: Request): Response;
+  /** True once the module has crashed: it is then unusable. */
+  readonly crashed: boolean;
+  /** The files, with their content in base64. */
+  snapshot(): Snapshot;
+  /** What changed after a generation, with the content of the files in base64. */
+  changes(since?: number): ChangeSet;
+  /** Puts the files of a snapshot in place of those of the session. */
+  restore(snapshot: Snapshot): Response;
   exec(script: string): ExecResult;
   readFile(path: string): string;
   readBytes(path: string): Uint8Array;

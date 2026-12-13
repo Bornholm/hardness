@@ -21,11 +21,16 @@ let syncedDir = null;
 function changesSince(response) {
   if (!trackChanges) return undefined;
   if (response.generation === syncedGeneration && response.cwd === syncedDir) return undefined;
-  const answer = hardness.callRaw({ op: "changes", since: syncedGeneration });
-  if (!answer.ok) return undefined;
-  syncedGeneration = answer.changes.generation;
-  syncedDir = answer.changes.cwd;
-  return answer.changes;
+  let changes;
+  try {
+    changes = hardness.changes(syncedGeneration);
+  } catch (err) {
+    if (hardness.crashed) throw err;
+    return undefined;
+  }
+  syncedGeneration = changes.generation;
+  syncedDir = changes.cwd;
+  return changes;
 }
 
 self.onmessage = async ({ data }) => {
@@ -36,7 +41,7 @@ self.onmessage = async ({ data }) => {
       hardness = await Hardness.load(data.wasmURL, { commands, config: data.config });
       if (data.snapshot) {
         // The page already holds these files: they are not changes to report.
-        const restored = hardness.call({ op: "restore", snapshot: data.snapshot });
+        const restored = hardness.restore(data.snapshot);
         syncedGeneration = restored.generation;
         syncedDir = restored.cwd;
       }

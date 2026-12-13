@@ -16,12 +16,15 @@ func FuzzHandleJSON(f *testing.F) {
 		`{"op":"exec","script":"echo a | tr a b > f; cat f"}`,
 		`{"op":"write_file","path":"a/../b","content":"x"}`,
 		`{"op":"read_bytes","path":"/home/user"}`,
-		`{"op":"restore","snapshot":{"cwd":"/nowhere","entries":[{"path":"/a","data":"eA=="},{"path":"/a/b","is_dir":true,"mode":0}]}}`,
-		`{"op":"restore","snapshot":{"entries":[{"path":"/","data":"eA=="},{"path":"../../x","mod_time":"never"}]}}`,
+		`{"op":"restore_begin","snapshot":{"cwd":"/nowhere","entries":[{"path":"/a","size":1},{"path":"/a/b","is_dir":true,"mode":0}]}}`,
+		`{"op":"restore_begin","snapshot":{"entries":[{"path":"/","size":-1},{"path":"../../x","mod_time":"never","size":99999}]}}`,
+		`{"op":"restore_commit"}`,
+		`{"op":"restore_write","path":"/a","offset":3}`,
+		`{"op":"read_chunk","path":"/home","offset":-1,"length":99999999}`,
 		`{"op":"changes","since":18446744073709551615}`,
 		`{"op":"remove","path":"/","recursive":true}`,
 		`{"op":"register_commands","commands":[{"name":"echo"},{"name":""}]}`,
-		`{"v":2,"op":"snapshot"}`,
+		`{"v":1,"op":"snapshot"}`,
 		`{"op":"mkdir","path":""}`,
 		`[]`, `null`, `{"op":1}`, ``,
 	} {
@@ -48,12 +51,12 @@ func FuzzHandleJSON(f *testing.F) {
 		if res.Version != api.ProtocolVersion || res.OK == (res.Error != "") {
 			t.Fatalf("malformed response: %s", out)
 		}
-		after := call(t, s, api.Request{Op: "snapshot"})
-		if !after.OK {
-			t.Fatalf("the session is unusable afterwards: %s", after.Error)
+		after, contents, err := api.ReadSnapshot(caller(s))
+		if err != nil {
+			t.Fatalf("the session is unusable afterwards: %v", err)
 		}
 		// What a snapshot holds can be restored.
-		if res := call(t, s, api.Request{Op: "restore", Snapshot: after.Snapshot}); !res.OK {
+		if res := restore(s, after, contents); !res.OK {
 			t.Fatalf("the snapshot of the session cannot be restored: %s", res.Error)
 		}
 	})

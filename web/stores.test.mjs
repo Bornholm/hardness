@@ -35,7 +35,7 @@ class FakeStorage {
 function syncer(hardness, store) {
   let since = 0;
   return async () => {
-    const { changes } = hardness.call({ op: "changes", since });
+    const changes = hardness.changes(since);
     since = changes.generation;
     await store.apply(changes);
     return changes;
@@ -70,7 +70,7 @@ for (const [name, create] of Object.entries(stores)) {
       await sync();
 
       const restored = await Hardness.load(wasm);
-      restored.call({ op: "restore", snapshot: await store.load() });
+      restored.restore(await store.load());
       assert.equal(listing(restored), listing(hardness), `after: ${script}`);
       assert.equal(restored.exec("pwd").stdout, hardness.exec("pwd").stdout, `directory after: ${script}`);
     }

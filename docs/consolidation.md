@@ -112,9 +112,10 @@ Chaque correction a un test de régression, sauf mention contraire.
 - **Sémantique de `restore`** (fait). Il remplace le filesystem : ce que le
   snapshot ne contient pas est retiré. Si le snapshot ne s'applique pas
   (quota dépassé, fichier là où il faut un répertoire), les fichiers
-  reviennent à leur état d'avant et l'erreur est rendue. Le retour arrière
-  passe par une copie complète, donc il double la mémoire le temps de
-  l'opération. Les variables du shell ne sont pas touchées. Une revue du
+  reviennent à leur état d'avant et l'erreur est rendue. Depuis le protocole 2,
+  la restauration écrit les fichiers dans un filesystem de transit, qui prend
+  la place de l'ancien à `restore_commit` : plus de copie complète pour le
+  retour arrière. Les variables du shell ne sont pas touchées. Une revue du
   commit (`docs/reviews/2026-12-12-b809099.md`) a montré deux défauts,
   corrigés : un snapshot où `/tmp` ou le répertoire personnel est un fichier
   ne se restaurait pas, et un mode 000 revenait en 644 ou 755.
@@ -201,6 +202,15 @@ Reste ouvert après cette phase :
 - **Limites de ressources.** Le nombre de fichiers est borné. Le pic de
   `restore` n'est plus un sujet côté serveur : chaque session a sa mémoire
   plafonnée.
+- **Contenus hors du JSON** (protocole 2, 13 décembre 2026). En base64 dans
+  un seul document JSON, les contenus prenaient environ 16 fois leur taille
+  dans la mémoire du module : avec 256 Mio, une session qui écrivait plus de
+  12 à 16 Mio en un appel perdait ce qu'elle venait d'écrire, et le
+  navigateur plantait vers 50 Mio. Les contenus passent maintenant à côté du
+  JSON, par morceaux de 1 Mio (`read_chunk`, `restore_begin`,
+  `restore_write`, `restore_commit`). Un test écrit 48 Mio, provoque un
+  plantage sous wazero et retrouve les fichiers ; un autre copie et restaure
+  50 Mio dans Node.
 - **Audit.** Le serveur écrit une ligne JSON par script : session, script,
   commandes avec arguments et refus, durée, code de retour.
 - **Commandes distantes.** Jeton porteur et limite de débit par client en
@@ -221,7 +231,11 @@ Reste ouvert après cette phase :
   distribué par des releases GitHub construites par goreleaser, binaires et
   image sur ghcr.io.
 - Un appel coûte environ 100 ms sous wazero pour un script trivial, à mesurer
-  et à réduire si cela gêne.
+  et à réduire si cela gêne. Mesuré le 13 décembre 2026 avec 256 Mio de
+  mémoire : `echo` 136 ms, `seq 1 160000 > f` 0,85 s, `seq | head` sur 1 Mio
+  3,7 s, et environ 0,12 s par Mio pour la copie que l'hôte lit après un
+  appel. Le ramasse-miettes de TinyGo, déjà en mode précis, est le premier
+  suspect, sans preuve.
 
 ## Phase 5 : après la v1
 

@@ -3,6 +3,7 @@ package wasmhost_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"strings"
 	"sync"
@@ -228,5 +229,48 @@ func TestCacheDirMustBePrivate(t *testing.T) {
 	}
 	if info, err := os.Stat(private); err != nil || info.Mode().Perm() != 0o700 {
 		t.Fatalf("cache directory: %v %v", info.Mode(), err)
+	}
+}
+
+// The copy of the files reaches the quota of the session without taking the
+// memory of the module: a session near its quota still gets its files back
+// after a crash.
+func TestFilesNearTheQuotaSurviveACrash(t *testing.T) {
+	if testing.Short() {
+		t.Skip("writes and restores 48 MiB")
+	}
+	module, err := os.ReadFile("../../web/hardness.wasm")
+	if err != nil {
+		t.Skip(err)
+	}
+	ctx := context.Background()
+	e, err := wasmhost.NewEngine(ctx, module, wasmhost.EngineOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = e.Close(ctx) }()
+	in, err := e.NewInstance(ctx, wasmhost.InstanceOptions{Config: api.Config{TimeoutMs: 60_000}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	start := time.Now()
+	const files = 48
+	res := exec(t, in, `seq 1 160000 | head -c 1048576 > b0; i=1; while [ $i -lt 48 ]; do cp b0 b$i; i=$((i+1)); done; ls | wc -l`)
+	if res.Result.Stdout != fmt.Sprintf("%d\n", files) {
+		t.Fatalf("writing: %+v", res.Result)
+	}
+	t.Logf("written and copied in %s", time.Since(start).Round(time.Millisecond))
+	const look = `ls | wc -l; cat b0 b47 | wc -c; tail -n 1 b0; tail -n 1 b47; ls -l b23`
+	before := exec(t, in, look).Result.Stdout
+
+	start = time.Now()
+	_, err = in.Do(ctx, api.Request{Op: "exec", Script: grow})
+	var crash *wasmhost.CrashError
+	if !errors.As(err, &crash) || !crash.FilesKept || crash.Restart != nil {
+		t.Fatalf("the crash: %v", err)
+	}
+	t.Logf("crashed and restored in %s", time.Since(start).Round(time.Millisecond))
+	if after := exec(t, in, look).Result.Stdout; after != before {
+		t.Fatalf("after the restore: %q, want %q", after, before)
 	}
 }

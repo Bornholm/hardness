@@ -16,13 +16,49 @@ import (
 
 func call(t *testing.T, s *api.Session, req api.Request) api.Response {
 	t.Helper()
-	data, err := json.Marshal(req)
+	res, err := roundTrip(s, req)
 	if err != nil {
 		t.Fatal(err)
 	}
+	return res
+}
+
+// roundTrip sends a request through JSON, its payload beside, as a host of
+// the WebAssembly module does.
+func roundTrip(s *api.Session, req api.Request) (api.Response, error) {
 	var res api.Response
-	if err := json.Unmarshal(s.HandleJSON(data), &res); err != nil {
+	data, err := json.Marshal(req)
+	if err != nil {
+		return res, err
+	}
+	out, payload := s.HandleJSONWithPayload(data, req.Payload)
+	if err := json.Unmarshal(out, &res); err != nil {
+		return res, err
+	}
+	res.Payload = payload
+	return res, nil
+}
+
+func caller(s *api.Session) api.Caller {
+	return func(req api.Request) (api.Response, error) { return roundTrip(s, req) }
+}
+
+// snapshotOf reads the files of a session, content included.
+func snapshotOf(t *testing.T, s *api.Session) (*api.Snapshot, api.Contents) {
+	t.Helper()
+	snapshot, contents, err := api.ReadSnapshot(caller(s))
+	if err != nil {
 		t.Fatal(err)
+	}
+	return snapshot, contents
+}
+
+// restore brings files back into a session. A failure comes back as a
+// response with OK false.
+func restore(s *api.Session, snapshot *api.Snapshot, contents api.Contents) api.Response {
+	res, err := api.Restore(caller(s), snapshot, contents)
+	if err != nil {
+		return api.Response{Error: err.Error()}
 	}
 	return res
 }
@@ -41,13 +77,10 @@ func TestSnapshotAndRestore(t *testing.T) {
 	call(t, first, api.Request{Op: "write_file", Path: "notes/a.txt", Content: "alpha\n"})
 	call(t, first, api.Request{Op: "exec", Script: `mkdir -p work/empty && cd work && printf '\x00\xff' > bin`})
 
-	snap := call(t, first, api.Request{Op: "snapshot"})
-	if !snap.OK || snap.Snapshot == nil {
-		t.Fatalf("snapshot failed: %+v", snap)
-	}
+	snap, contents := snapshotOf(t, first)
 
 	second := newSession(t)
-	if res := call(t, second, api.Request{Op: "restore", Snapshot: snap.Snapshot}); !res.OK {
+	if res := restore(second, snap, contents); !res.OK {
 		t.Fatalf("restore failed: %s", res.Error)
 	}
 	res := call(t, second, api.Request{Op: "exec", Script: `pwd; cat ../notes/a.txt; wc -c < bin; ls -a ..`})
@@ -102,7 +135,7 @@ func TestReadBytes(t *testing.T) {
 }
 
 // applyChanges replays a change set on a copy of the files, the way a store does.
-func applyChanges(files map[string]string, set *api.ChangeSet) {
+func applyChanges(files map[string]string, set *api.ChangeSet, contents api.Contents) {
 	for _, removed := range set.Removed {
 		for p := range files {
 			if p == removed || strings.HasPrefix(p, removed+"/") {
@@ -114,7 +147,7 @@ func applyChanges(files map[string]string, set *api.ChangeSet) {
 		if entry.IsDir {
 			files[entry.Path] = "<dir>"
 		} else {
-			files[entry.Path] = string(entry.Data)
+			files[entry.Path] = string(contents[entry.Path])
 		}
 	}
 }
@@ -125,23 +158,24 @@ func TestChangesKeepACopyInSync(t *testing.T) {
 	var since uint64
 	sync := func() *api.ChangeSet {
 		t.Helper()
-		res := call(t, s, api.Request{Op: "changes", Since: since})
-		if !res.OK {
-			t.Fatalf("changes failed: %s", res.Error)
+		set, contents, err := api.ReadChanges(caller(s), since)
+		if err != nil {
+			t.Fatalf("changes failed: %v", err)
 		}
-		applyChanges(mirror, res.Changes)
-		since = res.Changes.Generation
-		return res.Changes
+		applyChanges(mirror, set, contents)
+		since = set.Generation
+		return set
 	}
 	// expect compares the mirror with a full snapshot of the session.
 	expect := func(step string) {
 		t.Helper()
 		want := map[string]string{}
-		for _, entry := range call(t, s, api.Request{Op: "snapshot"}).Snapshot.Entries {
+		snapshot, contents := snapshotOf(t, s)
+		for _, entry := range snapshot.Entries {
 			if entry.IsDir {
 				want[entry.Path] = "<dir>"
 			} else {
-				want[entry.Path] = string(entry.Data)
+				want[entry.Path] = string(contents[entry.Path])
 			}
 		}
 		if !reflect.DeepEqual(mirror, want) {
@@ -190,13 +224,13 @@ func TestChangesKeepACopyInSync(t *testing.T) {
 func TestRestoreWithoutItsWorkingDirectory(t *testing.T) {
 	first := newSession(t)
 	call(t, first, api.Request{Op: "exec", Script: `echo kept > f; mkdir gone && cd gone && rm -r ../gone`})
-	snap := call(t, first, api.Request{Op: "snapshot"})
-	if snap.Snapshot.Dir != "/home/user/gone" {
-		t.Fatalf("cwd=%q, the test needs a snapshot of a removed directory", snap.Snapshot.Dir)
+	snap, contents := snapshotOf(t, first)
+	if snap.Dir != "/home/user/gone" {
+		t.Fatalf("cwd=%q, the test needs a snapshot of a removed directory", snap.Dir)
 	}
 
 	second := newSession(t)
-	if res := call(t, second, api.Request{Op: "restore", Snapshot: snap.Snapshot}); !res.OK {
+	if res := restore(second, snap, contents); !res.OK {
 		t.Fatalf("restore failed: %s", res.Error)
 	}
 	res := call(t, second, api.Request{Op: "exec", Script: `pwd; cat f`})
@@ -208,11 +242,11 @@ func TestRestoreWithoutItsWorkingDirectory(t *testing.T) {
 func TestRestoreReplacesTheFiles(t *testing.T) {
 	s := newSession(t)
 	call(t, s, api.Request{Op: "exec", Script: `mkdir d && echo old > d/f && echo kept > kept`})
-	snap := call(t, s, api.Request{Op: "snapshot"})
+	snap, contents := snapshotOf(t, s)
 	synced := snap.Generation
 
 	call(t, s, api.Request{Op: "exec", Script: `echo new > d/f; echo late > late; rm kept; mkdir -p x/y; cd x/y`})
-	if res := call(t, s, api.Request{Op: "restore", Snapshot: snap.Snapshot}); !res.OK {
+	if res := restore(s, snap, contents); !res.OK {
 		t.Fatalf("restore failed: %s", res.Error)
 	}
 	res := call(t, s, api.Request{Op: "exec", Script: `pwd; cat d/f kept; ls; [ -d /tmp ] && echo tmp`})
@@ -246,11 +280,11 @@ func TestRestoreTakesWhatSnapshotGives(t *testing.T) {
 		}
 		const look = `cd /; ls -l / /home /home/user 2>&1 | cut -d' ' -f1,5-`
 		before := call(t, s, api.Request{Op: "exec", Script: look}).Result.Stdout
-		snap := call(t, s, api.Request{Op: "snapshot"}).Snapshot
+		snap, contents := snapshotOf(t, s)
 
 		// Applied to a new session, then to itself after a failed restore.
 		fresh := newSession(t)
-		if res := call(t, fresh, api.Request{Op: "restore", Snapshot: snap}); !res.OK {
+		if res := restore(fresh, snap, contents); !res.OK {
 			t.Fatalf("%s: restore failed: %s", name, res.Error)
 		}
 		after := call(t, fresh, api.Request{Op: "exec", Script: look}).Result.Stdout
@@ -263,11 +297,9 @@ func TestRestoreTakesWhatSnapshotGives(t *testing.T) {
 			t.Errorf("%s: after the restore:\n%s\nwant:\n%s", name, after, before)
 		}
 
-		bad := &api.Snapshot{Entries: []api.SnapshotEntry{
-			{Path: "/a", Data: []byte("file")},
-			{Path: "/a/b", Data: []byte("below a file")},
-		}}
-		if res := call(t, s, api.Request{Op: "restore", Snapshot: bad}); res.OK {
+		bad := &api.Snapshot{Entries: []api.SnapshotEntry{{Path: "/a"}, {Path: "/a/b"}}}
+		badContents := api.Contents{"/a": []byte("file"), "/a/b": []byte("below a file")}
+		if res := restore(s, bad, badContents); res.OK {
 			t.Fatalf("%s: the bad restore succeeded", name)
 		} else if strings.Contains(res.Error, "bringing the files back") {
 			t.Fatalf("%s: %s", name, res.Error)
@@ -284,15 +316,18 @@ func TestFailedRestoreBringsTheFilesBack(t *testing.T) {
 		t.Fatal(err)
 	}
 	call(t, s, api.Request{Op: "exec", Script: `mkdir work && cd work && echo precious > f && chmod 600 f`})
-	bad := map[string]*api.Snapshot{
-		"over the quota": {Entries: []api.SnapshotEntry{{Path: "/home/user/big", Data: bytes.Repeat([]byte("x"), 4096)}}},
-		"a file used as a directory": {Entries: []api.SnapshotEntry{
-			{Path: "/home/user/a", Data: []byte("file")},
-			{Path: "/home/user/a/b", Data: []byte("below a file")},
-		}},
+	bad := map[string]api.Contents{
+		"over the quota":             {"/home/user/big": bytes.Repeat([]byte("x"), 4096)},
+		"a file used as a directory": {"/home/user/a": []byte("file"), "/home/user/a/b": []byte("below a file")},
 	}
-	for name, snapshot := range bad {
-		if res := call(t, s, api.Request{Op: "restore", Snapshot: snapshot}); res.OK {
+	for name, contents := range bad {
+		snapshot := &api.Snapshot{}
+		for _, p := range []string{"/home/user/a", "/home/user/a/b", "/home/user/big"} {
+			if _, ok := contents[p]; ok {
+				snapshot.Entries = append(snapshot.Entries, api.SnapshotEntry{Path: p})
+			}
+		}
+		if res := restore(s, snapshot, contents); res.OK {
 			t.Fatalf("%s: the restore succeeded", name)
 		}
 		res := call(t, s, api.Request{Op: "exec", Script: `pwd; cat f; ls -l f | cut -d' ' -f1; ls ..`})
@@ -327,9 +362,9 @@ func TestHostCommandNames(t *testing.T) {
 func TestRestoreKeepsModificationTimes(t *testing.T) {
 	first := newSession(t)
 	call(t, first, api.Request{Op: "exec", Script: `mkdir d && echo a > d/f`})
-	snap := call(t, first, api.Request{Op: "snapshot"}).Snapshot
+	snap, contents := snapshotOf(t, first)
 	second := newSession(t)
-	if res := call(t, second, api.Request{Op: "restore", Snapshot: snap}); !res.OK {
+	if res := restore(second, snap, contents); !res.OK {
 		t.Fatal(res.Error)
 	}
 	for _, p := range []string{"/home/user/d", "/home/user/d/f"} {
@@ -420,8 +455,8 @@ func TestExecutableBitSurvivesSnapshotsAndChanges(t *testing.T) {
 	}
 
 	second := newSession(t)
-	snap := call(t, first, api.Request{Op: "snapshot"}).Snapshot
-	if res := call(t, second, api.Request{Op: "restore", Snapshot: snap}); !res.OK {
+	snap, contents := snapshotOf(t, first)
+	if res := restore(second, snap, contents); !res.OK {
 		t.Fatal(res.Error)
 	}
 	if out := call(t, second, api.Request{Op: "exec", Script: `./run.sh`}).Result; out.Stdout != "ran\n" {
@@ -532,5 +567,85 @@ func TestHelpLeavesOutWhatThePolicyRefuses(t *testing.T) {
 	out := s.Handle(context.Background(), api.Request{Op: "exec", Script: "help"}).Result.Stdout
 	if strings.Contains(out, " rm ") || strings.Contains(out, " sed ") || !strings.Contains(out, " cat ") {
 		t.Fatalf("help: %s", out)
+	}
+}
+
+func TestChunkedRestoreChecksItsParts(t *testing.T) {
+	s, err := api.NewSession(api.Options{MaxBytes: 1 << 10})
+	if err != nil {
+		t.Fatal(err)
+	}
+	call(t, s, api.Request{Op: "exec", Script: `echo precious > f`})
+	five := &api.Snapshot{Dir: "/home/user", Entries: []api.SnapshotEntry{{Path: "/home/user/g", Size: 5}}}
+	refused := func(step string, req api.Request, want string) {
+		t.Helper()
+		if res := call(t, s, req); res.OK || !strings.Contains(res.Error, want) {
+			t.Fatalf("%s: %+v, want an error with %q", step, res, want)
+		}
+	}
+	refused("a write before restore_begin", api.Request{Op: "restore_write", Path: "/home/user/g", Payload: []byte("x")}, "no restore under way")
+	refused("a commit before restore_begin", api.Request{Op: "restore_commit"}, "no restore under way")
+	refused("a snapshot over the quota", api.Request{Op: "restore_begin", Snapshot: &api.Snapshot{Entries: []api.SnapshotEntry{{Path: "/big", Size: 4 << 10}}}}, "quota")
+	refused("a negative size", api.Request{Op: "restore_begin", Snapshot: &api.Snapshot{Entries: []api.SnapshotEntry{{Path: "/n", Size: -1}}}}, "invalid size")
+
+	if res := call(t, s, api.Request{Op: "restore_begin", Snapshot: five}); !res.OK {
+		t.Fatal(res.Error)
+	}
+	refused("a part out of order", api.Request{Op: "restore_write", Path: "/home/user/g", Offset: 2, Payload: []byte("abc")}, "starts at 0")
+	refused("a part past the size", api.Request{Op: "restore_write", Path: "/home/user/g", Payload: []byte("abcdef")}, "5 bytes")
+	refused("a file not in the snapshot", api.Request{Op: "restore_write", Path: "/home/user/h", Payload: []byte("a")}, "not a file of the snapshot")
+	if res := call(t, s, api.Request{Op: "restore_write", Path: "/home/user/g", Payload: []byte("abc")}); !res.OK {
+		t.Fatal(res.Error)
+	}
+	refused("a commit with missing bytes", api.Request{Op: "restore_commit"}, "3 of its 5 bytes")
+	refused("a second commit", api.Request{Op: "restore_commit"}, "no restore under way")
+	if out := call(t, s, api.Request{Op: "exec", Script: `cat f; ls`}).Result.Stdout; out != "precious\nf\n" {
+		t.Fatalf("the failed restores changed the files: %q", out)
+	}
+}
+
+func TestLargeFilesTravelInChunks(t *testing.T) {
+	s, err := api.NewSession(api.Options{MaxBytes: 32 << 20})
+	if err != nil {
+		t.Fatal(err)
+	}
+	big := make([]byte, 3*api.ChunkBytes+7)
+	for i := range big {
+		big[i] = byte(i * 7)
+	}
+	snapshot := &api.Snapshot{Dir: "/home/user", Entries: []api.SnapshotEntry{
+		{Path: "/home/user"}, {Path: "/home/user/big"}, {Path: "/home/user/empty"},
+	}}
+	snapshot.Entries[0].IsDir = true
+	if res := restore(s, snapshot, api.Contents{"/home/user/big": big, "/home/user/empty": {}}); !res.OK {
+		t.Fatal(res.Error)
+	}
+	if out := call(t, s, api.Request{Op: "exec", Script: `wc -c < big; wc -c < empty`}).Result.Stdout; out != fmt.Sprintf("%d\n0\n", len(big)) {
+		t.Fatalf("sizes after the restore: %q", out)
+	}
+	back, contents := snapshotOf(t, s)
+	if !bytes.Equal(contents["/home/user/big"], big) {
+		t.Fatal("the content read back differs")
+	}
+	for _, entry := range back.Entries {
+		if entry.Path == "/home/user/big" && entry.Size != int64(len(big)) {
+			t.Fatalf("size in the snapshot: %d", entry.Size)
+		}
+	}
+
+	if res := call(t, s, api.Request{Op: "read_chunk", Path: "big", Offset: int64(len(big)) - 2, Length: 10}); !res.OK || string(res.Payload) != string(big[len(big)-2:]) {
+		t.Fatalf("the last bytes: %+v", res)
+	}
+	if res := call(t, s, api.Request{Op: "read_chunk", Path: "big", Offset: int64(len(big)) + 5}); !res.OK || len(res.Payload) != 0 {
+		t.Fatalf("past the end: %+v", res)
+	}
+	for name, req := range map[string]api.Request{
+		"a part too large":  {Op: "read_chunk", Path: "big", Length: api.MaxChunkBytes + 1},
+		"a negative offset": {Op: "read_chunk", Path: "big", Offset: -1},
+		"a directory":       {Op: "read_chunk", Path: "/home"},
+	} {
+		if res := call(t, s, req); res.OK {
+			t.Errorf("%s was read", name)
+		}
 	}
 }

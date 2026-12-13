@@ -157,6 +157,16 @@ refuses a module of another version, and the module refuses a request of
 another version. Both happen when a browser has cached one of the two files of
 an earlier release.
 
+The content of the files does not travel in JSON, where it would take about
+16 times its size in the memory of the module. The `snapshot` and `changes`
+requests describe the files and give their sizes; `read_chunk` reads a file
+1 MiB at a time, the bytes coming back beside the JSON. A restore is
+`restore_begin` with the description, `restore_write` for each part, then
+`restore_commit`, which puts the new files in place of the old ones at once:
+until then the session keeps its own. `Hardness.snapshot()`, `changes(since)`
+and `restore(snapshot)` do these steps in JavaScript, `api.ReadSnapshot`,
+`api.ReadChanges` and `api.Restore` in Go.
+
 ### Keeping the files
 
 The in-memory filesystem records which paths change. After each call, the
@@ -190,7 +200,7 @@ const store = {
 };
 ```
 
-An entry is `{ path, is_dir, data, mod_time }`, `data` being base64. A removed
+An entry is `{ path, is_dir, size, data, mode, mod_time }`, `data` being base64. A removed
 path stands for everything below it, and removals come before upserts. The
 filesystem in memory stays the reference and the store follows it: a change is
 saved after the call that made it returns, not before. When a write fails,

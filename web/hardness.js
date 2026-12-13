@@ -31,7 +31,12 @@
 // Version of the protocol this file speaks: the JSON requests and the
 // functions of the module. Hardness.load refuses a module built for another
 // one, which happens when a browser has cached one of the two files.
-export const PROTOCOL_VERSION = 1;
+export const PROTOCOL_VERSION = 2;
+
+// CHUNK_BYTES is how much of a file one request carries: the content of the
+// files travels in parts, outside the JSON, which would take several times
+// its size in the memory of the module.
+const CHUNK_BYTES = 1 << 20;
 
 const ERRNO_BADF = 8;
 const ERRNO_NOSYS = 52;
@@ -223,7 +228,9 @@ export class Hardness {
   }
 
   // callRaw sends one request object and returns the response object, whether
-  // the request succeeded (ok: true) or not (ok: false, error).
+  // the request succeeded (ok: true) or not (ok: false, error). The payload of
+  // a restore_write request is a Uint8Array, sent outside the JSON; the one
+  // of a read_chunk response comes back as response.payload.
   //
   // It throws a HardnessError when the module crashes, which is what happens
   // when a script takes more memory than the module may have. The module is
@@ -231,14 +238,23 @@ export class Hardness {
   // does it by itself and brings back the files of the last completed call.
   callRaw(request) {
     if (this.#crashed) throw new HardnessError(`the hardness module crashed earlier: ${this.#crashed}`);
-    const { memory, hardness_alloc, hardness_free, hardness_call } = this.#exports;
-    const input = this.#encoder.encode(JSON.stringify({ v: PROTOCOL_VERSION, ...request }));
-    let located;
+    const { memory, hardness_alloc, hardness_free, hardness_call, hardness_payload } = this.#exports;
+    const { payload, ...fields } = request;
+    const input = this.#encoder.encode(JSON.stringify({ v: PROTOCOL_VERSION, ...fields }));
+    let located, out;
     try {
       const ptr = hardness_alloc(input.length);
       new Uint8Array(memory.buffer, ptr, input.length).set(input);
-      located = hardness_call(ptr, input.length);
+      let payloadPtr = 0;
+      if (payload?.length > 0) {
+        payloadPtr = hardness_alloc(payload.length);
+        new Uint8Array(memory.buffer, payloadPtr, payload.length).set(payload);
+      }
+      located = hardness_call(ptr, input.length, payloadPtr, payload?.length ?? 0);
+      const at = hardness_payload();
+      if (at !== 0n) out = new Uint8Array(memory.buffer, Number(at >> 32n), Number(at & 0xffffffffn)).slice();
       hardness_free(ptr);
+      if (payloadPtr !== 0) hardness_free(payloadPtr);
     } catch (err) {
       if (!(err instanceof WebAssembly.RuntimeError)) throw err;
       this.#crashed = this.#runtime.said.replace(/^(fatal error|panic): /, "") || err.message;
@@ -247,7 +263,66 @@ export class Hardness {
     const outPtr = Number(located >> 32n);
     const outLen = Number(located & 0xffffffffn);
     const output = new Uint8Array(memory.buffer, outPtr, outLen).slice();
-    return JSON.parse(this.#decoder.decode(output));
+    const response = JSON.parse(this.#decoder.decode(output));
+    if (out) response.payload = out;
+    return response;
+  }
+
+  // crashed is true once the module has crashed: it is then unusable.
+  get crashed() {
+    return this.#crashed !== null;
+  }
+
+  // snapshot returns the files and the working directory, the content of
+  // each file in base64 in its data field: what a store keeps and restore
+  // takes back.
+  snapshot() {
+    const { snapshot } = this.call({ op: "snapshot" });
+    this.#readContents(snapshot.entries, snapshot.generation);
+    return snapshot;
+  }
+
+  // changes returns what changed after generation since, the content of the
+  // files in base64 as in snapshot.
+  changes(since = 0) {
+    const { changes } = this.call({ op: "changes", since });
+    this.#readContents(changes.upserts, changes.generation);
+    return changes;
+  }
+
+  // restore puts the files of a snapshot in place of those of the session,
+  // and returns the last response. When it fails, the session keeps its files.
+  restore(snapshot) {
+    const contents = new Map();
+    const entries = (snapshot.entries ?? []).map(({ data, ...entry }) => {
+      if (entry.is_dir) return entry;
+      const bytes = decodeBase64(data);
+      contents.set(entry.path, bytes);
+      return { ...entry, size: bytes.length };
+    });
+    this.call({ op: "restore_begin", snapshot: { cwd: snapshot.cwd ?? "", entries } });
+    for (const [path, bytes] of contents) {
+      for (let offset = 0; offset < bytes.length; offset += CHUNK_BYTES) {
+        this.call({ op: "restore_write", path, offset, payload: bytes.subarray(offset, offset + CHUNK_BYTES) });
+      }
+    }
+    return this.call({ op: "restore_commit" });
+  }
+
+  #readContents(entries, generation) {
+    for (const entry of entries) {
+      if (entry.is_dir) continue;
+      const bytes = new Uint8Array(entry.size ?? 0);
+      for (let offset = 0; offset < bytes.length; ) {
+        const { payload, generation: now } = this.call({ op: "read_chunk", path: entry.path, offset, length: CHUNK_BYTES });
+        if (now !== generation || !payload || offset + payload.length > bytes.length) {
+          throw new HardnessError(`read_chunk ${entry.path}: the file changed while it was read`);
+        }
+        bytes.set(payload, offset);
+        offset += payload.length;
+      }
+      entry.data = encodeBase64(bytes);
+    }
   }
 
   // call is callRaw, except that a failed request throws a HardnessError.

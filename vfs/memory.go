@@ -83,6 +83,42 @@ func NewMemory(opts MemoryOptions) *Memory {
 	}
 }
 
+// Sibling returns an empty filesystem with the limits and the clock of m.
+func (m *Memory) Sibling() *Memory {
+	return NewMemory(MemoryOptions{MaxBytes: m.maxBytes, MaxFiles: m.maxFiles, Now: m.now})
+}
+
+// ReplaceWith moves the tree of other into m, in place of the tree of m, and
+// leaves other empty. Every path of both trees counts as changed, so that a
+// ChangeTracker client sees what went away and what came. other must not be
+// in use, and must fit the limits of m.
+func (m *Memory) ReplaceWith(other *Memory) error {
+	if other == m {
+		return nil
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	other.mu.Lock()
+	defer other.mu.Unlock()
+	if other.used > m.maxBytes {
+		return ErrQuota
+	}
+	if other.files > m.maxFiles {
+		return ErrTooManyFiles
+	}
+	for name, child := range m.root.children {
+		m.touchTree("/"+name, child)
+	}
+	m.root, m.used, m.files = other.root, other.used, other.files
+	for name, child := range m.root.children {
+		m.touchTree("/"+name, child)
+	}
+	other.root = &node{name: "/", mode: fs.ModeDir | 0o755, mtime: other.now(), children: map[string]*node{}}
+	other.used, other.files = 0, 0
+	other.changed = map[string]uint64{}
+	return nil
+}
+
 // Used returns the number of content bytes stored.
 func (m *Memory) Used() int64 {
 	m.mu.Lock()
@@ -433,6 +469,28 @@ func (f *memoryFile) Read(p []byte) (int, error) {
 func (f *memoryFile) Write(p []byte) (int, error) {
 	f.fs.mu.Lock()
 	defer f.fs.mu.Unlock()
+	if f.append && !f.closed {
+		f.off = len(f.n.data)
+	}
+	n, err := f.writeAt(p, f.off)
+	f.off += n
+	return n, err
+}
+
+// WriteAt writes p at offset off, leaving the offset of f where it is.
+func (f *memoryFile) WriteAt(p []byte, off int64) (int, error) {
+	f.fs.mu.Lock()
+	defer f.fs.mu.Unlock()
+	if off < 0 || off > int64(maxInt) {
+		return 0, pathErr("write", f.path, fs.ErrInvalid)
+	}
+	return f.writeAt(p, int(off))
+}
+
+const maxInt = int(^uint(0) >> 1)
+
+// writeAt writes p at off. The caller holds the lock.
+func (f *memoryFile) writeAt(p []byte, off int) (int, error) {
 	if f.closed {
 		return 0, pathErr("write", f.path, fs.ErrClosed)
 	}
@@ -442,10 +500,7 @@ func (f *memoryFile) Write(p []byte) (int, error) {
 	if len(p) == 0 {
 		return 0, nil
 	}
-	if f.append {
-		f.off = len(f.n.data)
-	}
-	end := f.off + len(p)
+	end := off + len(p)
 	grow := int64(end - len(f.n.data))
 	if grow > 0 {
 		if f.fs.used+grow > f.fs.maxBytes {
@@ -454,11 +509,67 @@ func (f *memoryFile) Write(p []byte) (int, error) {
 		f.fs.used += grow
 		f.n.data = append(f.n.data, make([]byte, grow)...)
 	}
-	copy(f.n.data[f.off:], p)
-	f.off = end
+	copy(f.n.data[off:], p)
 	f.n.mtime = f.fs.now()
 	f.fs.touch(f.path)
 	return len(p), nil
+}
+
+// ReadAt reads from offset off, leaving the offset of f where it is.
+func (f *memoryFile) ReadAt(p []byte, off int64) (int, error) {
+	f.fs.mu.Lock()
+	defer f.fs.mu.Unlock()
+	switch {
+	case f.closed:
+		return 0, pathErr("read", f.path, fs.ErrClosed)
+	case f.n.isDir():
+		return 0, pathErr("read", f.path, ErrIsDir)
+	case !f.readable:
+		return 0, pathErr("read", f.path, fs.ErrPermission)
+	case off < 0:
+		return 0, pathErr("read", f.path, fs.ErrInvalid)
+	case off >= int64(len(f.n.data)):
+		return 0, io.EOF
+	}
+	n := copy(p, f.n.data[off:])
+	if n < len(p) {
+		return n, io.EOF
+	}
+	return n, nil
+}
+
+// Truncate sets the size of the file to size, adding zeros or dropping its
+// end. Growing a file this way allocates its content once, at its final
+// size, where writes in sequence would reallocate it as it grows.
+func (f *memoryFile) Truncate(size int64) error {
+	f.fs.mu.Lock()
+	defer f.fs.mu.Unlock()
+	switch {
+	case f.closed:
+		return pathErr("truncate", f.path, fs.ErrClosed)
+	case !f.writable:
+		return pathErr("truncate", f.path, fs.ErrPermission)
+	case size < 0 || size > int64(maxInt):
+		return pathErr("truncate", f.path, fs.ErrInvalid)
+	}
+	grow := size - int64(len(f.n.data))
+	switch {
+	case grow > 0:
+		if f.fs.used+grow > f.fs.maxBytes {
+			return pathErr("truncate", f.path, ErrQuota)
+		}
+		data := make([]byte, size)
+		copy(data, f.n.data)
+		f.n.data = data
+	case size == 0:
+		f.n.data = nil
+	default:
+		f.n.data = f.n.data[:size]
+	}
+	f.fs.used += grow
+	f.n.mtime = f.fs.now()
+	f.fs.touch(f.path)
+	return nil
 }
 
 func (f *memoryFile) Close() error {

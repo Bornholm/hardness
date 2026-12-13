@@ -198,6 +198,7 @@ type Instance struct {
 
 	// The copy of the files, unless ForgetFiles.
 	entries    map[string]api.SnapshotEntry
+	contents   api.Contents
 	dir        string
 	generation uint64
 	closed     bool
@@ -205,7 +206,7 @@ type Instance struct {
 
 // NewInstance starts a module.
 func (e *Engine) NewInstance(ctx context.Context, opts InstanceOptions) (*Instance, error) {
-	in := &Instance{engine: e, opts: opts, entries: map[string]api.SnapshotEntry{}, commands: map[string]hostcmd.Func{}}
+	in := &Instance{engine: e, opts: opts, entries: map[string]api.SnapshotEntry{}, contents: api.Contents{}, commands: map[string]hostcmd.Func{}}
 	for _, command := range opts.Commands {
 		in.commands[command.Name] = command.Run
 	}
@@ -251,7 +252,7 @@ func (in *Instance) start(ctx context.Context) error {
 		}
 	}
 	if len(in.entries) > 0 || in.dir != "" {
-		res, err := in.send(ctx, api.Request{Op: "restore", Snapshot: in.snapshot()})
+		res, err := api.Restore(in.caller(ctx), in.snapshot(), in.contents)
 		if err != nil {
 			return fail(fmt.Errorf("wasmhost: restore: %w", err))
 		}
@@ -279,8 +280,21 @@ func (in *Instance) snapshot() *api.Snapshot {
 	return snapshot
 }
 
+// caller sends requests to the module for the client functions of api.
+func (in *Instance) caller(ctx context.Context) api.Caller {
+	return func(req api.Request) (api.Response, error) {
+		res, err := in.send(ctx, req)
+		var refused api.RequestError
+		if errors.As(err, &refused) {
+			return res, nil
+		}
+		return res, err
+	}
+}
+
 // send passes one request to the module. Its error is one of the protocol or
-// of the module itself; the error of a request the module refused is too.
+// of the module itself; the error of a request the module refused is an
+// api.RequestError.
 func (in *Instance) send(ctx context.Context, req api.Request) (api.Response, error) {
 	var res api.Response
 	req.Version = api.ProtocolVersion
@@ -289,16 +303,17 @@ func (in *Instance) send(ctx context.Context, req api.Request) (api.Response, er
 		return res, err
 	}
 	ctx = context.WithValue(ctx, instanceKey{}, in)
-	alloc, free, call := in.mod.ExportedFunction("hardness_alloc"), in.mod.ExportedFunction("hardness_free"), in.mod.ExportedFunction("hardness_call")
-	located, err := alloc.Call(ctx, uint64(len(data)))
+	ptr, err := in.put(ctx, data)
 	if err != nil {
 		return res, err
 	}
-	ptr := uint32(located[0])
-	if !in.mod.Memory().Write(ptr, data) {
-		return res, errors.New("the module gave a buffer outside its memory")
+	var payloadPtr uint32
+	if len(req.Payload) > 0 {
+		if payloadPtr, err = in.put(ctx, req.Payload); err != nil {
+			return res, err
+		}
 	}
-	located, err = call.Call(ctx, uint64(ptr), uint64(len(data)))
+	located, err := in.mod.ExportedFunction("hardness_call").Call(ctx, uint64(ptr), uint64(len(data)), uint64(payloadPtr), uint64(len(req.Payload)))
 	if err != nil {
 		return res, err
 	}
@@ -310,19 +325,43 @@ func (in *Instance) send(ctx context.Context, req api.Request) (api.Response, er
 	if err := json.Unmarshal(out, &res); err != nil {
 		return res, fmt.Errorf("the module gave a response that is not JSON: %w", err)
 	}
-	if _, err := free.Call(ctx, uint64(ptr)); err != nil {
+	if located, err = in.mod.ExportedFunction("hardness_payload").Call(ctx); err != nil {
 		return res, err
 	}
+	if located[0] != 0 {
+		view, ok := in.mod.Memory().Read(uint32(located[0]>>32), uint32(located[0]))
+		if !ok {
+			return res, errors.New("the module gave a payload outside its memory")
+		}
+		res.Payload = bytes.Clone(view)
+	}
+	free := in.mod.ExportedFunction("hardness_free")
+	for _, p := range []uint32{ptr, payloadPtr} {
+		if p == 0 {
+			continue
+		}
+		if _, err := free.Call(ctx, uint64(p)); err != nil {
+			return res, err
+		}
+	}
 	if !res.OK {
-		return res, requestError(res.Error)
+		return res, api.RequestError(res.Error)
 	}
 	return res, nil
 }
 
-// requestError is the error of a request the module answered with ok: false.
-type requestError string
-
-func (e requestError) Error() string { return string(e) }
+// put copies data into a buffer of the module and returns its address.
+func (in *Instance) put(ctx context.Context, data []byte) (uint32, error) {
+	located, err := in.mod.ExportedFunction("hardness_alloc").Call(ctx, uint64(len(data)))
+	if err != nil {
+		return 0, err
+	}
+	ptr := uint32(located[0])
+	if !in.mod.Memory().Write(ptr, data) {
+		return 0, errors.New("the module gave a buffer outside its memory")
+	}
+	return ptr, nil
+}
 
 // Do runs one request and returns its response. A request the session
 // refuses comes back with OK false and no error. The error is a *CrashError
@@ -345,7 +384,7 @@ func (in *Instance) Do(ctx context.Context, req api.Request) (api.Response, erro
 	callCtx, cancel := context.WithTimeout(ctx, in.deadline(req))
 	defer cancel()
 	res, err := in.send(callCtx, req)
-	var refused requestError
+	var refused api.RequestError
 	switch {
 	case err == nil, errors.As(err, &refused):
 		if !in.opts.ForgetFiles && res.Generation != in.generation {
@@ -394,24 +433,26 @@ func (in *Instance) crashed(ctx context.Context, reason string) (api.Response, e
 
 // sync brings the copy of the files up to date.
 func (in *Instance) sync(ctx context.Context) error {
-	res, err := in.send(ctx, api.Request{Op: "changes", Since: in.generation})
+	changes, contents, err := api.ReadChanges(in.caller(ctx), in.generation)
 	if err != nil {
 		return err
 	}
-	if res.Changes == nil {
-		return errors.New("no changes in the response")
-	}
-	for _, removed := range res.Changes.Removed {
+	for _, removed := range changes.Removed {
 		for p := range in.entries {
 			if p == removed || strings.HasPrefix(p, removed+"/") {
 				delete(in.entries, p)
+				delete(in.contents, p)
 			}
 		}
 	}
-	for _, entry := range res.Changes.Upserts {
+	for _, entry := range changes.Upserts {
 		in.entries[entry.Path] = entry
+		delete(in.contents, entry.Path)
+		if data, ok := contents[entry.Path]; ok {
+			in.contents[entry.Path] = data
+		}
 	}
-	in.generation = res.Changes.Generation
+	in.generation = changes.Generation
 	return nil
 }
 
@@ -421,7 +462,7 @@ func (in *Instance) Close(ctx context.Context) error {
 	defer in.mu.Unlock()
 	in.closed = true
 	in.drop(ctx)
-	in.entries = nil
+	in.entries, in.contents = nil, nil
 	return nil
 }
 

@@ -2,8 +2,10 @@ package vfs_test
 
 import (
 	"errors"
+	"io"
 	"io/fs"
 	"os"
+	"strings"
 	"testing"
 
 	"github.com/bornholm/hardness/vfs"
@@ -120,5 +122,74 @@ func TestMemoryBoundsTheNumberOfFiles(t *testing.T) {
 	must(vfs.RemoveAll(m, "/d"))
 	if m.Files() != 1 {
 		t.Fatalf("files = %d", m.Files())
+	}
+}
+
+func TestMemoryReplaceWithReportsBothTrees(t *testing.T) {
+	live := vfs.NewMemory(vfs.MemoryOptions{MaxBytes: 100})
+	mustWrite(t, live, "/old", "gone")
+	since := live.Generation()
+	staged := live.Sibling()
+	if err := vfs.MkdirAll(staged, "/d", 0o755); err != nil {
+		t.Fatal(err)
+	}
+	mustWrite(t, staged, "/d/new", "came")
+	if err := live.ReplaceWith(staged); err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Join(live.ChangedSince(since), " "); got != "/d /d/new /old" {
+		t.Fatalf("changed paths: %s", got)
+	}
+	if data, err := vfs.ReadFile(live, "/d/new"); err != nil || string(data) != "came" {
+		t.Fatalf("%q %v", data, err)
+	}
+	if live.Used() != 4 || live.Files() != 2 || staged.Used() != 0 || staged.Files() != 0 {
+		t.Fatalf("accounting: live %d bytes %d files, staged %d bytes %d files", live.Used(), live.Files(), staged.Used(), staged.Files())
+	}
+
+	big := vfs.NewMemory(vfs.MemoryOptions{MaxBytes: 1000})
+	mustWrite(t, big, "/f", strings.Repeat("x", 200))
+	if err := live.ReplaceWith(big); !errors.Is(err, vfs.ErrQuota) {
+		t.Fatalf("a tree over the quota: %v", err)
+	}
+}
+
+func TestMemoryFileTruncateReadAtWriteAt(t *testing.T) {
+	m := vfs.NewMemory(vfs.MemoryOptions{MaxBytes: 10})
+	f, err := m.OpenFile("/f", os.O_RDWR|os.O_CREATE, 0o644)
+	if err != nil {
+		t.Fatal(err)
+	}
+	type sized interface {
+		Truncate(int64) error
+		io.ReaderAt
+		io.WriterAt
+	}
+	file := f.(sized)
+	if err := file.Truncate(11); !errors.Is(err, vfs.ErrQuota) {
+		t.Fatalf("over the quota: %v", err)
+	}
+	if err := file.Truncate(6); err != nil || m.Used() != 6 {
+		t.Fatalf("%v, used %d", err, m.Used())
+	}
+	if _, err := file.WriteAt([]byte("cd"), 2); err != nil {
+		t.Fatal(err)
+	}
+	buf := make([]byte, 4)
+	if n, err := file.ReadAt(buf, 1); n != 4 || err != nil || string(buf) != "\x00cd\x00" {
+		t.Fatalf("%d %v %q", n, err, buf)
+	}
+	if n, err := file.ReadAt(buf, 4); n != 2 || err != io.EOF {
+		t.Fatalf("the end: %d %v", n, err)
+	}
+	if err := file.Truncate(3); err != nil || m.Used() != 3 {
+		t.Fatalf("%v, used %d", err, m.Used())
+	}
+}
+
+func mustWrite(t *testing.T, fsys vfs.FileSystem, p, content string) {
+	t.Helper()
+	if err := vfs.WriteFile(fsys, p, []byte(content), 0o644); err != nil {
+		t.Fatal(err)
 	}
 }

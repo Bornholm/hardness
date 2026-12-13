@@ -18,8 +18,10 @@ var (
 	session *api.Session
 	// buffers pins the memory handed to the host until it frees it.
 	buffers = map[uint32][]byte{}
-	// response pins the last response until the next call.
+	// response pins the last response until the next call, payload its
+	// payload.
 	response []byte
+	payload  []byte
 )
 
 // hardnessAlloc reserves size bytes the host can write a request into.
@@ -53,19 +55,48 @@ func hardnessVersion() uint32 { return api.ProtocolVersion }
 // JSON response as (pointer << 32) | length. The response stays valid until
 // the next call.
 //
+// The content a restore_write request writes is in the payloadSize first
+// bytes of the buffer at payloadPtr, another buffer of hardnessAlloc; both are
+// 0 for the other requests. Content in JSON would take several times its size
+// in the memory of the module.
+//
 //go:wasmexport hardness_call
-func hardnessCall(ptr, size uint32) uint64 {
-	response = answer(ptr, size)
+func hardnessCall(ptr, size, payloadPtr, payloadSize uint32) uint64 {
+	response, payload = answer(ptr, size, payloadPtr, payloadSize)
 	return locate(response)
 }
 
-func answer(ptr, size uint32) []byte {
+// hardnessPayload returns the location of the content the last response
+// carries besides its JSON, such as the one of a read_chunk request, as
+// (pointer << 32) | length, or 0 when there is none. It stays valid until
+// the next call.
+//
+//go:wasmexport hardness_payload
+func hardnessPayload() uint64 {
+	if len(payload) == 0 {
+		return 0
+	}
+	return locate(payload)
+}
+
+func answer(ptr, size, payloadPtr, payloadSize uint32) ([]byte, []byte) {
 	buf, ok := buffers[ptr]
 	switch {
 	case !ok:
-		return failure("the request is not in a buffer of hardness_alloc")
+		return failure("the request is not in a buffer of hardness_alloc"), nil
 	case uint64(size) > uint64(len(buf)):
-		return failure("the request is longer than its buffer")
+		return failure("the request is longer than its buffer"), nil
+	}
+	var in []byte
+	if payloadSize > 0 {
+		pbuf, ok := buffers[payloadPtr]
+		switch {
+		case !ok:
+			return failure("the payload is not in a buffer of hardness_alloc"), nil
+		case uint64(payloadSize) > uint64(len(pbuf)):
+			return failure("the payload is longer than its buffer"), nil
+		}
+		in = pbuf[:payloadSize]
 	}
 	if session == nil {
 		// The first request may configure the session, which then exists
@@ -79,7 +110,7 @@ func answer(ptr, size uint32) []byte {
 		if configure && first.Version != 0 && first.Version != api.ProtocolVersion {
 			// Creating the session here would leave it with the default
 			// limits for a host that asked for others.
-			return failure(fmt.Sprintf("unsupported protocol version %d: this module speaks version %d", first.Version, api.ProtocolVersion))
+			return failure(fmt.Sprintf("unsupported protocol version %d: this module speaks version %d", first.Version, api.ProtocolVersion)), nil
 		}
 		opts := api.Options{}
 		if configure && first.Config != nil {
@@ -88,15 +119,15 @@ func answer(ptr, size uint32) []byte {
 		opts.Host = host
 		s, err := api.NewSession(opts)
 		if err != nil {
-			return failure("could not create the session: " + err.Error())
+			return failure("could not create the session: " + err.Error()), nil
 		}
 		session = s
 		if configure {
 			out, _ := json.Marshal(api.Response{Version: api.ProtocolVersion, OK: true, Dir: s.Shell().Dir()})
-			return out
+			return out, nil
 		}
 	}
-	return session.HandleJSON(buf[:size])
+	return session.HandleJSONWithPayload(buf[:size], in)
 }
 
 // failure is the response to a request that did not reach the session.

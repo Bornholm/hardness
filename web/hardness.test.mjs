@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { test } from "node:test";
 
-import { Hardness, HardnessError } from "./hardness.js";
+import { PROTOCOL_VERSION, Hardness, HardnessError } from "./hardness.js";
 
 const wasm = await readFile(new URL("./hardness.wasm", import.meta.url));
 const load = () => Hardness.load(wasm);
@@ -213,7 +213,7 @@ test("refuses a request of another protocol version", async () => {
   const refused = hardness.callRaw({ v: 99, op: "exec", script: "echo late > f" });
   assert.equal(refused.ok, false);
   assert.match(refused.error, /protocol version 99/);
-  assert.equal(refused.v, 1);
+  assert.equal(refused.v, PROTOCOL_VERSION);
   assert.equal(hardness.exec("ls").stdout, "");
 });
 
@@ -264,4 +264,24 @@ test("takes its limits and its policy from the host", async () => {
   assert.equal(run("while :; do :; done").timed_out, true);
   assert.ok(Date.now() - started < 3000, "the loop ended on the configured timeout");
   assert.throws(() => hardness.call({ op: "configure", config: {} }), /exists already/);
+});
+
+test("snapshots and restores files near the quota", async () => {
+  // In JSON, 50 MiB of files took more memory than the module may have.
+  const hardness = await load();
+  const written = hardness.exec(
+    "seq 1 160000 | head -c 1048576 > b0; i=1; while [ $i -lt 50 ]; do cp b0 b$i; i=$((i+1)); done; ls | wc -l",
+  );
+  assert.equal(written.stdout, "50\n", written.stderr);
+  const snapshot = hardness.snapshot();
+  const files = snapshot.entries.filter((entry) => !entry.is_dir);
+  assert.equal(files.length, 50);
+  assert.ok(files.every((entry) => entry.size === files[0].size && entry.data.length > 0));
+
+  const restored = await load();
+  restored.restore(snapshot);
+  const look = "ls | wc -l; cat b0 b49 | wc -c; tail -n 1 b49";
+  assert.equal(restored.exec(look).stdout, hardness.exec(look).stdout);
+  const again = restored.changes(0);
+  assert.ok(again.upserts.some((entry) => entry.path === "/home/user/b49" && entry.data === files[0].data));
 });
