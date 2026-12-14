@@ -16,9 +16,11 @@
 // - a store (see stores.js) receives the same changes and persists them.
 
 import { decodeBase64, HardnessError, HardnessInterrupted } from "./hardness.js";
+import { checkOPFSName, OPFSBusyError } from "./opfs.js";
 import { snapshotToChanges } from "./stores.js";
 
 export { HardnessError, HardnessInterrupted };
+export { deleteOPFSFiles, OPFSBusyError } from "./opfs.js";
 
 // The worker resolves URLs against its own script: make this one absolute.
 function resolveRemote(remote) {
@@ -64,15 +66,22 @@ export class HardnessWorker {
   //                and clear(), see stores.js. The files it holds are loaded
   //                at start, unless snapshot is given.
   //   snapshot     files to start from, as returned by snapshot()
-  //   trackChanges keep the copy of the files described above (default: true).
-  //                It costs memory in proportion to the size of the files.
-  //                Without it there is no store, and interrupt() starts from
-  //                an empty filesystem.
+  //   trackChanges keep the copy of the files described above (default: true,
+  //                false with opfs). It costs memory in proportion to the
+  //                size of the files. Without it there is no store, and
+  //                interrupt() starts from an empty filesystem, unless the
+  //                files are in OPFS.
   //   remoteCommands  URL of a server that adds commands to the shell, or
   //                { url, timeout } with a timeout in milliseconds for one
   //                call. See remote-commands.js. While such a command runs,
   //                the worker waits for the server and the page stays
   //                responsive; interrupt() abandons the request.
+  //   opfs         a name: keep the files in the origin private file system
+  //                of the browser, under that name, written by the worker
+  //                after each call. The page then holds no copy of them,
+  //                a restarted worker finds the files of the last completed
+  //                call, and a second tab that asks for the same name fails
+  //                to start. Not with store or snapshot. See opfs.js.
   //   modules      WebAssembly modules added as commands, as in Hardness.load.
   //                A source given as a Response is not accepted here: give
   //                its URL, its bytes or a WebAssembly.Module.
@@ -92,7 +101,8 @@ export class HardnessWorker {
     workerURL,
     store = null,
     snapshot = null,
-    trackChanges = true,
+    opfs = null,
+    trackChanges = opfs == null,
     remoteCommands = null,
     modules = {},
     config = null,
@@ -100,11 +110,23 @@ export class HardnessWorker {
     onStoreError = null,
   } = {}) {
     if (store && !trackChanges) throw new HardnessError("a store needs trackChanges");
+    if (opfs != null) {
+      try {
+        checkOPFSName(opfs);
+      } catch (err) {
+        throw new HardnessError(err.message);
+      }
+      if (store || snapshot) throw new HardnessError("opfs keeps the files itself: give neither store nor snapshot");
+      // The worker starts from the files of OPFS and reports what changes
+      // after: a copy in the page would miss the files it started with.
+      if (trackChanges) throw new HardnessError("opfs keeps the files itself: the page cannot keep a copy, leave trackChanges out");
+    }
     const hardness = new HardnessWorker({
       wasmURL: String(wasmURL ?? new URL("./hardness.wasm", import.meta.url)),
       workerURL: workerURL ?? new URL("./hardness-worker.js", import.meta.url),
       store,
       trackChanges,
+      opfs,
       remoteCommands: resolveRemote(remoteCommands),
       modules: Object.fromEntries(
         Object.entries(modules).map(([name, { description, source }]) => {
@@ -145,11 +167,19 @@ export class HardnessWorker {
             resolve();
             break;
           case "failed":
-            reject(new HardnessError(`could not start the hardness worker: ${data.error}`));
+            reject(data.busy ? new OPFSBusyError(data.error) : new HardnessError(`could not start the hardness worker: ${data.error}`));
             break;
           case "result":
             try {
               if (data.changes) this.#applyChanges(data.changes);
+              if (data.storeError) {
+                // The call succeeded whatever the callback does.
+                try {
+                  this.#options.onStoreError?.(new HardnessError(data.storeError));
+                } catch (err) {
+                  console.error("onStoreError failed", err);
+                }
+              }
             } finally {
               this.#settle(data.id, (call) => call.resolve(data.response));
             }
@@ -168,6 +198,8 @@ export class HardnessWorker {
         type: "init",
         wasmURL: this.#options.wasmURL,
         trackChanges: this.#options.trackChanges,
+        reportChanges: this.#options.trackChanges || Boolean(this.#options.onChanges),
+        opfs: this.#options.opfs,
         remoteCommands: this.#options.remoteCommands,
         modules: this.#options.modules,
         config: this.#options.config,
@@ -180,6 +212,16 @@ export class HardnessWorker {
   }
 
   #applyChanges(changes) {
+    if (!this.#options.trackChanges) {
+      // The files live in OPFS: the page only follows the changes.
+      this.#dir = changes.cwd;
+      try {
+        this.#options.onChanges?.(changes);
+      } catch (err) {
+        console.error("onChanges failed", err);
+      }
+      return;
+    }
     for (const removed of changes.removed) {
       for (const path of this.#entries.keys()) {
         if (path === removed || path.startsWith(removed + "/")) this.#entries.delete(path);
@@ -211,7 +253,12 @@ export class HardnessWorker {
         }
       } catch (err) {
         this.#storeStale = true;
-        this.#options.onStoreError?.(err);
+        // The queue goes on whatever the callback does.
+        try {
+          this.#options.onStoreError?.(err);
+        } catch (callbackErr) {
+          console.error("onStoreError failed", callbackErr);
+        }
       }
     });
   }
@@ -271,7 +318,8 @@ export class HardnessWorker {
 
   // snapshot returns the files as the last completed call left them:
   // { cwd, entries }, each directory before what it contains. It is empty
-  // when trackChanges is off.
+  // when trackChanges is off: with opfs, the files live in OPFS, and cwd is
+  // that of the last call only when onChanges is given.
   snapshot() {
     const entries = [...this.#entries.values()].sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
     return { cwd: this.#dir ?? "", entries };

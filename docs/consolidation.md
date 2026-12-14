@@ -347,7 +347,13 @@ Reste ouvert après cette phase :
   Protocole passé en version 3.
 - **awk, diff, xargs** et `date`, `nl`, `paste`, `comm`, `rev`, `du`, `stat`,
   `realpath` : faits, comparés à GNU.
-- **`vfs.FileSystem` sur OPFS** pour un stockage synchrone dans le worker.
+- **Fichiers dans OPFS** : fait, autrement que prévu. Un `vfs.FileSystem`
+  synchrone sur OPFS demanderait `SharedArrayBuffer`, donc une page isolée
+  (COOP/COEP), car ouvrir un fichier ou lister un dossier y est asynchrone.
+  Le worker écrit plutôt les changements de chaque appel dans OPFS avant de
+  répondre (option `opfs`) : plus de copie dans la page, reprise après
+  interruption ou plantage, index en deux emplacements alternés comme point
+  de validation, verrou Web Lock contre deux onglets sur les mêmes fichiers.
 
 ## Constats des revues déjà corrigés
 

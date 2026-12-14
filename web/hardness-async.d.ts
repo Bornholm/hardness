@@ -5,6 +5,7 @@ import type { Remote } from "./remote-commands.js";
 import type { Store } from "./stores.js";
 
 export { HardnessError, HardnessInterrupted } from "./hardness.js";
+export { deleteOPFSFiles, OPFSBusyError } from "./opfs.js";
 
 export interface WorkerOptions {
   /** URL of hardness.wasm. Default: next to hardness-async.js. */
@@ -16,8 +17,17 @@ export interface WorkerOptions {
   /** Files to start from. */
   snapshot?: Snapshot | null;
   /**
-   * Keep a copy of the files in the page (default: true). Without it there is
-   * no store, and interrupt() starts from an empty filesystem.
+   * Keep the files in the origin private file system under this name: 1 to
+   * 64 letters, digits, dots, dashes or underscores. The worker writes them
+   * after each call, the page holds no copy, and a second tab that asks for
+   * the same name fails to start with OPFSBusyError. Not with store or
+   * snapshot; leave trackChanges out, or false.
+   */
+  opfs?: string | null;
+  /**
+   * Keep a copy of the files in the page (default: true, false with opfs).
+   * Without it there is no store, and interrupt() starts from an empty
+   * filesystem, unless the files are in OPFS.
    */
   trackChanges?: boolean;
   /** A server that adds commands to the shell. */

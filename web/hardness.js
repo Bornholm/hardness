@@ -482,8 +482,13 @@ export class Hardness {
   // and returns the last response. When it fails, the session keeps its files.
   restore(snapshot) {
     const contents = new Map();
-    const entries = (snapshot.entries ?? []).map(({ data, ...entry }) => {
+    const entries = (snapshot.entries ?? []).map(({ data, bytes: given, ...entry }) => {
       if (entry.is_dir) return entry;
+      // The content as bytes, as the OPFS files give it, saves the base64.
+      if (given instanceof Uint8Array) {
+        contents.set(entry.path, given);
+        return { ...entry, size: given.length };
+      }
       // Protocol 1 left out the data of an empty file, and stores keep
       // what it gave; a file with a size and no data lost its content.
       if (data === undefined && entry.size > 0) {

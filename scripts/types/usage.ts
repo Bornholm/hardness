@@ -4,7 +4,7 @@
 import { Hardness, HardnessError, PROTOCOL_VERSION, type HostCommands } from "@bornholm/hardness";
 import { remoteCommands } from "@bornholm/hardness/remote-commands";
 import { IndexedDBStore, MemoryStore, snapshotToChanges, type Store } from "@bornholm/hardness/stores";
-import { HardnessInterrupted, HardnessWorker } from "@bornholm/hardness/worker";
+import { deleteOPFSFiles, HardnessInterrupted, HardnessWorker, OPFSBusyError } from "@bornholm/hardness/worker";
 
 const commands: HostCommands = {
   upper: {
@@ -41,4 +41,13 @@ try {
   if (err instanceof HardnessInterrupted || err instanceof HardnessError) console.error(err.message);
 } finally {
   worker.terminate();
+}
+
+// Files kept in OPFS by the worker.
+try {
+  const kept = await HardnessWorker.start({ opfs: "notes", trackChanges: false, onStoreError: (err) => console.error(err) });
+  kept.terminate();
+  await deleteOPFSFiles("notes");
+} catch (err) {
+  if (!(err instanceof OPFSBusyError)) throw err;
 }

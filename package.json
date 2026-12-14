@@ -34,6 +34,8 @@
     "web/stores.d.ts",
     "web/remote-commands.js",
     "web/remote-commands.d.ts",
+    "web/opfs.js",
+    "web/opfs.d.ts",
     "web/hardness.wasm",
     "third_party/mvdan-sh/LICENSE"
   ]

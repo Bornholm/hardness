@@ -180,8 +180,36 @@ func TestFiles(t *testing.T) {
 	if g.mem[name] != '.' {
 		t.Errorf("name of fd 4: %q", g.mem[name])
 	}
-	if errno := g.call("fd_prestat_get", 5, uint64(prestat)); errno != errnoBadf {
-		t.Errorf("fd_prestat_get 5: %d", errno)
+	// Then each directory at the root, for wasi-libc.
+	for i, want := range []string{"/home", "/tmp"} {
+		fd := uint64(5 + i)
+		if errno := g.call("fd_prestat_get", fd, uint64(prestat)); errno != 0 || g.u32(prestat+4) != uint32(len(want)) {
+			t.Fatalf("fd_prestat_get %d: %d, %d", fd, errno, g.u32(prestat+4))
+		}
+		buf := g.alloc(len(want))
+		g.call("fd_prestat_dir_name", fd, uint64(buf), uint64(len(want)))
+		if got := string(g.mem[buf : buf+uint32(len(want))]); got != want {
+			t.Errorf("name of fd %d: %q", fd, got)
+		}
+	}
+	if errno := g.call("fd_prestat_get", 7, uint64(prestat)); errno != errnoBadf {
+		t.Errorf("fd_prestat_get 7: %d", errno)
+	}
+	// wasi-libc opens /tmp/root-x through the preopen of /tmp, and the
+	// relative path dir-x through that of the working directory.
+	for _, c := range []struct {
+		dir  uint64
+		name string
+		want string
+	}{{6, "root-x", "/tmp/root-x"}, {4, "dir-x", "/home/user/dir-x"}} {
+		ptr, n := g.bytes([]byte(c.name))
+		out := g.alloc(4)
+		if errno := g.call("path_open", c.dir, 0, uint64(ptr), uint64(n), uint64(oflagCreat), read|write, read|write, 0, uint64(out)); errno != 0 {
+			t.Fatalf("open %s in fd %d: %d", c.name, c.dir, errno)
+		}
+		if _, err := fsys.Stat(c.want); err != nil {
+			t.Errorf("%s: %v", c.want, err)
+		}
 	}
 
 	fd, errno := g.open("tmp/new", oflagCreat|oflagTrunc, read|write, 0)

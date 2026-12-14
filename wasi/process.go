@@ -125,6 +125,29 @@ func NewProcess(ctx context.Context, opts ProcessOptions) *Process {
 		3: {kind: kindDir, path: "/", preopen: "/", read: true},
 		4: {kind: kindDir, path: vfs.Clean(opts.Dir), preopen: ".", read: true},
 	}}
+	// wasi-libc, which C, C++ and Rust programs use, takes "/" for its
+	// working directory, drops the leading "/" or "." of the names of the
+	// preopened directories, and looks a path up in the one whose name is
+	// its longest prefix, the last one on a tie. "/" and "." tie for every
+	// path, and "." wins, so that relative paths find the working directory:
+	// each directory at the root gets a preopen of its own, which absolute
+	// paths below it match first. A relative path whose first name is that
+	// of a directory at the root goes there too. The Go runtime matches the
+	// absolute names and joins a relative path to $PWD: it finds the same
+	// files. One ReadDir of the root per module run; past MaxFDs/2 directories
+	// at the root, the others are reached through "/" only, as before.
+	next := uint32(5)
+	if opts.FS == nil {
+		return p
+	}
+	if entries, err := opts.FS.ReadDir("/"); err == nil {
+		for _, e := range entries {
+			if e.IsDir() && next < MaxFDs/2 {
+				p.fds[next] = &fd{kind: kindDir, path: "/" + e.Name(), preopen: "/" + e.Name(), read: true}
+				next++
+			}
+		}
+	}
 	return p
 }
 

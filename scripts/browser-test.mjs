@@ -121,7 +121,7 @@ try {
   // run evaluates the body of an async function in the page and returns its value.
   const run = (body) =>
     evaluate(`(async () => {
-      const { HardnessWorker, HardnessInterrupted, HardnessError } = await import("${origin}/hardness-async.js");
+      const { HardnessWorker, HardnessInterrupted, HardnessError, deleteOPFSFiles } = await import("${origin}/hardness-async.js");
       const { IndexedDBStore, LocalStorageStore, MemoryStore } = await import("${origin}/stores.js");
       const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
       ${body}
@@ -426,6 +426,136 @@ try {
      const outcome = await ${within(20000, "hardness.exec(script).then(() => 'resolved', (err) => err.message)")};
      return [outcome, (await ${within(10000, 'hardness.exec("cat f; ls")')}).stdout];`,
     equal(["the hardness module crashed: out of memory", "kept\nf\n"]),
+  );
+
+  await test(
+    "keeps the files in OPFS from one worker to the next, with no copy in the page",
+    `await deleteOPFSFiles("t-keep");
+     const first = await HardnessWorker.start({ opfs: "t-keep" });
+     await first.exec("mkdir -p work/sub && cd work && printf 'a\\nb\\n' > sub/data && echo 'echo ran' > run.sh && chmod +x run.sh && printf '\\\\0\\\\1\\\\2' > bin");
+     const copy = first.snapshot().entries.length;
+     first.terminate();
+     const second = await HardnessWorker.start({ opfs: "t-keep" });
+     const result = await second.exec("pwd; cat sub/data; ./run.sh; wc -c < bin");
+     await second.exec("rm -r sub; echo new > n");
+     second.terminate();
+     const third = await HardnessWorker.start({ opfs: "t-keep" });
+     const after = (await third.exec("ls; cat n")).stdout;
+     third.terminate();
+     await deleteOPFSFiles("t-keep");
+     const empty = await HardnessWorker.start({ opfs: "t-keep" });
+     const gone = (await empty.exec("ls /home/user")).stdout;
+     empty.terminate();
+     await deleteOPFSFiles("t-keep");
+     return [copy, result.stdout, after, gone];`,
+    equal([0, "/home/user/work\na\nb\nran\n3\n", "bin\nn\nrun.sh\nnew\n", ""]),
+  );
+
+  await test(
+    "refuses the files of OPFS to a second worker while the first holds them",
+    `await deleteOPFSFiles("t-busy");
+     const first = await HardnessWorker.start({ opfs: "t-busy" });
+     const second = await HardnessWorker.start({ opfs: "t-busy" }).then(() => "started", (err) => err.constructor.name);
+     const busy = await deleteOPFSFiles("t-busy").then(() => "deleted", (err) => err.constructor.name);
+     first.terminate();
+     await deleteOPFSFiles("t-busy");
+     const refused = [];
+     for (const options of [{ opfs: "" }, { opfs: "../x" }, { opfs: "t-busy", trackChanges: true }]) {
+       refused.push(await HardnessWorker.start(options).then((w) => (w.terminate(), "started"), () => "refused"));
+     }
+     return [second, busy, refused];`,
+    equal(["OPFSBusyError", "OPFSBusyError", ["refused", "refused", "refused"]]),
+  );
+
+  await test(
+    "falls back to the previous list of the files of OPFS when the last one is cut short, and fails when none reads back",
+    `await deleteOPFSFiles("t-slots");
+     const first = await HardnessWorker.start({ opfs: "t-slots" });
+     await first.exec("echo one > a");
+     await first.exec("echo two > b");
+     first.terminate();
+     await sleep(100);
+     const dir = await (await navigator.storage.getDirectory()).getDirectoryHandle("hardness-t-slots");
+     const read = async (name) => JSON.parse(await (await (await dir.getFileHandle(name)).getFile()).text());
+     const newest = (await read("index-0.json")).generation > (await read("index-1.json")).generation ? "index-0.json" : "index-1.json";
+     const cut = async (name) => {
+       const writable = await (await dir.getFileHandle(name)).createWritable();
+       await writable.write('{"generation": 9, "entr');
+       await writable.close();
+     };
+     await cut(newest);
+     const second = await HardnessWorker.start({ opfs: "t-slots" });
+     const files = (await second.exec("ls")).stdout;
+     second.terminate();
+     await sleep(100);
+     await cut("index-0.json");
+     await cut("index-1.json");
+     const failed = await HardnessWorker.start({ opfs: "t-slots" }).then((w) => (w.terminate(), "started"), (err) => err.message);
+     await deleteOPFSFiles("t-slots");
+     // A first list cut short, before any content was saved: nothing to lose.
+     const fresh = await (await navigator.storage.getDirectory()).getDirectoryHandle("hardness-t-slots", { create: true });
+     await fresh.getDirectoryHandle("blobs", { create: true });
+     const writable = await (await fresh.getFileHandle("index-0.json", { create: true })).createWritable();
+     await writable.write('{"gener');
+     await writable.close();
+     const empty = await HardnessWorker.start({ opfs: "t-slots" }).then(async (w) => { const out = (await w.exec("ls")).stdout; w.terminate(); return out; }, (err) => err.message);
+     await sleep(100);
+     await deleteOPFSFiles("t-slots");
+     // After a single change set, both slots hold it: one cut slot loses nothing.
+     const once = await HardnessWorker.start({ opfs: "t-slots" });
+     await once.exec("echo only > o");
+     once.terminate();
+     await sleep(100);
+     const again = await (await navigator.storage.getDirectory()).getDirectoryHandle("hardness-t-slots");
+     const cutOne = await (await again.getFileHandle("index-0.json")).createWritable();
+     await cutOne.write('{"gener');
+     await cutOne.close();
+     const kept = await HardnessWorker.start({ opfs: "t-slots" }).then(async (w) => { const out = (await w.exec("cat o")).stdout; w.terminate(); return out; }, (err) => err.message);
+     await sleep(100);
+     await deleteOPFSFiles("t-slots");
+     return [files, /unreadable/.test(failed), empty, kept];`,
+    equal(["a\n", true, "", "only\n"]),
+  );
+
+  await test(
+    "writes all the files to OPFS again after a write failed",
+    `await deleteOPFSFiles("t-stale");
+     const hardness = await HardnessWorker.start({ opfs: "t-stale", onStoreError: (err) => errors.push(err.constructor.name) });
+     const errors = [];
+     await hardness.exec("echo one > a");
+     const dir = await (await navigator.storage.getDirectory()).getDirectoryHandle("hardness-t-stale");
+     // An open writable keeps the worker from opening the next slot.
+     const blocked = [];
+     for (const name of ["index-0.json", "index-1.json"]) blocked.push(await (await dir.getFileHandle(name, { create: true })).createWritable({ keepExistingData: true }));
+     await hardness.exec("echo two > b");
+     for (const writable of blocked) await writable.abort();
+     await hardness.exec("echo three > c");
+     hardness.terminate();
+     const again = await HardnessWorker.start({ opfs: "t-stale" });
+     const files = (await again.exec("cat a b c")).stdout;
+     again.terminate();
+     await deleteOPFSFiles("t-stale");
+     return [errors, files];`,
+    equal([["HardnessError"], "one\ntwo\nthree\n"]),
+  );
+
+  await test(
+    "brings back the files of OPFS after an interrupt and after a crash",
+    `await deleteOPFSFiles("t-crash");
+     const hardness = await HardnessWorker.start({ opfs: "t-crash", config: { timeout_ms: 60000 } });
+     await hardness.exec("echo kept > f");
+     const running = hardness.exec("echo lost > g; while true; do :; done").catch((err) => err.constructor.name);
+     await sleep(300);
+     await hardness.interrupt();
+     const interrupted = await running;
+     const afterInterrupt = (await hardness.exec("ls")).stdout;
+     const script = 'echo lost > g; x=aaaaaaaa; while [ \${#x} -lt 8000000 ]; do x="$x$x"; done; x="$x\${x:0:8000000}"; i=0; while [ $i -lt 200 ]; do declare "v$i=$x$i"; i=$((i+1)); done';
+     const crash = await hardness.exec(script).then(() => "no crash", (err) => err.constructor.name);
+     const afterCrash = (await hardness.exec("cat f; ls")).stdout;
+     hardness.terminate();
+     await deleteOPFSFiles("t-crash");
+     return [interrupted, afterInterrupt, crash, afterCrash];`,
+    equal(["HardnessInterrupted", "f\n", "HardnessError", "kept\nf\n"]),
   );
 
   ws.close();

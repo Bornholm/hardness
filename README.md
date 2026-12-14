@@ -24,6 +24,7 @@ or a Go function registered by the embedder. Anything else is refused.
 | `remote/` | HTTP handler that serves such commands from a server |
 | `web/remote-commands.js` | Their client, for the browser |
 | `web/stores.js` | Stores that persist the files: `LocalStorageStore`, `IndexedDBStore`, `MemoryStore` |
+| `web/opfs.js` | The files of a `HardnessWorker` kept by its worker in the origin private file system |
 | `web/zip.js` | `zipDirectory`: a folder of the filesystem as a zip archive |
 | `web/tools.js` | Tool definitions for a model, and their mapping to the module |
 | `web/` | The demo page |
@@ -217,6 +218,33 @@ restarts from. `hardness.snapshot()` returns it and
 `HardnessWorker.start({ snapshot })` starts from one. `trackChanges: false` turns
 all of this off: no store, and an interrupt starts from an empty filesystem.
 
+#### In the origin private file system
+
+The worker can keep the files itself, in the origin private file system
+(OPFS) of the browser:
+
+```js
+const hardness = await HardnessWorker.start({ opfs: "my-workspace" });
+```
+
+After each call that changed files, the worker writes the changes to OPFS
+before it answers. The page keeps no copy of the files, and a worker started
+again, after a reload, an `interrupt()` or a crash, finds them as the last
+completed call left them. A write cut short leaves the files of the call
+before: the list of the files goes in one of two slots in turn, after the
+content, and the newer slot that reads back whole wins.
+
+A Web Lock gives the files of a name to one worker at a time. A second tab
+that asks for the same name fails to start with an `OPFSBusyError`, instead of
+overwriting the first one's files. When the list of the files is there but
+cannot be read, the start fails too, rather than start from empty files and
+drop the saved ones at the next change.
+`deleteOPFSFiles(name)` deletes them once no worker holds them. `onChanges`
+still gets each set of changes, and `onStoreError` a failed write, after which
+the next call writes all the files again. `opfs` goes with neither `store`
+nor `snapshot`; leave `trackChanges` out, or `false`: `snapshot()` then gives
+no files, and the working directory only when `onChanges` is given.
+
 ### Adding commands
 
 The commands of `commands/` are compiled into the module. The host can add
@@ -331,6 +359,17 @@ in Go, so that the browser and the server behave the same. A module gets its
 standard input whole before it starts, up to 16 MiB, and writes its output as
 it runs, so modules work in pipelines.
 
+The module sees the root of the shell's files and its working directory,
+preopened as `/` and `.`, plus each directory at the root under its own name.
+That last part is for programs built on wasi-libc, C, C++ and Rust ones: such
+a program takes `/` for its working directory, so `getcwd()` and Python's
+`os.getcwd()` return `/`, and resolves a relative path in `.` unless its first
+name is that of a directory at the root: `tmp/x` then means `/tmp/x`. Go
+programs use `$PWD` and are not affected. CPython 3.15 built for WASI runs with
+its standard library copied under `/usr/local/lib/python3.15`, about 13 MB:
+files, pipes, `json`, `csv`, `hashlib` and the like work, sockets do not, and
+that build has no `sqlite3`.
+
 The deadline of the script stops a module at its next WASI call. Under the MCP
 server, wazero also stops one that computes without calling WASI. In a page it
 cannot be stopped: `HardnessWorker` restarts its worker when a call outlasts
@@ -387,8 +426,9 @@ policy file of the MCP server.
 
 ## Known limits
 
-- The page holds a second copy of the files, in base64, next to the one in the
-  module. Fine for a few megabytes, wasteful beyond.
+- With a store, the page holds a second copy of the files, in base64, next to
+  the one in the module. Fine for a few megabytes, wasteful beyond: the
+  `opfs` option keeps none.
 - Host commands get their whole input before they start and return their
   whole output when they end: no streaming. WebAssembly modules get their
   whole input too, and stream their output.
@@ -411,11 +451,13 @@ policy file of the MCP server.
   that was printed to it. `date` works in UTC only.
 - There is no network and no process spawning. A tool comes in as a
   WebAssembly module, which a script can also bring as a file.
-- Two tabs of the demo on the same store overwrite each other's files. The
-  conversation is not saved.
-- A store cannot be the reference: the interpreter calls the filesystem
-  synchronously and browser storage is asynchronous. OPFS has synchronous
-  access from a worker and could back a `vfs.FileSystem` directly.
+- Two tabs of the demo on the same store overwrite each other's files: the
+  demo does not use the `opfs` option yet. The conversation is not saved.
+- The files live in the memory of the module, OPFS or a store holding a copy
+  that follows them. The interpreter calls the filesystem synchronously, and
+  OPFS opens files and lists directories asynchronously: backing a
+  `vfs.FileSystem` with it would take `SharedArrayBuffer`, so a cross-origin
+  isolated page, and a trip between two workers for each `stat`.
 - `read` cannot be interrupted while it waits on a pipe.
 - `declare -i` is refused, as upstream: `declare -i n; n='2*3'` does not
   evaluate the value. `n=$((2*3))` does.

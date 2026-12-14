@@ -70,7 +70,9 @@ func (moduleHost) RunModule(ctx context.Context, m wasi.Module, p *wasi.Process)
 	}()
 	timeout := int64(0)
 	if deadline, ok := ctx.Deadline(); ok {
-		timeout = max(time.Until(deadline).Milliseconds(), 1)
+		// Rounded up: a host that stopped the module a fraction of a
+		// millisecond before the deadline would leave the shell unaware of it.
+		timeout = max((time.Until(deadline) + time.Millisecond - 1).Milliseconds(), 1)
 	}
 	request, err := json.Marshal(struct {
 		Name      string `json:"name,omitempty"`
