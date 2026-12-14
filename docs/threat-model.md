@@ -26,6 +26,8 @@ It is given no directory, no socket, no environment variable and no argument.
 A script therefore has:
 
 - the files of its session, which live in the memory of the module;
+- the files of the base the host gave, which it reads and cannot change: a
+  write copies the file into the session, a removal fails;
 - the commands compiled in the module, which only touch those files;
 - the commands the host added, which do whatever their code does;
 - WebAssembly modules, those of the host and those a script writes as files.
@@ -124,6 +126,10 @@ builtins ends at the timeout.
   first 4096 bytes of the script and its SHA-256, each command with its
   arguments, exit code and whether it was refused. Scripts can contain what
   the user typed: the file is created readable by its owner only, keep it so.
+- **Base archives.** The archives of `base` in the policy file are read at
+  start and unpacked into every session. Whoever can write them chooses what
+  every script reads under their path, the standard library of Python for
+  instance. Keep them as protected as the policy file.
 - **Remote commands.** `remote.Options.Authorize` and `CallsPerMinute` are off
   by default, which suits a server that only answers its own pages on
   localhost. A token given to a page is visible to whoever uses the page: it

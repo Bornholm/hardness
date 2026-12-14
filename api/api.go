@@ -5,6 +5,7 @@
 package api
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -43,7 +44,8 @@ type Request struct {
 	Version int `json:"v,omitempty"`
 	// Op is one of: exec, read_file, read_bytes, write_file, list_dir, stat,
 	// mkdir, remove, snapshot, changes, read_chunk, restore_begin,
-	// restore_write, restore_commit, register_commands, register_modules.
+	// restore_write, restore_commit, register_commands, register_modules,
+	// add_base.
 	Op string `json:"op"`
 	// Script is the shell script of an exec request.
 	Script string `json:"script,omitempty"`
@@ -60,8 +62,9 @@ type Request struct {
 	// reads, and Offset where a restore_write request writes.
 	Offset int64 `json:"offset,omitempty"`
 	Length int   `json:"length,omitempty"`
-	// Payload is the content a restore_write request writes. It travels
-	// outside the JSON: see HandleJSONWithPayload.
+	// Payload is the content a restore_write request writes, or the
+	// uncompressed tar archive an add_base request unpacks into the base
+	// below Path. It travels outside the JSON: see HandleJSONWithPayload.
 	Payload []byte `json:"-"`
 	// Since is the generation a changes request starts after: the one of
 	// the last ChangeSet or Snapshot the host has dealt with, or 0 for
@@ -164,8 +167,16 @@ type ModuleInfo struct {
 
 // Options configures a session.
 type Options struct {
-	// FS is the filesystem of the session. Nil creates an in-memory one.
+	// FS is the filesystem of the session, its workspace. Nil creates an
+	// in-memory one.
 	FS vfs.FileSystem
+	// Base holds files the shell reads below those of FS, and cannot change:
+	// see vfs.Layered. The base takes no part in snapshots, changes,
+	// restores and the limits of FS. Nil creates an empty in-memory one,
+	// which add_base requests fill. It has no quota of its own: a host
+	// that lets untrusted clients send requests filters add_base out, or
+	// gives a Base with its own limits.
+	Base vfs.FileSystem
 	// MaxBytes is the quota of the in-memory filesystem created when FS is
 	// nil. Zero means vfs.DefaultMaxBytes.
 	MaxBytes int64
@@ -259,8 +270,12 @@ const MaxHostStdin = 4 << 20
 // runs it: that request would wait for the command to end.
 type Session struct {
 	// mu is held while a request is handled.
-	mu      sync.Mutex
-	sh      *shell.Shell
+	mu sync.Mutex
+	sh *shell.Shell
+	// files is the workspace, which snapshots, changes and restores deal
+	// with, and base the files shown below it. The shell sees both.
+	files   vfs.FileSystem
+	base    vfs.FileSystem
 	host    hostcmd.Func
 	modules wasi.Host
 	// hostCommands holds the names added by register_commands and
@@ -284,19 +299,24 @@ func NewSession(opts Options) (*Session, error) {
 	} else {
 		opts.MaxBytes, opts.MaxFiles = 1<<62, maxInt
 	}
+	if opts.Base == nil {
+		// Bounded by the memory of the module, as the host chooses what
+		// goes in.
+		opts.Base = vfs.NewMemory(vfs.MemoryOptions{MaxBytes: 1 << 62, MaxFiles: maxInt, MaxPathBytes: 1 << 62})
+	}
 	if opts.Modules != nil {
 		modules := opts.Modules
 		opts.Shell.RunWasm = func(ctx context.Context, c *shell.Call, code []byte) int {
 			return wasi.Run(ctx, modules, wasi.FromCode(code), c)
 		}
 	}
-	opts.Shell.FS, opts.Shell.Timeout = opts.FS, opts.Timeout
+	opts.Shell.FS, opts.Shell.Timeout = vfs.NewLayered(opts.Base, opts.FS), opts.Timeout
 	sh, err := shell.New(opts.Shell)
 	if err != nil {
 		return nil, err
 	}
 	commands.RegisterWith(sh, opts.Commands)
-	return &Session{sh: sh, host: opts.Host, modules: opts.Modules, hostCommands: map[string]bool{}, maxBytes: opts.MaxBytes, maxFiles: opts.MaxFiles}, nil
+	return &Session{sh: sh, files: opts.FS, base: opts.Base, host: opts.Host, modules: opts.Modules, hostCommands: map[string]bool{}, maxBytes: opts.MaxBytes, maxFiles: opts.MaxFiles}, nil
 }
 
 // Shell returns the underlying shell, to register more commands before the
@@ -351,7 +371,7 @@ func (s *Session) Handle(ctx context.Context, req Request) Response {
 	} else {
 		res.OK = true
 	}
-	if tracker, ok := s.sh.FS().(vfs.ChangeTracker); ok {
+	if tracker, ok := s.files.(vfs.ChangeTracker); ok {
 		res.Generation = tracker.Generation()
 	}
 	res.Dir = s.sh.Dir()
@@ -385,6 +405,8 @@ func (s *Session) handle(ctx context.Context, req Request) (Response, error) {
 		return Response{}, s.registerModules(req.Modules)
 	case "configure":
 		return Response{}, fmt.Errorf("configure: the session exists already, send it before any other request")
+	case "add_base":
+		return Response{}, s.addBase(req.Path, req.Payload)
 	}
 	if req.Path == "" {
 		return Response{}, fmt.Errorf("%s: path is required", req.Op)
@@ -629,9 +651,25 @@ func readChunk(fsys vfs.FileSystem, p string, offset int64, length int) ([]byte,
 	return buf[:n], err
 }
 
-// snapshot copies the whole filesystem.
+// addBase unpacks the tar archive into the base, below dir.
+func (s *Session) addBase(dir string, archive []byte) error {
+	if !strings.HasPrefix(dir, "/") {
+		return fmt.Errorf("add_base: path must be absolute, got %q", dir)
+	}
+	if len(archive) >= 2 && archive[0] == 0x1f && archive[1] == 0x8b {
+		// Gunzipping is the work of the host, which keeps the module small:
+		// hardness.js and wasmhost do it.
+		return errors.New("add_base: the archive is gzipped, send it uncompressed")
+	}
+	if err := vfs.ExtractTar(s.base, dir, bytes.NewReader(archive)); err != nil {
+		return fmt.Errorf("add_base: %w", err)
+	}
+	return nil
+}
+
+// snapshot copies the files of the workspace.
 func (s *Session) snapshot() (*Snapshot, error) {
-	fsys := s.sh.FS()
+	fsys := s.files
 	snapshot := &Snapshot{Dir: s.sh.Dir(), Entries: []SnapshotEntry{}}
 	if tracker, ok := fsys.(vfs.ChangeTracker); ok {
 		snapshot.Generation = tracker.Generation()
@@ -662,7 +700,7 @@ func (s *Session) snapshot() (*Snapshot, error) {
 
 // changes describes what happened to the filesystem after generation since.
 func (s *Session) changes(since uint64) (*ChangeSet, error) {
-	fsys := s.sh.FS()
+	fsys := s.files
 	tracker, ok := fsys.(vfs.ChangeTracker)
 	if !ok {
 		return nil, errors.New("changes: this filesystem does not track changes")
@@ -707,7 +745,7 @@ type stagedFile struct{ size, written int64 }
 func (s *Session) restoreBegin(snapshot *Snapshot) error {
 	s.staged = nil
 	var staged *vfs.Memory
-	if live, ok := s.sh.FS().(vfs.Replaceable); ok {
+	if live, ok := s.files.(vfs.Replaceable); ok {
 		staged = live.Sibling()
 	} else {
 		staged = vfs.NewMemory(vfs.MemoryOptions{MaxBytes: s.maxBytes, MaxFiles: s.maxFiles, MaxPathBytes: 1 << 62})
@@ -842,7 +880,7 @@ func (s *Session) restoreCommit(ctx context.Context) error {
 
 // replaceFiles puts the tree of staged in place of the files of the session.
 func (s *Session) replaceFiles(staged *vfs.Memory) error {
-	live := s.sh.FS()
+	live := s.files
 	if replaceable, ok := live.(vfs.Replaceable); ok {
 		return replaceable.ReplaceWith(staged)
 	}

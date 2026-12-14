@@ -33,6 +33,13 @@ const hardness = await Hardness.load(new URL("./hardness.wasm", import.meta.url)
 const result = hardness.exec("echo hello | tr a-z A-Z");
 ```
 
+## Files below the session
+
+The `base` option of `Hardness.load` and `HardnessWorker.start` unpacks tar
+archives below the files of the session. Scripts read them and can't change
+them, and they stay out of snapshots, stores and OPFS. See
+[wasi-modules.md](wasi-modules.md).
+
 ## Keeping the files
 
 The files live in the memory of the module. Two ways keep them across reloads:

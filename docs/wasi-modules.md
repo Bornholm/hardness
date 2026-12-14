@@ -37,6 +37,44 @@ The policy sees such a file as the command `wasm`. `"deny": ["wasm"]` refuses
 them and leaves the modules of the host alone. The shell keeps the 16 modules
 it compiled last from files, for the next run.
 
+## A base for the files a module needs
+
+A module often needs files of its own, such as the standard library of a
+language. These go in the base, below the files of the session. The shell
+reads the base and can't change it, and the base stays out of snapshots,
+changes, stores, OPFS and quotas.
+
+Each base is a tar archive, gzipped or not, unpacked below a directory:
+
+```js
+const hardness = await Hardness.load(wasmURL, {
+  modules: { python3: { source: new URL("./python.wasm", import.meta.url) } },
+  base: [{ path: "/usr/local/lib", source: new URL("./python-lib.tar.gz", import.meta.url) }],
+});
+```
+
+`source` is a URL, the bytes of the archive or a `Blob`. `HardnessWorker.start`
+takes the same option and loads the archives again in a restarted worker.
+Under the MCP server the policy file lists them, see [mcp.md](mcp.md). In Go,
+`api.Options.Base` takes any `vfs.FileSystem`, and the `add_base` request
+unpacks an archive into the base of a session.
+
+The base works as copy on write:
+
+- writing to a file of the base copies it into the session first, so the
+  copy belongs to the session from then on;
+- creating a file in a directory of the base creates that directory in the
+  session;
+- removing or renaming a file or a directory of the base fails with
+  "permission denied";
+- removing or renaming the copy of a file of the base brings back the file of
+  the base;
+- a directory of the base copied only to hold new files goes away with the
+  last of them;
+- a restore replaces the files of the session and leaves the base alone.
+
+The base takes memory in the module, capped at 512 MiB with the rest.
+
 ## How a module runs
 
 The host runs the module at native speed. In a page that is the engine of the
@@ -85,13 +123,26 @@ computes without calling WASI is a different case:
 
 ### CPython
 
-CPython 3.15 built for WASI runs once its standard library is in the shell's
-files, under `/usr/local/lib/python3.15`. That is about 13 MB and 600 files,
-restored in about 120 ms in Node.
+CPython 3.15 built for WASI looks for its standard library under
+`/usr/local/lib/python3.15`. That is about 13 MB and 600 files, 2.9 MB as a
+gzipped tar archive, which makes a good base:
 
 ```sh
+tar -czf python-lib.tar.gz -C dist/lib python3.15
+```
+
+The module loads it in about 400 ms in Node, and Python starts in about
+380 ms:
+
+```sh
+export PYTHONDONTWRITEBYTECODE=1
 python3 -c 'import sys; print(sys.version)'
 ```
+
+Python writes the compiled form of each module it imports into
+`__pycache__` next to it. Below the base, those files would land in the
+session. `PYTHONDONTWRITEBYTECODE=1` stops that. An archive that already holds
+the `__pycache__` directories also avoids it, and Python then starts faster.
 
 Files, pipes, environment variables, exit codes, `json`, `csv` and `hashlib`
 work. Sockets don't. The build tested has no `sqlite3` module.

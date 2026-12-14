@@ -63,6 +63,34 @@ type Policy struct {
 	Modules []PolicyModule `json:"modules,omitempty"`
 	// ModuleMemoryBytes bounds the memory of a module a script runs.
 	ModuleMemoryBytes int64 `json:"module_memory_bytes,omitempty"`
+	// Base lists tar archives, gzipped or not, unpacked below their path in
+	// the base of every shell: files it reads and cannot change, outside
+	// the quotas of the session.
+	Base []PolicyBase `json:"base,omitempty"`
+}
+
+// PolicyBase names a tar archive and the directory it goes into. A relative
+// archive path is read from the directory of the policy file.
+type PolicyBase struct {
+	Path    string `json:"path"`
+	Archive string `json:"archive"`
+}
+
+// readBase reads the archives a policy names.
+func readBase(policyPath string, base []PolicyBase) ([]wasmhost.BaseArchive, error) {
+	out := make([]wasmhost.BaseArchive, 0, len(base))
+	for _, b := range base {
+		p := b.Archive
+		if !filepath.IsAbs(p) {
+			p = filepath.Join(filepath.Dir(policyPath), p)
+		}
+		data, err := os.ReadFile(p)
+		if err != nil {
+			return nil, fmt.Errorf("base %s: %w", b.Path, err)
+		}
+		out = append(out, wasmhost.BaseArchive{Path: b.Path, Archive: data})
+	}
+	return out, nil
 }
 
 // PolicyModule names the file of a module. A relative path is read from the
@@ -172,11 +200,16 @@ func run() error {
 	if err != nil {
 		return err
 	}
+	base, err := readBase(*policyPath, policy.Base)
+	if err != nil {
+		return err
+	}
 	engineOptions := wasmhost.EngineOptions{
 		MemoryBytes:       policy.MemoryBytes,
 		CacheDir:          *cacheDir,
 		Modules:           modules,
 		ModuleMemoryBytes: policy.ModuleMemoryBytes,
+		Base:              base,
 	}
 	engine, err := wasmhost.NewEngine(ctx, module, engineOptions)
 	if err != nil && *cacheDir != "" {

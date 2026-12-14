@@ -38,6 +38,11 @@ export interface WorkerOptions {
    */
   modules?: Record<string, { description?: string; source: string | URL | Uint8Array | ArrayBuffer | WebAssembly.Module }>;
   /**
+   * Files below those of the session, see BaseArchive. A source cannot be a
+   * Response here: give its URL. A restarted worker loads them again.
+   */
+  base?: { path: string; source: string | URL | Blob | Uint8Array | ArrayBuffer }[];
+  /**
    * Limits and policy of the session, see Config. A script that outlasts
    * timeout_ms by more than 5 seconds has the worker restarted.
    */

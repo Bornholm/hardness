@@ -10,13 +10,24 @@ commands.Register(sh)
 res := sh.Run(ctx, `echo hello | tr a-z A-Z`)
 ```
 
-`shell.Options.FS` takes any `vfs.FileSystem`. `vfs.Memory` is the only
-implementation so far. A store can follow a filesystem that also implements
+`shell.Options.FS` takes any `vfs.FileSystem`. `vfs.Memory` keeps the files in
+memory. `vfs.Layered` shows a read-only base below another filesystem, with
+copy on write. A store can follow a filesystem that also implements
 `vfs.ChangeTracker`.
 
 The JSON requests and responses are in `github.com/bornholm/hardness/api`. A
 `Session` can be shared between goroutines and handles its requests one after
 the other.
+
+`api.Options.FS` is the workspace of a session, the files that snapshots,
+changes and restores deal with. `api.Options.Base` holds files shown below
+it, read-only, through `vfs.Layered`. Both take any `vfs.FileSystem`, so a
+host can pass its own workspace, with its own limits, and its own base. The
+`add_base` request unpacks an uncompressed tar archive, sent as its payload,
+into the base below `path`. The base created by default has no quota of its
+own, so a host that passes requests from untrusted clients filters `add_base`
+out, as the MCP server does, or gives a `Base` with its own limits. See
+[wasi-modules.md](wasi-modules.md).
 
 To run sessions in the WebAssembly module under wazero, with a memory cap, see
 [mcp.md](mcp.md).

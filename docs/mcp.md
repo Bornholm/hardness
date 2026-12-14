@@ -46,12 +46,16 @@ field left out keeps its default. An unknown field is an error.
   "exec_per_minute": 120,
   "session_timeout": "30m",
   "modules": [{ "name": "jq", "description": "JSON processor", "path": "jq.wasm" }],
-  "module_memory_bytes": 134217728
+  "module_memory_bytes": 134217728,
+  "base": [{ "path": "/usr/local/lib", "archive": "python-lib.tar.gz" }]
 }
 ```
 
-`modules` adds WebAssembly modules as commands. Their paths are relative to
-the policy file. See [wasi-modules.md](wasi-modules.md).
+`modules` adds WebAssembly modules as commands. `base` unpacks tar archives,
+gzipped or not, into the base of every session: files the shell reads and
+can't change, outside the quotas of the session. Both take paths relative to
+the policy file. The base counts in `memory_bytes`. See
+[wasi-modules.md](wasi-modules.md).
 
 ## Over HTTP
 

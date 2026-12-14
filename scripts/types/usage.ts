@@ -51,3 +51,11 @@ try {
 } catch (err) {
   if (!(err instanceof OPFSBusyError)) throw err;
 }
+
+// A read-only base below the files of the session.
+const withBase = await Hardness.load(new URL("./hardness.wasm", import.meta.url), {
+  base: [{ path: "/usr/local/lib", source: new URL("./python-lib.tar.gz", import.meta.url) }],
+});
+withBase.exec("ls /usr/local/lib");
+const based = await HardnessWorker.start({ base: [{ path: "/opt", source: new Uint8Array(1024) }] });
+based.terminate();

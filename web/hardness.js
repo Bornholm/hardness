@@ -41,6 +41,19 @@
 // serves every WASI call of the module: the module reads and writes the files of
 // the shell, its arguments and its environment, and has no network.
 //
+// Files can sit below those of the session, in a base the shell reads and
+// cannot change, outside snapshots, changes and quotas: the standard library
+// of a language that a module needs, for instance. Each base is a tar
+// archive, gzipped or not, unpacked below its path:
+//
+//   const hardness = await Hardness.load(source, {
+//     modules: { python3: { source: new URL("./python.wasm", import.meta.url) } },
+//     base: [{ path: "/usr/local/lib", source: new URL("./python-lib.tar.gz", import.meta.url) }],
+//   });
+//
+// Writing to a file of the base copies it into the session first. Removing
+// one fails. See vfs.Layered in the Go sources.
+//
 // A module runs on the same thread as the shell, and the deadline of the script
 // stops it only when it calls WASI. A module that computes without calling it
 // blocks the thread: HardnessWorker restarts its worker when a call outlasts the
@@ -74,6 +87,25 @@ const COMPILED_FILES = 16;
 class GuestStop extends Error {}
 
 // compileModule compiles what a module option gives as its source.
+// readArchive returns the bytes of a tar archive given as a URL, a Response,
+// a Blob or bytes, gunzipped when they are gzipped.
+async function readArchive(source) {
+  let bytes;
+  if (source instanceof Uint8Array) bytes = source;
+  else if (source instanceof ArrayBuffer) bytes = new Uint8Array(source);
+  else if (typeof Blob !== "undefined" && source instanceof Blob) bytes = new Uint8Array(await source.arrayBuffer());
+  else {
+    const response = source instanceof Response ? source : await fetch(source);
+    if (!response.ok) throw new Error(`could not fetch the archive: ${response.status} ${response.statusText}`);
+    bytes = new Uint8Array(await response.arrayBuffer());
+  }
+  if (bytes[0] === 0x1f && bytes[1] === 0x8b) {
+    const stream = new Blob([bytes]).stream().pipeThrough(new DecompressionStream("gzip"));
+    bytes = new Uint8Array(await new Response(stream).arrayBuffer());
+  }
+  return bytes;
+}
+
 async function compileModule(source) {
   if (source instanceof WebAssembly.Module) return source;
   if (source instanceof Uint8Array || source instanceof ArrayBuffer) return WebAssembly.compile(source);
@@ -270,7 +302,21 @@ export class Hardness {
   // { description, stdin, run }, as described at the top of this file. config
   // sets the limits and the policy of the session, for instance
   // { timeout_ms: 30000, deny: ["rm"] }: see Config in hardness.d.ts.
-  static async load(source, { commands = {}, modules = {}, config = null } = {}) {
+  static async load(source, { commands = {}, modules = {}, base = [], config = null } = {}) {
+    if (!Array.isArray(base)) throw new HardnessError("base: give an array of { path, source }");
+    // The archives load while the module compiles.
+    const archives = Promise.all(
+      base.map(async ({ path, source }) => {
+        try {
+          return { path, bytes: await readArchive(source) };
+        } catch (err) {
+          throw new HardnessError(`base ${path}: ${err.message}`);
+        }
+      }),
+    );
+    // Without a handler, a failed archive would be reported as unhandled
+    // when the module fails to load first.
+    archives.catch(() => {});
     let memory;
     // What the Go runtime printed: the line it is printing, since a crash
     // prints its reason in several writes, the last line, and the first
@@ -406,6 +452,10 @@ export class Hardness {
     if (infos.length > 0) hardness.call({ op: "register_commands", commands: infos });
     const moduleInfos = Object.entries(modules).map(([name, { description }]) => ({ name, description }));
     if (moduleInfos.length > 0) hardness.call({ op: "register_modules", modules: moduleInfos });
+    for (const { path, bytes } of await archives) {
+      const response = hardness.callRaw({ op: "add_base", path, payload: bytes });
+      if (!response.ok) throw new HardnessError(`base ${path}: ${response.error}`);
+    }
     return hardness;
   }
 

@@ -1,7 +1,7 @@
 // Web Worker that owns one hardness module. Started by HardnessWorker, see
 // hardness-async.js. It must be loaded as a module worker.
 //
-// Messages in:  { type: "init", wasmURL, snapshot, trackChanges, reportChanges, opfs, remoteCommands, modules, config }
+// Messages in:  { type: "init", wasmURL, snapshot, trackChanges, reportChanges, opfs, remoteCommands, modules, base, config }
 //               { type: "call", id, request }
 // Messages out: { type: "ready" } | { type: "failed", error, busy }
 //               { type: "result", id, response, changes?, storeError? }
@@ -72,7 +72,7 @@ async function init(data) {
     reportChanges = data.reportChanges ?? data.trackChanges;
     const commands = data.remoteCommands ? await remoteCommands(data.remoteCommands) : {};
     if (data.opfs) opfs = await openOPFS(data.opfs);
-    hardness = await Hardness.load(data.wasmURL, { commands, modules: data.modules ?? {}, config: data.config });
+    hardness = await Hardness.load(data.wasmURL, { commands, modules: data.modules ?? {}, base: data.base ?? [], config: data.config });
     // The files of OPFS come first: the page holds none of them.
     const snapshot = opfs ? await opfs.load() : data.snapshot;
     if (snapshot) {

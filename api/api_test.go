@@ -1,6 +1,7 @@
 package api_test
 
 import (
+	"archive/tar"
 	"bytes"
 	"context"
 	"encoding/json"
@@ -745,5 +746,78 @@ func TestSnapshotNamesGenerationZero(t *testing.T) {
 	}
 	if !strings.Contains(string(data), `"generation":0`) {
 		t.Errorf("snapshot JSON: %s", data)
+	}
+}
+
+func TestBaseStaysOutOfTheWorkspace(t *testing.T) {
+	s := newSession(t)
+	var buf bytes.Buffer
+	w := tar.NewWriter(&buf)
+	for name, data := range map[string]string{"python3.15/os.py": "import sys\n", "python3.15/enc/utf8.py": "u\n"} {
+		_ = w.WriteHeader(&tar.Header{Name: name, Typeflag: tar.TypeReg, Mode: 0o644, Size: int64(len(data))})
+		_, _ = w.Write([]byte(data))
+	}
+	_ = w.Close()
+	before := call(t, s, api.Request{Op: "exec", Script: "true"}).Generation
+	if res := call(t, s, api.Request{Op: "add_base", Path: "/usr/local/lib", Payload: buf.Bytes()}); !res.OK {
+		t.Fatal(res.Error)
+	}
+	if res := call(t, s, api.Request{Op: "add_base", Path: "relative", Payload: buf.Bytes()}); res.OK {
+		t.Error("a relative path was accepted")
+	}
+	if res := call(t, s, api.Request{Op: "add_base", Path: "/gz", Payload: []byte{0x1f, 0x8b, 8, 0}}); res.OK || !strings.Contains(res.Error, "gzipped") {
+		t.Errorf("a gzipped archive: %+v", res)
+	}
+	res := call(t, s, api.Request{Op: "exec", Script: "cat /usr/local/lib/python3.15/os.py; ls /usr/local/lib/python3.15; rm /usr/local/lib/python3.15/os.py; echo code $?"})
+	if res.Result.Stdout != "import sys\nenc/\nos.py\ncode 1\n" {
+		t.Errorf("%+v", res.Result)
+	}
+	if res.Generation != before {
+		t.Errorf("the base changed the generation: %d, then %d", before, res.Generation)
+	}
+	snapshot, _ := snapshotOf(t, s)
+	for _, e := range snapshot.Entries {
+		if strings.HasPrefix(e.Path, "/usr") {
+			t.Errorf("the snapshot holds %s", e.Path)
+		}
+	}
+	// A change below the base is a change of the workspace, and a restore
+	// leaves the base alone.
+	call(t, s, api.Request{Op: "exec", Script: "echo mine > /usr/local/lib/python3.15/mine.py"})
+	changes := call(t, s, api.Request{Op: "changes", Since: before}).Changes
+	var paths []string
+	for _, e := range changes.Upserts {
+		paths = append(paths, e.Path)
+	}
+	if got := strings.Join(paths, " "); got != "/usr /usr/local /usr/local/lib /usr/local/lib/python3.15 /usr/local/lib/python3.15/mine.py" {
+		t.Errorf("changes: %q", got)
+	}
+	if res := restore(s, snapshot, api.Contents{}); !res.OK {
+		t.Fatal(res.Error)
+	}
+	res = call(t, s, api.Request{Op: "exec", Script: "ls /usr/local/lib/python3.15"})
+	if res.Result.Stdout != "enc/\nos.py\n" {
+		t.Errorf("after the restore: %q", res.Result.Stdout)
+	}
+}
+
+func TestBaseGivenByTheHost(t *testing.T) {
+	base := vfs.NewMemory(vfs.MemoryOptions{})
+	_ = vfs.MkdirAll(base, "/opt/tool", 0o755)
+	_ = vfs.WriteFile(base, "/opt/tool/README", []byte("tool\n"), 0o644)
+	workspace := vfs.NewMemory(vfs.MemoryOptions{MaxBytes: 1 << 20})
+	s, err := api.NewSession(api.Options{FS: workspace, Base: base})
+	if err != nil {
+		t.Fatal(err)
+	}
+	res := call(t, s, api.Request{Op: "exec", Script: "cat /opt/tool/README; echo x >> /opt/tool/README; cat /opt/tool/README"})
+	if res.Result.Stdout != "tool\ntool\nx\n" {
+		t.Errorf("%+v", res.Result)
+	}
+	if got, _ := vfs.ReadFile(base, "/opt/tool/README"); string(got) != "tool\n" {
+		t.Errorf("the base changed: %q", got)
+	}
+	if got, _ := vfs.ReadFile(workspace, "/opt/tool/README"); string(got) != "tool\nx\n" {
+		t.Errorf("the copy: %q", got)
 	}
 }

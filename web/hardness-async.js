@@ -34,6 +34,10 @@ function resolveRemote(remote) {
 const DEFAULT_TIMEOUT_MS = 10000;
 const WATCHDOG_GRACE_MS = 5000;
 
+const fail = (message) => {
+  throw new HardnessError(message);
+};
+
 export class HardnessWorker {
   #options;
   #worker;
@@ -85,6 +89,9 @@ export class HardnessWorker {
   //   modules      WebAssembly modules added as commands, as in Hardness.load.
   //                A source given as a Response is not accepted here: give
   //                its URL, its bytes or a WebAssembly.Module.
+  //   base         tar archives of files below those of the session, as in
+  //                Hardness.load, each source a URL, bytes or a Blob. A
+  //                restarted worker loads them again.
   //   config       limits and policy of the session, as in Hardness.load. It
   //                applies again to the module that replaces a crashed or
   //                interrupted one.
@@ -105,6 +112,7 @@ export class HardnessWorker {
     trackChanges = opfs == null,
     remoteCommands = null,
     modules = {},
+    base = [],
     config = null,
     onChanges = null,
     onStoreError = null,
@@ -135,6 +143,11 @@ export class HardnessWorker {
           return [name, { description, source: sendable }];
         }),
       ),
+      base: (Array.isArray(base) ? base : fail("base: give an array of { path, source }")).map(({ path, source }) => {
+        if (source instanceof Response) throw new HardnessError(`base ${path}: give the URL of the archive, not a Response`);
+        const sendable = source instanceof URL || typeof source === "string" ? new URL(source, globalThis.location?.href).href : source;
+        return { path, source: sendable };
+      }),
       config,
       onChanges,
       onStoreError,
@@ -202,6 +215,7 @@ export class HardnessWorker {
         opfs: this.#options.opfs,
         remoteCommands: this.#options.remoteCommands,
         modules: this.#options.modules,
+        base: this.#options.base,
         config: this.#options.config,
         snapshot: this.#entries.size > 0 || this.#dir !== null ? this.snapshot() : null,
       });

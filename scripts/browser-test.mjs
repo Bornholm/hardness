@@ -10,6 +10,37 @@ import { tmpdir } from "node:os";
 import { extname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
+// tarOf builds a tar archive of files, { name: text }, in the page.
+function tarOf(files) {
+  const encoder = new TextEncoder();
+  const blocks = [];
+  const field = (header, offset, length, text) => header.set(encoder.encode(text).subarray(0, length), offset);
+  for (const [name, text] of Object.entries(files)) {
+    const data = encoder.encode(text);
+    const header = new Uint8Array(512);
+    field(header, 0, 100, name);
+    field(header, 100, 8, "0000644\0");
+    field(header, 108, 8, "0000000\0");
+    field(header, 116, 8, "0000000\0");
+    field(header, 124, 12, data.length.toString(8).padStart(11, "0") + "\0");
+    field(header, 136, 12, "14000000000\0");
+    field(header, 148, 8, "        ");
+    field(header, 156, 1, "0");
+    field(header, 257, 8, "ustar\u000000");
+    const sum = header.reduce((a, b) => a + b, 0);
+    field(header, 148, 8, sum.toString(8).padStart(6, "0") + "\0 ");
+    blocks.push(header, data, new Uint8Array((512 - (data.length % 512)) % 512));
+  }
+  blocks.push(new Uint8Array(1024));
+  const out = new Uint8Array(blocks.reduce((n, b) => n + b.length, 0));
+  let at = 0;
+  for (const b of blocks) {
+    out.set(b, at);
+    at += b.length;
+  }
+  return out;
+}
+
 const webDir = fileURLToPath(new URL("../web/", import.meta.url));
 const types = { ".js": "text/javascript", ".wasm": "application/wasm", ".html": "text/html" };
 
@@ -47,6 +78,7 @@ async function remoteCommand(req, res, name) {
     res.end(JSON.stringify({ error: `unknown command "${name}"` }));
   }
 }
+
 
 const server = http.createServer(async (req, res) => {
   const path = new URL(req.url, "http://localhost").pathname;
@@ -537,6 +569,34 @@ try {
      await deleteOPFSFiles("t-stale");
      return [errors, files];`,
     equal([["HardnessError"], "one\ntwo\nthree\n"]),
+  );
+
+  await test(
+    "loads a base in the worker, keeps it out of OPFS, and again after an interrupt",
+    `const tarOf = ${tarOf.toString()};
+     await deleteOPFSFiles("t-base");
+     const base = [{ path: "/usr/local/lib", source: tarOf({ "python3.15/os.py": "import sys\\n" }) }];
+     const first = await HardnessWorker.start({ opfs: "t-base", base, config: { timeout_ms: 60000 } });
+     const read = (await first.exec("cat /usr/local/lib/python3.15/os.py; rm /usr/local/lib/python3.15/os.py; echo code $?")).stdout;
+     await first.exec("echo mine > /usr/local/lib/python3.15/mine.py");
+     const running = first.exec("while true; do :; done").catch((err) => err.constructor.name);
+     await sleep(300);
+     await first.interrupt();
+     await running;
+     const afterInterrupt = (await first.exec("ls /usr/local/lib/python3.15")).stdout;
+     first.terminate();
+     const dir = await (await navigator.storage.getDirectory()).getDirectoryHandle("hardness-t-base");
+     const slots = [];
+     for (const name of ["index-0.json", "index-1.json"]) slots.push(JSON.parse(await (await (await dir.getFileHandle(name)).getFile()).text()));
+     const index = slots[0].generation > slots[1].generation ? slots[0] : slots[1];
+     const saved = index.entries.map((e) => e.path).filter((p) => p.startsWith("/usr/local/lib/python3.15/"));
+     const second = await HardnessWorker.start({ opfs: "t-base", base });
+     const again = (await second.exec("cat /usr/local/lib/python3.15/os.py /usr/local/lib/python3.15/mine.py")).stdout;
+     second.terminate();
+     await deleteOPFSFiles("t-base");
+     const refused = await HardnessWorker.start({ base: { path: "/x" } }).then(() => "started", () => "refused");
+     return [read, afterInterrupt, saved, again, refused];`,
+    equal(["import sys\ncode 1\n", "mine.py\nos.py\n", ["/usr/local/lib/python3.15/mine.py"], "import sys\nmine\n", "refused"]),
   );
 
   await test(

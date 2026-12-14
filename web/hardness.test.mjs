@@ -373,3 +373,60 @@ test("runs WebAssembly modules over the files of the shell", async (t) => {
   result = hardness.exec("chmod +x tool.wasm && echo hi | ./tool.wasm upper && echo hi | ./tool.wasm upper");
   assert.equal(result.stdout, "HI\nHI\n", result.stderr);
 });
+
+// tarOf builds a tar archive of files, { name: text }.
+function tarOf(files) {
+  const encoder = new TextEncoder();
+  const blocks = [];
+  const field = (header, offset, length, text) => header.set(encoder.encode(text).subarray(0, length), offset);
+  for (const [name, text] of Object.entries(files)) {
+    const data = encoder.encode(text);
+    const header = new Uint8Array(512);
+    field(header, 0, 100, name);
+    field(header, 100, 8, "0000644\0");
+    field(header, 108, 8, "0000000\0");
+    field(header, 116, 8, "0000000\0");
+    field(header, 124, 12, data.length.toString(8).padStart(11, "0") + "\0");
+    field(header, 136, 12, "14000000000\0");
+    field(header, 148, 8, "        ");
+    field(header, 156, 1, "0");
+    field(header, 257, 8, "ustar\u000000");
+    const sum = header.reduce((a, b) => a + b, 0);
+    field(header, 148, 8, sum.toString(8).padStart(6, "0") + "\0 ");
+    blocks.push(header, data, new Uint8Array((512 - (data.length % 512)) % 512));
+  }
+  blocks.push(new Uint8Array(1024));
+  const out = new Uint8Array(blocks.reduce((n, b) => n + b.length, 0));
+  let at = 0;
+  for (const b of blocks) {
+    out.set(b, at);
+    at += b.length;
+  }
+  return out;
+}
+
+test("shows a base below the files of the session", async () => {
+  const lib = tarOf({ "python3.15/os.py": "import sys\n", "python3.15/enc/utf8.py": "u\n" });
+  const gzipped = new Uint8Array(await new Response(new Blob([tarOf({ "tool/README": "tool\n" })]).stream().pipeThrough(new CompressionStream("gzip"))).arrayBuffer());
+  const hardness = await Hardness.load(wasm, {
+    base: [
+      { path: "/usr/local/lib", source: lib },
+      { path: "/opt", source: gzipped },
+    ],
+    config: { max_file_bytes: 1 << 20 },
+  });
+  const before = hardness.snapshot();
+  let result = hardness.exec("cat /usr/local/lib/python3.15/os.py /opt/tool/README; rm -r /usr/local/lib/python3.15; echo code $?");
+  assert.equal(result.stdout, "import sys\ntool\ncode 1\n", result.stderr);
+  assert.deepEqual(before.entries.filter((e) => e.path.startsWith("/usr") || e.path.startsWith("/opt")), []);
+  // A change below the base belongs to the session, and goes with it.
+  hardness.exec("echo changed >> /usr/local/lib/python3.15/os.py");
+  const after = hardness.snapshot();
+  const paths = after.entries.map((e) => e.path).filter((p) => p.startsWith("/usr"));
+  assert.deepEqual(paths, ["/usr", "/usr/local", "/usr/local/lib", "/usr/local/lib/python3.15", "/usr/local/lib/python3.15/os.py"]);
+  hardness.restore(before);
+  assert.equal(hardness.exec("cat /usr/local/lib/python3.15/os.py").stdout, "import sys\n");
+
+  await assert.rejects(Hardness.load(wasm, { base: [{ path: "/x", source: new Uint8Array(600).fill(7) }] }), /base \/x/);
+  await assert.rejects(Hardness.load(wasm, { base: { path: "/x" } }), /array/);
+});

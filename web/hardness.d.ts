@@ -191,9 +191,21 @@ export interface HostModule {
 
 export type HostModules = Record<string, HostModule>;
 
+/**
+ * A tar archive, gzipped or not, unpacked below path into the base: files the
+ * shell reads and cannot change, outside snapshots, changes and quotas.
+ * Writing to one copies it into the session first; removing one fails.
+ */
+export interface BaseArchive {
+  /** Absolute directory the archive is unpacked into. */
+  path: string;
+  source: string | URL | Response | Blob | Uint8Array | ArrayBuffer;
+}
+
 export interface LoadOptions {
   commands?: HostCommands;
   modules?: HostModules;
+  base?: BaseArchive[];
   config?: Config | null;
 }
 

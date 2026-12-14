@@ -9,11 +9,13 @@ package wasmhost
 
 import (
 	"bytes"
+	"compress/gzip"
 	"context"
 	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"sort"
@@ -57,6 +59,17 @@ type EngineOptions struct {
 	// ModuleMemoryBytes bounds the memory of a module a script runs. Zero
 	// means DefaultModuleMemoryBytes.
 	ModuleMemoryBytes int64
+	// Base lists tar archives, gzipped or not, unpacked into the base of
+	// every instance: files its shell reads and cannot change, outside
+	// snapshots, changes and quotas, such as the standard library of a
+	// language a module needs. They count in MemoryBytes.
+	Base []BaseArchive
+}
+
+// BaseArchive is a tar archive unpacked below Path in the base.
+type BaseArchive struct {
+	Path    string
+	Archive []byte
 }
 
 // Engine holds the compiled module, shared by its instances.
@@ -64,6 +77,8 @@ type Engine struct {
 	runtime  wazero.Runtime
 	compiled wazero.CompiledModule
 	guests   *guests
+	// base holds the archives of EngineOptions.Base, gunzipped.
+	base []BaseArchive
 }
 
 type instanceKey struct{}
@@ -114,11 +129,31 @@ func NewEngine(ctx context.Context, module []byte, opts EngineOptions) (*Engine,
 	if err != nil {
 		return fail(fmt.Errorf("wasmhost: compile: %w", err))
 	}
+	base := make([]BaseArchive, 0, len(opts.Base))
+	for _, b := range opts.Base {
+		archive, err := gunzip(b.Archive)
+		if err != nil {
+			return fail(fmt.Errorf("wasmhost: base %s: %w", b.Path, err))
+		}
+		base = append(base, BaseArchive{Path: b.Path, Archive: archive})
+	}
 	guests, err := newGuests(ctx, opts.Modules, opts.ModuleMemoryBytes)
 	if err != nil {
 		return fail(err)
 	}
-	return &Engine{runtime: runtime, compiled: compiled, guests: guests}, nil
+	return &Engine{runtime: runtime, compiled: compiled, guests: guests, base: base}, nil
+}
+
+// gunzip returns data uncompressed when it is gzipped, as is otherwise.
+func gunzip(data []byte) ([]byte, error) {
+	if len(data) < 2 || data[0] != 0x1f || data[1] != 0x8b {
+		return data, nil
+	}
+	r, err := gzip.NewReader(bytes.NewReader(data))
+	if err != nil {
+		return nil, err
+	}
+	return io.ReadAll(r)
 }
 
 // privateDir creates dir for this user only, or checks that no one else can
@@ -279,6 +314,19 @@ func (in *Instance) start(ctx context.Context) error {
 			return fail(fmt.Errorf("wasmhost: register modules: %w", err))
 		}
 	}
+	for _, b := range in.engine.base {
+		if _, err := in.send(ctx, api.Request{Op: "add_base", Path: b.Path, Payload: b.Archive}); err != nil {
+			return fail(fmt.Errorf("wasmhost: base %s: %w", b.Path, err))
+		}
+	}
+	if len(in.engine.base) > 0 && in.payload.ptr != 0 {
+		// The buffer that held the archives would stay as large as the
+		// largest of them: give it back to the module.
+		if _, err := in.mod.ExportedFunction("hardness_free").Call(ctx, uint64(in.payload.ptr)); err != nil {
+			return fail(err)
+		}
+		in.payload = moduleBuffer{}
+	}
 	if len(in.entries) > 0 || in.dir != "" {
 		res, err := api.Restore(in.caller(ctx), in.snapshot(), in.contents)
 		if err != nil {
@@ -413,7 +461,7 @@ func (in *Instance) Do(ctx context.Context, req api.Request) (api.Response, erro
 	if in.closed {
 		return api.Response{}, errors.New("wasmhost: the instance is closed")
 	}
-	if req.Op == "configure" || req.Op == "register_commands" || req.Op == "register_modules" {
+	if req.Op == "configure" || req.Op == "register_commands" || req.Op == "register_modules" || req.Op == "add_base" {
 		return api.Response{}, fmt.Errorf("wasmhost: %s is set with the options of the engine and the instance", req.Op)
 	}
 	if in.mod == nil {
