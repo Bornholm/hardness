@@ -27,6 +27,11 @@ function resolveRemote(remote) {
   return { url: new URL(url, globalThis.location?.href).href, timeout, token };
 }
 
+// The timeout of a session without config.timeout_ms, as in hardness.wasm,
+// and how long past the timeout of a script its worker is restarted.
+const DEFAULT_TIMEOUT_MS = 10000;
+const WATCHDOG_GRACE_MS = 5000;
+
 export class HardnessWorker {
   #options;
   #worker;
@@ -68,9 +73,17 @@ export class HardnessWorker {
   //                call. See remote-commands.js. While such a command runs,
   //                the worker waits for the server and the page stays
   //                responsive; interrupt() abandons the request.
+  //   modules      WebAssembly modules added as commands, as in Hardness.load.
+  //                A source given as a Response is not accepted here: give
+  //                its URL, its bytes or a WebAssembly.Module.
   //   config       limits and policy of the session, as in Hardness.load. It
   //                applies again to the module that replaces a crashed or
   //                interrupted one.
+  //
+  // A script that outlasts the timeout of the session (config.timeout_ms, 10
+  // seconds by default) by more than 5 seconds has the worker restarted, as
+  // interrupt() does: a WebAssembly module that computes without calling WASI
+  // is stopped no other way.
   //   onChanges    called with each set of changes: { cwd, removed, upserts }
   //   onStoreError called with the error of a failed write to the store. The
   //                next change triggers a full rewrite of the store.
@@ -81,6 +94,7 @@ export class HardnessWorker {
     snapshot = null,
     trackChanges = true,
     remoteCommands = null,
+    modules = {},
     config = null,
     onChanges = null,
     onStoreError = null,
@@ -92,6 +106,13 @@ export class HardnessWorker {
       store,
       trackChanges,
       remoteCommands: resolveRemote(remoteCommands),
+      modules: Object.fromEntries(
+        Object.entries(modules).map(([name, { description, source }]) => {
+          if (source instanceof Response) throw new HardnessError(`module ${name}: give the URL of the module, not a Response`);
+          const sendable = source instanceof URL || typeof source === "string" ? new URL(source, globalThis.location?.href).href : source;
+          return [name, { description, source: sendable }];
+        }),
+      ),
       config,
       onChanges,
       onStoreError,
@@ -148,6 +169,7 @@ export class HardnessWorker {
         wasmURL: this.#options.wasmURL,
         trackChanges: this.#options.trackChanges,
         remoteCommands: this.#options.remoteCommands,
+        modules: this.#options.modules,
         config: this.#options.config,
         snapshot: this.#entries.size > 0 || this.#dir !== null ? this.snapshot() : null,
       });
@@ -268,10 +290,20 @@ export class HardnessWorker {
   async call(request) {
     await this.#current();
     const id = this.#nextID++;
+    const worker = this.#worker;
+    let watchdog;
     const response = await new Promise((resolve, reject) => {
       this.#pending.set(id, { resolve, reject });
-      this.#worker.postMessage({ type: "call", id, request });
-    });
+      worker.postMessage({ type: "call", id, request });
+      if (request.op === "exec") {
+        const timeout = (this.#options.config?.timeout_ms || DEFAULT_TIMEOUT_MS) + WATCHDOG_GRACE_MS;
+        watchdog = setTimeout(() => {
+          if (this.#pending.has(id) && worker === this.#worker && !this.#terminated) {
+            this.#restart(new HardnessInterrupted("the script ran past its timeout")).catch(() => {});
+          }
+        }, timeout);
+      }
+    }).finally(() => clearTimeout(watchdog));
     if (!response.ok) throw new HardnessError(response.error);
     return response;
   }

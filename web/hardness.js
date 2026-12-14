@@ -27,11 +27,29 @@
 // stdout and stderr being strings or Uint8Arrays. Throwing fails the command.
 // A command does not see the files of the shell. See remote-commands.js for
 // commands that run on a server.
+//
+// The host can also add WebAssembly modules built for WASI preview 1, as
+// commands that do see the files of the shell, and nothing else:
+//
+//   const hardness = await Hardness.load(source, {
+//     modules: { jq: { description: "JSON processor", source: new URL("./jq.wasm", import.meta.url) } },
+//   });
+//
+// source is a URL, a Response, the bytes of the module or a WebAssembly.Module.
+// A script also runs a module the shell holds as a file, once made executable
+// with chmod +x, unless the policy denies the command "wasm". hardness.wasm
+// serves every WASI call of the module: the module reads and writes the files of
+// the shell, its arguments and its environment, and has no network.
+//
+// A module runs on the same thread as the shell, and the deadline of the script
+// stops it only when it calls WASI. A module that computes without calling it
+// blocks the thread: HardnessWorker restarts its worker when a call outlasts the
+// timeout of the session, but Hardness cannot.
 
 // Version of the protocol this file speaks: the JSON requests and the
 // functions of the module. Hardness.load refuses a module built for another
 // one, which happens when a browser has cached one of the two files.
-export const PROTOCOL_VERSION = 2;
+export const PROTOCOL_VERSION = 3;
 
 // CHUNK_BYTES is how much of a file one request carries: the content of the
 // files travels in parts, outside the JSON, which would take several times
@@ -40,6 +58,29 @@ const CHUNK_BYTES = 1 << 20;
 
 const ERRNO_BADF = 8;
 const ERRNO_NOSYS = 52;
+
+// The status of a run of a module, as module_run returns it to hardness.wasm.
+const RUN_ENDED = 0;
+const RUN_REFUSED = 1;
+const RUN_TRAPPED = 2;
+const RUN_STOPPED = 3;
+// Set in a result of hardness_wasi when the module is to stop.
+const STOP_FLAG = 1 << 16;
+// The modules compiled from the files of the shell, by hash, kept for the
+// next run.
+const COMPILED_FILES = 16;
+
+// GuestStop unwinds a module that hardness.wasm stopped.
+class GuestStop extends Error {}
+
+// compileModule compiles what a module option gives as its source.
+async function compileModule(source) {
+  if (source instanceof WebAssembly.Module) return source;
+  if (source instanceof Uint8Array || source instanceof ArrayBuffer) return WebAssembly.compile(source);
+  const response = source instanceof Response ? source : await fetch(source);
+  if (!response.ok) throw new HardnessError(`could not fetch ${response.url}: ${response.status}`);
+  return WebAssembly.compile(await response.arrayBuffer());
+}
 
 export class HardnessError extends Error {}
 
@@ -93,6 +134,124 @@ function runHostCommand(commands, call) {
   }
 }
 
+// makeGuests returns the imports through which hardness.wasm runs modules:
+// module_run instantiates one and runs it, and every WASI call of the module
+// goes to hardness_wasi, with the number of the run. exports returns those of
+// hardness.wasm, bytes a view of its memory.
+function makeGuests(compiled, exports, bytes) {
+  const decoder = new TextDecoder();
+  const encoder = new TextEncoder();
+  const files = new Map();
+  // The memory of each module running, by run: a module can run another.
+  const runs = new Map();
+  let table;
+
+  // wasiImports returns the functions a module of run imports.
+  const wasiImports = (run) => {
+    if (!table) {
+      const { memory, hardness_wasi_functions } = exports();
+      const at = hardness_wasi_functions();
+      const json = new Uint8Array(memory.buffer, Number(at >> 32n), Number(at & 0xffffffffn)).slice();
+      table = JSON.parse(decoder.decode(json));
+    }
+    const wasi = {};
+    table.forEach(({ name, results }, fn) => {
+      wasi[name] = (...args) => {
+        const wide = [];
+        for (let i = 0; i < 9; i++) {
+          const arg = args[i] ?? 0;
+          wide.push(typeof arg === "bigint" ? BigInt.asUintN(64, arg) : BigInt(arg >>> 0));
+        }
+        // An exception of hardness.wasm leaves it broken: it goes up past
+        // the module to the caller of hardness_call.
+        const result = exports().hardness_wasi(run, fn, ...wide) >>> 0;
+        if (result & STOP_FLAG) throw new GuestStop();
+        return results.length > 0 ? result : undefined;
+      };
+    });
+    return wasi;
+  };
+
+  const instantiate = (request, code) => {
+    if (request.name) {
+      const module = compiled.get(request.name);
+      if (!module) throw new HardnessError(`the host has no module ${request.name}`);
+      return module;
+    }
+    let module = files.get(request.hash);
+    if (!module) {
+      // Synchronous: the shell waits. Browsers allow it in a worker for any
+      // size, and on the main thread for small modules only.
+      module = new WebAssembly.Module(code);
+      if (files.size >= COMPILED_FILES) files.delete(files.keys().next().value);
+      files.set(request.hash, module);
+    }
+    return module;
+  };
+
+  const report = (msgPtr, msgCap, status, text) => {
+    const message = encoder.encode(text ?? "").subarray(0, msgCap);
+    bytes(msgPtr, message.length).set(message);
+    return (BigInt(status) << 32n) | BigInt(message.length);
+  };
+
+  const guestMemory = (run) => runs.get(run)?.memory;
+  const inside = (memory, offset, length) => memory && offset + length <= memory.buffer.byteLength;
+
+  const imports = {
+    module_run(run, reqPtr, reqLen, codePtr, codeLen, msgPtr, msgCap) {
+      let instance;
+      try {
+        const request = JSON.parse(decoder.decode(bytes(reqPtr, reqLen).slice()));
+        const module = instantiate(request, bytes(codePtr, codeLen).slice());
+        const entry = { memory: null };
+        runs.set(run, entry);
+        instance = new WebAssembly.Instance(module, { wasi_snapshot_preview1: wasiImports(run) });
+        entry.memory = instance.exports.memory instanceof WebAssembly.Memory ? instance.exports.memory : null;
+        if (typeof instance.exports._start !== "function") {
+          runs.delete(run);
+          return report(msgPtr, msgCap, RUN_REFUSED, "the module exports no _start function");
+        }
+      } catch (err) {
+        runs.delete(run);
+        if (err instanceof GuestStop) return report(msgPtr, msgCap, RUN_STOPPED, "");
+        return report(msgPtr, msgCap, RUN_REFUSED, `the module could not start: ${err.message}`);
+      }
+      try {
+        instance.exports._start();
+        return report(msgPtr, msgCap, RUN_ENDED, "");
+      } catch (err) {
+        if (err instanceof GuestStop) return report(msgPtr, msgCap, RUN_STOPPED, "");
+        if (err instanceof WebAssembly.RuntimeError || err instanceof RangeError) {
+          const text = err instanceof RangeError ? "the call stack of the engine ran out" : err.message;
+          return report(msgPtr, msgCap, RUN_TRAPPED, text);
+        }
+        // hardness.wasm itself failed during a call of the module.
+        throw err;
+      } finally {
+        runs.delete(run);
+      }
+    },
+    guest_read(run, offset, length, dst) {
+      const memory = guestMemory(run);
+      offset >>>= 0;
+      length >>>= 0;
+      if (!inside(memory, offset, length)) return 1;
+      bytes(dst >>> 0, length).set(new Uint8Array(memory.buffer, offset, length));
+      return 0;
+    },
+    guest_write(run, src, length, offset) {
+      const memory = guestMemory(run);
+      offset >>>= 0;
+      length >>>= 0;
+      if (!inside(memory, offset, length)) return 1;
+      new Uint8Array(memory.buffer, offset, length).set(bytes(src >>> 0, length));
+      return 0;
+    },
+  };
+  return { imports };
+}
+
 export class Hardness {
   #exports;
   #runtime;
@@ -111,7 +270,7 @@ export class Hardness {
   // { description, stdin, run }, as described at the top of this file. config
   // sets the limits and the policy of the session, for instance
   // { timeout_ms: 30000, deny: ["rm"] }: see Config in hardness.d.ts.
-  static async load(source, { commands = {}, config = null } = {}) {
+  static async load(source, { commands = {}, modules = {}, config = null } = {}) {
     let memory;
     // What the Go runtime printed: the line it is printing, since a crash
     // prints its reason in several writes, the last line, and the first
@@ -208,9 +367,18 @@ export class Hardness {
         bytes(ptr, hostResult.length).set(hostResult);
       },
     };
+    const compiled = new Map();
+    for (const [name, { source }] of Object.entries(modules)) {
+      try {
+        compiled.set(name, await compileModule(source));
+      } catch (err) {
+        throw new HardnessError(`module ${name}: ${err.message}`);
+      }
+    }
+    const guests = makeGuests(compiled, () => instance.exports, bytes);
     // Anything else the runtime imports is reported as unsupported.
     const imports = {
-      hardness: host,
+      hardness: { ...host, ...guests.imports },
       wasi_snapshot_preview1: new Proxy(wasi, {
         get: (target, name) => target[name] ?? nosys,
       }),
@@ -236,6 +404,8 @@ export class Hardness {
     if (config) hardness.call({ op: "configure", config });
     const infos = Object.entries(commands).map(([name, { description, stdin }]) => ({ name, description, stdin }));
     if (infos.length > 0) hardness.call({ op: "register_commands", commands: infos });
+    const moduleInfos = Object.entries(modules).map(([name, { description }]) => ({ name, description }));
+    if (moduleInfos.length > 0) hardness.call({ op: "register_modules", modules: moduleInfos });
     return hardness;
   }
 

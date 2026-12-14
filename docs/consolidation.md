@@ -337,7 +337,16 @@ Reste ouvert après cette phase :
 
 ## Phase 5 : après la v1
 
-- **Modules WASI comme commandes**, avec accès aux fichiers.
+- **Modules WASI comme commandes**, avec accès aux fichiers : fait. Le paquet
+  `wasi` sert les appels WASI preview 1 depuis les fichiers du shell, en Go,
+  une seule fois pour les deux hôtes. L'hôte exécute le module (V8 dans la
+  page, wazero sous le serveur MCP) et lui renvoie chaque appel. Un
+  interpréteur embarqué dans hardness.wasm a été écarté après mesure : 5 Mo de
+  plus et 225 fois plus lent. L'entrée d'un module est lue avant son
+  lancement, ce qui permet les pipelines de modules sans interblocage.
+  Protocole passé en version 3.
+- **awk, diff, xargs** et `date`, `nl`, `paste`, `comm`, `rev`, `du`, `stat`,
+  `realpath` : faits, comparés à GNU.
 - **`vfs.FileSystem` sur OPFS** pour un stockage synchrone dans le worker.
 
 ## Constats des revues déjà corrigés

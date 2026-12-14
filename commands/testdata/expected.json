@@ -1888,5 +1888,2385 @@
   "script": "sed 'q99999999999' fruits; echo $?",
   "stdout": "banana\n255\n",
   "code": 0
+ },
+ {
+  "script": "printf 'a b\\nc\\n' | xargs",
+  "stdout": "a b c\n",
+  "code": 0
+ },
+ {
+  "script": "printf 'a b\\nc\\n' | xargs echo x",
+  "stdout": "x a b c\n",
+  "code": 0
+ },
+ {
+  "script": "printf 'a b c d e\\n' | xargs -n 2",
+  "stdout": "a b\nc d\ne\n",
+  "code": 0
+ },
+ {
+  "script": "printf 'a b c d e\\n' | xargs -n2 echo -",
+  "stdout": "- a b\n- c d\n- e\n",
+  "code": 0
+ },
+ {
+  "script": "printf 'a b\\nc d\\ne\\n' | xargs -L 1",
+  "stdout": "a b\nc d\ne\n",
+  "code": 0
+ },
+ {
+  "script": "printf 'a b \\nc d\\ne\\n' | xargs -L 1",
+  "stdout": "a b c d\ne\n",
+  "code": 0
+ },
+ {
+  "script": "printf 'a b\\nc d\\ne\\n' | xargs -L 2 echo +",
+  "stdout": "+ a b c d\n+ e\n",
+  "code": 0
+ },
+ {
+  "script": "printf 'one\\ntwo three\\n' | xargs -I {} echo [{}]",
+  "stdout": "[one]\n[two three]\n",
+  "code": 0
+ },
+ {
+  "script": "printf '  one\\ntwo\\n' | xargs -I X echo X-X",
+  "stdout": "one-one\ntwo-two\n",
+  "code": 0
+ },
+ {
+  "script": "printf 'a\\0b c\\0' | xargs -0 -n1 echo",
+  "stdout": "a\nb c\n",
+  "code": 0
+ },
+ {
+  "script": "printf 'a,b,c' | xargs -d , -n 1",
+  "stdout": "a\nb\nc\n",
+  "code": 0
+ },
+ {
+  "script": "printf \"'a b' \\\"c d\\\" e\\\\\\\\ f\\n\" | xargs -n1",
+  "stdout": "a b\nc d\ne f\n",
+  "code": 0
+ },
+ {
+  "script": "printf \"'a b\\n\" | xargs",
+  "stdout": "",
+  "code": 1
+ },
+ {
+  "script": ": | xargs echo empty",
+  "stdout": "empty\n",
+  "code": 0
+ },
+ {
+  "script": ": | xargs -r echo empty",
+  "stdout": "",
+  "code": 0
+ },
+ {
+  "script": "printf 'fruits nums\\n' | xargs cat",
+  "stdout": "banana\napple\ncherry\napple\n3\n10\n2\n10\n",
+  "code": 0
+ },
+ {
+  "script": "printf 'fruits missing\\n' | xargs cat",
+  "stdout": "banana\napple\ncherry\napple\n",
+  "code": 123
+ },
+ {
+  "script": "printf 'fruits\\n' | xargs -t wc -l",
+  "stdout": "4 fruits\n",
+  "code": 0
+ },
+ {
+  "script": "printf 'x\\n' | xargs nosuchcommand",
+  "stdout": "",
+  "code": 127
+ },
+ {
+  "script": "printf 'x\\n' | xargs sh -c 'exit 255'",
+  "stdout": "",
+  "code": 124
+ },
+ {
+  "script": "printf 'x\\ny\\n' | xargs -n1 sh -c 'echo $0; exit 3'",
+  "stdout": "x\ny\n",
+  "code": 123
+ },
+ {
+  "script": "printf 'a b c\\n' | xargs -E b echo",
+  "stdout": "a\n",
+  "code": 0
+ },
+ {
+  "script": "find d -type f | sort | xargs cat",
+  "stdout": "y\nx\n",
+  "code": 0
+ },
+ {
+  "script": "printf 'fruits\\nnums\\n' | xargs -I{} sh -c 'wc -l \u003c {}'",
+  "stdout": "4\n4\n",
+  "code": 0
+ },
+ {
+  "script": "printf '%s\\n' a b c | xargs -n 1 -I {} echo {}{}",
+  "stdout": "aa\nbb\ncc\n",
+  "code": 0
+ },
+ {
+  "script": "printf 'a\\nb\\n' | xargs -a fruits echo",
+  "stdout": "banana apple cherry apple\n",
+  "code": 0
+ },
+ {
+  "script": "printf 'q\\n' | xargs -s 3 echo",
+  "stdout": "",
+  "code": 1
+ },
+ {
+  "script": "printf 'a b c\\n' | xargs -P 1 -n 1",
+  "stdout": "a\nb\nc\n",
+  "code": 0
+ },
+ {
+  "script": "rev fruits",
+  "stdout": "ananab\nelppa\nyrrehc\nelppa\n",
+  "code": 0
+ },
+ {
+  "script": "rev nonl",
+  "stdout": "enilwen on",
+  "code": 0
+ },
+ {
+  "script": "nl fruits",
+  "stdout": "     1\tbanana\n     2\tapple\n     3\tcherry\n     4\tapple\n",
+  "code": 0
+ },
+ {
+  "script": "printf 'a\\n\\nb\\n' | nl",
+  "stdout": "     1\ta\n       \n     2\tb\n",
+  "code": 0
+ },
+ {
+  "script": "printf 'a\\n\\nb\\n' | nl -ba -nln -w3 -s:",
+  "stdout": "1  :a\n2  :\n3  :b\n",
+  "code": 0
+ },
+ {
+  "script": "printf 'a\\nb\\n' | nl -v 10 -i 5 -nrz",
+  "stdout": "000010\ta\n000015\tb\n",
+  "code": 0
+ },
+ {
+  "script": "nl -bn fruits",
+  "stdout": "       banana\n       apple\n       cherry\n       apple\n",
+  "code": 0
+ },
+ {
+  "script": "paste fruits nums",
+  "stdout": "banana\t3\napple\t10\ncherry\t2\napple\t10\n",
+  "code": 0
+ },
+ {
+  "script": "paste -d , fruits nums colon",
+  "stdout": "banana,3,a:b:c\napple,10,d:e:f\ncherry,2,\napple,10,\n",
+  "code": 0
+ },
+ {
+  "script": "paste -d ':,' fruits nums colon",
+  "stdout": "banana:3,a:b:c\napple:10,d:e:f\ncherry:2,\napple:10,\n",
+  "code": 0
+ },
+ {
+  "script": "paste -s fruits",
+  "stdout": "banana\tapple\tcherry\tapple\n",
+  "code": 0
+ },
+ {
+  "script": "paste -s -d '\\n' fruits nums",
+  "stdout": "banana\napple\ncherry\napple\n3\n10\n2\n10\n",
+  "code": 0
+ },
+ {
+  "script": "paste - - \u003c fruits",
+  "stdout": "banana\tapple\ncherry\tapple\n",
+  "code": 0
+ },
+ {
+  "script": "paste fruits nonl",
+  "stdout": "banana\tno newline\napple\t\ncherry\t\napple\t\n",
+  "code": 0
+ },
+ {
+  "script": "paste -d '\\0' fruits nums",
+  "stdout": "banana3\napple10\ncherry2\napple10\n",
+  "code": 0
+ },
+ {
+  "script": "sort fruits \u003e s1; sort -u fruits \u003e s2; printf 'apple\\nbanana\\nkiwi\\n' \u003e s3; comm s1 s3",
+  "stdout": "\t\tapple\napple\n\t\tbanana\ncherry\n\tkiwi\n",
+  "code": 0
+ },
+ {
+  "script": "sort fruits \u003e s1; printf 'apple\\nbanana\\nkiwi\\n' \u003e s3; comm -12 s1 s3",
+  "stdout": "apple\nbanana\n",
+  "code": 0
+ },
+ {
+  "script": "sort fruits \u003e s1; printf 'apple\\nbanana\\nkiwi\\n' \u003e s3; comm -3 s1 s3",
+  "stdout": "apple\ncherry\n\tkiwi\n",
+  "code": 0
+ },
+ {
+  "script": "sort fruits \u003e s1; printf 'apple\\nbanana\\nkiwi\\n' \u003e s3; comm -23 s1 s3",
+  "stdout": "apple\ncherry\n",
+  "code": 0
+ },
+ {
+  "script": "sort fruits \u003e s1; printf 'apple\\nbanana\\nkiwi\\n' \u003e s3; comm --output-delimiter=: s1 s3",
+  "stdout": "::apple\napple\n::banana\ncherry\n:kiwi\n",
+  "code": 0
+ },
+ {
+  "script": "comm fruits nums",
+  "stdout": "\t3\n\t10\n\t2\n\t10\nbanana\napple\ncherry\napple\n",
+  "code": 1
+ },
+ {
+  "script": "comm --nocheck-order fruits nums",
+  "stdout": "\t3\n\t10\n\t2\n\t10\nbanana\napple\ncherry\napple\n",
+  "code": 0
+ },
+ {
+  "script": "comm --check-order fruits nums",
+  "stdout": "\t3\n",
+  "code": 1
+ },
+ {
+  "script": "comm fruits",
+  "stdout": "",
+  "code": 1
+ },
+ {
+  "script": "date -d @0",
+  "stdout": "Thu Jan  1 00:00:00 UTC 1970\n",
+  "code": 0
+ },
+ {
+  "script": "date -u -d @1709211909",
+  "stdout": "Thu Feb 29 13:05:09 UTC 2024\n",
+  "code": 0
+ },
+ {
+  "script": "date -d '2024-02-29 13:05:09' '+%a %A %b %B %c|%C %d %D %e %F %g %G %h %H %I %j %k %l %m %M %p %P %r %R %s %S %T %u %U %V %w %W %x %X %y %Y %z %:z %::z %Z'",
+  "stdout": "Thu Thursday Feb February Thu Feb 29 13:05:09 2024|20 29 02/29/24 29 2024-02-29 24 2024 Feb 13 01 060 13  1 02 05 PM pm 01:05:09 PM 13:05 1709211909 09 13:05:09 4 08 09 4 09 02/29/24 13:05:09 24 2024 +0000 +00:00 +00:00:00 UTC\n",
+  "code": 0
+ },
+ {
+  "script": "date -d @5 '+%-d %_d %05d %^a %#Z %10Y %-I %N %3N %%'",
+  "stdout": "1  1 00001 THU utc 0000001970 12 000000000 000 %\n",
+  "code": 0
+ },
+ {
+  "script": "date -d @0 -I",
+  "stdout": "1970-01-01\n",
+  "code": 0
+ },
+ {
+  "script": "date -d @0 -Iseconds",
+  "stdout": "1970-01-01T00:00:00+00:00\n",
+  "code": 0
+ },
+ {
+  "script": "date -d @0 -Ins",
+  "stdout": "1970-01-01T00:00:00,000000000+00:00\n",
+  "code": 0
+ },
+ {
+  "script": "date -d @0 -Iminutes",
+  "stdout": "1970-01-01T00:00+00:00\n",
+  "code": 0
+ },
+ {
+  "script": "date -d @0 -R",
+  "stdout": "Thu, 01 Jan 1970 00:00:00 +0000\n",
+  "code": 0
+ },
+ {
+  "script": "date -d @0 --rfc-3339=seconds",
+  "stdout": "1970-01-01 00:00:00+00:00\n",
+  "code": 0
+ },
+ {
+  "script": "date -d @0 --rfc-3339=date",
+  "stdout": "1970-01-01\n",
+  "code": 0
+ },
+ {
+  "script": "date -d bad",
+  "stdout": "",
+  "code": 1
+ },
+ {
+  "script": "date -d '2024-01-31 + 1 month' +%F",
+  "stdout": "2024-03-02\n",
+  "code": 0
+ },
+ {
+  "script": "date -d '2024-01-01 3 days ago' +%F",
+  "stdout": "2023-12-29\n",
+  "code": 0
+ },
+ {
+  "script": "date -d '2024-01-01 2 weeks' +%F",
+  "stdout": "2024-01-15\n",
+  "code": 0
+ },
+ {
+  "script": "date -d '2024-03-10T12:00:00Z' +%s",
+  "stdout": "1710072000\n",
+  "code": 0
+ },
+ {
+  "script": "date -d '2024-03-10T12:00:00+02:00' '+%F %T'",
+  "stdout": "2024-03-10 10:00:00\n",
+  "code": 0
+ },
+ {
+  "script": "date -d '2024-02-30' +%F",
+  "stdout": "",
+  "code": 1
+ },
+ {
+  "script": "date -d '2024-12-31' '+%j %U %W %V %G %u %w'",
+  "stdout": "366 52 53 01 2025 2 2\n",
+  "code": 0
+ },
+ {
+  "script": "date -d '2021-01-03' '+%j %U %W %V %G %g %u %w'",
+  "stdout": "003 01 00 53 2020 20 7 0\n",
+  "code": 0
+ },
+ {
+  "script": "date -d @1234567890.5 '+%s %N'",
+  "stdout": "1234567890 500000000\n",
+  "code": 0
+ },
+ {
+  "script": "date -d 2024-06-01 +%x%n%X",
+  "stdout": "06/01/24\n00:00:00\n",
+  "code": 0
+ },
+ {
+  "script": "realpath fruits | sed \"s|^$PWD|X|\"",
+  "stdout": "X/fruits\n",
+  "code": 0
+ },
+ {
+  "script": "realpath d/../d/sub/ | sed \"s|^$PWD|X|\"",
+  "stdout": "X/d/sub\n",
+  "code": 0
+ },
+ {
+  "script": "realpath missing | sed \"s|^$PWD|X|\"",
+  "stdout": "X/missing\n",
+  "code": 0
+ },
+ {
+  "script": "realpath missing/x; echo $?",
+  "stdout": "1\n",
+  "code": 0
+ },
+ {
+  "script": "realpath -e missing; echo $?",
+  "stdout": "1\n",
+  "code": 0
+ },
+ {
+  "script": "realpath -m missing/x/../y | sed \"s|^$PWD|X|\"",
+  "stdout": "X/missing/y\n",
+  "code": 0
+ },
+ {
+  "script": "realpath --relative-to=d d/sub/y fruits",
+  "stdout": "sub/y\n../fruits\n",
+  "code": 0
+ },
+ {
+  "script": "realpath --relative-to=d/sub d/x",
+  "stdout": "../x\n",
+  "code": 0
+ },
+ {
+  "script": "realpath --relative-base=d d/sub/y fruits | sed \"s|^$PWD|X|\"",
+  "stdout": "sub/y\nX/fruits\n",
+  "code": 0
+ },
+ {
+  "script": "realpath -q missing/x; echo $?",
+  "stdout": "1\n",
+  "code": 0
+ },
+ {
+  "script": "realpath fruits/; echo $?",
+  "stdout": "1\n",
+  "code": 0
+ },
+ {
+  "script": "du -b fruits nums",
+  "stdout": "26\tfruits\n10\tnums\n",
+  "code": 0
+ },
+ {
+  "script": "du -b nonl empty",
+  "stdout": "10\tnonl\n0\tempty\n",
+  "code": 0
+ },
+ {
+  "script": "du -bc fruits nums",
+  "stdout": "26\tfruits\n10\tnums\n36\ttotal\n",
+  "code": 0
+ },
+ {
+  "script": "stat -c '%n|%s|%F|%a|%A' fruits empty",
+  "stdout": "fruits|26|regular file|644|-rw-r--r--\nempty|0|regular empty file|644|-rw-r--r--\n",
+  "code": 0
+ },
+ {
+  "script": "stat -c '%n|%F|%a|%A' d",
+  "stdout": "d|directory|755|drwxr-xr-x\n",
+  "code": 0
+ },
+ {
+  "script": "stat -c %F empty",
+  "stdout": "regular empty file\n",
+  "code": 0
+ },
+ {
+  "script": "stat --printf '%n:%s\\n' fruits nums",
+  "stdout": "fruits:26\nnums:10\n",
+  "code": 0
+ },
+ {
+  "script": "stat missing; echo $?",
+  "stdout": "1\n",
+  "code": 0
+ },
+ {
+  "script": "printf 'a\\nb\\nc\\n' \u003e p; printf 'a\\nB\\nc\\nd\\ne\\n' \u003e q; diff p q; echo $?",
+  "stdout": "2c2\n\u003c b\n---\n\u003e B\n3a4,5\n\u003e d\n\u003e e\n1\n",
+  "code": 0
+ },
+ {
+  "script": "diff fruits fruits; echo $?",
+  "stdout": "0\n",
+  "code": 0
+ },
+ {
+  "script": "diff fruits hello; echo $?",
+  "stdout": "1,4c1,3\n\u003c banana\n\u003c apple\n\u003c cherry\n\u003c apple\n---\n\u003e Hello World\n\u003e hello world\n\u003e HELLO\n1\n",
+  "code": 0
+ },
+ {
+  "script": "diff nonl fruits; echo $?",
+  "stdout": "1c1,4\n\u003c no newline\n\\ No newline at end of file\n---\n\u003e banana\n\u003e apple\n\u003e cherry\n\u003e apple\n1\n",
+  "code": 0
+ },
+ {
+  "script": "printf 'no newline\\n' \u003e n2; diff nonl n2; echo $?",
+  "stdout": "1c1\n\u003c no newline\n\\ No newline at end of file\n---\n\u003e no newline\n1\n",
+  "code": 0
+ },
+ {
+  "script": "printf 'no newline\\n' \u003e n2; diff -u n2 nonl | tail -n +3",
+  "stdout": "@@ -1 +1 @@\n-no newline\n+no newline\n\\ No newline at end of file\n",
+  "code": 0
+ },
+ {
+  "script": "diff empty fruits; echo $?",
+  "stdout": "0a1,4\n\u003e banana\n\u003e apple\n\u003e cherry\n\u003e apple\n1\n",
+  "code": 0
+ },
+ {
+  "script": "diff fruits empty; echo $?",
+  "stdout": "1,4d0\n\u003c banana\n\u003c apple\n\u003c cherry\n\u003c apple\n1\n",
+  "code": 0
+ },
+ {
+  "script": "diff -u empty fruits | tail -n +3",
+  "stdout": "@@ -0,0 +1,4 @@\n+banana\n+apple\n+cherry\n+apple\n",
+  "code": 0
+ },
+ {
+  "script": "diff -u fruits hello | tail -n +3",
+  "stdout": "@@ -1,4 +1,3 @@\n-banana\n-apple\n-cherry\n-apple\n+Hello World\n+hello world\n+HELLO\n",
+  "code": 0
+ },
+ {
+  "script": "seq 1 30 \u003e s1; seq 1 30 | sed 's/^7$/x/;s/^14$/y/;s/^22$/z/' \u003e s2; diff -u s1 s2 | tail -n +3",
+  "stdout": "@@ -4,14 +4,14 @@\n 4\n 5\n 6\n-7\n+x\n 8\n 9\n 10\n 11\n 12\n 13\n-14\n+y\n 15\n 16\n 17\n@@ -19,7 +19,7 @@\n 19\n 20\n 21\n-22\n+z\n 23\n 24\n 25\n",
+  "code": 0
+ },
+ {
+  "script": "seq 1 30 \u003e s1; seq 1 30 | sed 's/^7$/x/;s/^14$/y/;s/^22$/z/' \u003e s2; diff -U 1 s1 s2 | tail -n +3",
+  "stdout": "@@ -6,3 +6,3 @@\n 6\n-7\n+x\n 8\n@@ -13,3 +13,3 @@\n 13\n-14\n+y\n 15\n@@ -21,3 +21,3 @@\n 21\n-22\n+z\n 23\n",
+  "code": 0
+ },
+ {
+  "script": "seq 1 30 \u003e s1; seq 1 30 | sed 's/^7$/x/;s/^14$/y/;s/^22$/z/' \u003e s2; diff -U0 s1 s2 | tail -n +3",
+  "stdout": "@@ -7 +7 @@\n-7\n+x\n@@ -14 +14 @@\n-14\n+y\n@@ -22 +22 @@\n-22\n+z\n",
+  "code": 0
+ },
+ {
+  "script": "seq 1 30 \u003e s1; seq 1 30 | sed 's/^7$/x/;s/^14$/y/;s/^22$/z/' \u003e s2; diff --unified=4 s1 s2 | tail -n +3",
+  "stdout": "@@ -3,24 +3,24 @@\n 3\n 4\n 5\n 6\n-7\n+x\n 8\n 9\n 10\n 11\n 12\n 13\n-14\n+y\n 15\n 16\n 17\n 18\n 19\n 20\n 21\n-22\n+z\n 23\n 24\n 25\n 26\n",
+  "code": 0
+ },
+ {
+  "script": "seq 1 30 \u003e s1; seq 1 2 \u003e s2; seq 4 9 \u003e\u003e s2; echo '10!' \u003e\u003e s2; seq 11 20 \u003e\u003e s2; echo new \u003e\u003e s2; seq 21 30 \u003e\u003e s2; diff s1 s2; diff -c s1 s2 | tail -n +3",
+  "stdout": "3d2\n\u003c 3\n10c9\n\u003c 10\n---\n\u003e 10!\n20a20\n\u003e new\n***************\n*** 1,13 ****\n  1\n  2\n- 3\n  4\n  5\n  6\n  7\n  8\n  9\n! 10\n  11\n  12\n  13\n--- 1,12 ----\n  1\n  2\n  4\n  5\n  6\n  7\n  8\n  9\n! 10!\n  11\n  12\n  13\n***************\n*** 18,23 ****\n--- 17,23 ----\n  18\n  19\n  20\n+ new\n  21\n  22\n  23\n",
+  "code": 0
+ },
+ {
+  "script": "seq 1 30 \u003e s1; seq 1 30 | sed '3d;10s/$/!/' \u003e s2; diff -C 1 s1 s2 | tail -n +3",
+  "stdout": "***************\n*** 2,4 ****\n  2\n- 3\n  4\n--- 2,3 ----\n***************\n*** 9,11 ****\n  9\n! 10\n  11\n--- 8,10 ----\n  9\n! 10!\n  11\n",
+  "code": 0
+ },
+ {
+  "script": "diff -u --label A --label B fruits hello",
+  "stdout": "--- A\n+++ B\n@@ -1,4 +1,3 @@\n-banana\n-apple\n-cherry\n-apple\n+Hello World\n+hello world\n+HELLO\n",
+  "code": 1
+ },
+ {
+  "script": "diff -u -L old -L new empty nonl",
+  "stdout": "--- old\n+++ new\n@@ -0,0 +1 @@\n+no newline\n\\ No newline at end of file\n",
+  "code": 1
+ },
+ {
+  "script": "diff -c -L old -L new fruits hello",
+  "stdout": "*** old\n--- new\n***************\n*** 1,4 ****\n! banana\n! apple\n! cherry\n! apple\n--- 1,3 ----\n! Hello World\n! hello world\n! HELLO\n",
+  "code": 1
+ },
+ {
+  "script": "diff fruits hello -u | tail -n +3",
+  "stdout": "@@ -1,4 +1,3 @@\n-banana\n-apple\n-cherry\n-apple\n+Hello World\n+hello world\n+HELLO\n",
+  "code": 0
+ },
+ {
+  "script": "diff -q fruits hello; echo $?",
+  "stdout": "Files fruits and hello differ\n1\n",
+  "code": 0
+ },
+ {
+  "script": "diff --brief fruits fruits; echo $?",
+  "stdout": "0\n",
+  "code": 0
+ },
+ {
+  "script": "diff -s fruits fruits; echo $?",
+  "stdout": "Files fruits and fruits are identical\n0\n",
+  "code": 0
+ },
+ {
+  "script": "diff nope fruits; echo $?",
+  "stdout": "2\n",
+  "code": 0
+ },
+ {
+  "script": "diff -N nope fruits; echo $?",
+  "stdout": "0a1,4\n\u003e banana\n\u003e apple\n\u003e cherry\n\u003e apple\n1\n",
+  "code": 0
+ },
+ {
+  "script": "diff -uN fruits nope | tail -n +3; echo $?",
+  "stdout": "@@ -1,4 +0,0 @@\n-banana\n-apple\n-cherry\n-apple\n0\n",
+  "code": 0
+ },
+ {
+  "script": "diff fruits d; echo $?",
+  "stdout": "2\n",
+  "code": 0
+ },
+ {
+  "script": "mkdir dd; cp fruits dd/fruits; diff fruits dd; echo $?; echo z \u003e\u003e dd/fruits; diff dd fruits; echo $?",
+  "stdout": "0\n5d4\n\u003c z\n1\n",
+  "code": 0
+ },
+ {
+  "script": "printf 'banana\\napple\\n' | diff fruits -; echo $?",
+  "stdout": "3,4d2\n\u003c cherry\n\u003c apple\n1\n",
+  "code": 0
+ },
+ {
+  "script": "diff - d \u003c fruits; echo $?",
+  "stdout": "2\n",
+  "code": 0
+ },
+ {
+  "script": "printf 'HELLO WORLD\\nhello world\\nHeLLo\\n' \u003e h2; diff hello h2; diff -i hello h2; echo $?",
+  "stdout": "1c1\n\u003c Hello World\n---\n\u003e HELLO WORLD\n3c3\n\u003c HELLO\n---\n\u003e HeLLo\n0\n",
+  "code": 0
+ },
+ {
+  "script": "printf 'one  two three \\n four\\n' \u003e w2; diff words w2; diff -b words w2; echo $?; diff -w words w2; echo $?",
+  "stdout": "1,2c1,2\n\u003c one two  three\n\u003c \tfour\n---\n\u003e one  two three \n\u003e  four\n0\n0\n",
+  "code": 0
+ },
+ {
+  "script": "printf 'a b\\n' \u003e w1; printf 'ab\\n' \u003e w2; diff -b w1 w2; echo $?; diff -w w1 w2; echo $?",
+  "stdout": "1c1\n\u003c a b\n---\n\u003e ab\n1\n0\n",
+  "code": 0
+ },
+ {
+  "script": "printf 'x\\n' \u003e t1; printf 'x' \u003e t2; diff t1 t2; diff -b t1 t2; echo $?",
+  "stdout": "1c1\n\u003c x\n---\n\u003e x\n\\ No newline at end of file\n0\n",
+  "code": 0
+ },
+ {
+  "script": "printf 'a\\n\\nb\\n' \u003e b1; printf 'a\\nb\\n\\n' \u003e b2; diff b1 b2; diff -B b1 b2; echo $?",
+  "stdout": "2d1\n\u003c \n3a3\n\u003e \n0\n",
+  "code": 0
+ },
+ {
+  "script": "printf 'a\\n\\nb\\nc\\n' \u003e b1; printf 'a\\nb\\nC\\n' \u003e b2; diff -B b1 b2; echo $?",
+  "stdout": "4c3\n\u003c c\n---\n\u003e C\n1\n",
+  "code": 0
+ },
+ {
+  "script": "printf 'a\\0b\\n' \u003e x1; printf 'a\\0c\\n' \u003e x2; diff x1 x2; echo $?; diff -q x1 x2; echo $?; diff x1 x1; echo $?",
+  "stdout": "Binary files x1 and x2 differ\n1\nFiles x1 and x2 differ\n1\n0\n",
+  "code": 0
+ },
+ {
+  "script": "printf 'a\\0b\\n' \u003e x1; diff -a x1 fruits; echo $?",
+  "stdout": "1c1,4\n\u003c a\u0000b\n---\n\u003e banana\n\u003e apple\n\u003e cherry\n\u003e apple\n1\n",
+  "code": 0
+ },
+ {
+  "script": "printf 'a\\na\\na\\n' \u003e p; printf 'a\\na\\n' \u003e q; diff p q; diff q p",
+  "stdout": "3d2\n\u003c a\n2a3\n\u003e a\n",
+  "code": 1
+ },
+ {
+  "script": "printf 'x\\na\\nb\\na\\nb\\ny\\n' \u003e p; printf 'x\\na\\nb\\ny\\n' \u003e q; diff p q; diff -u p q | tail -n +3",
+  "stdout": "4,5d3\n\u003c a\n\u003c b\n@@ -1,6 +1,4 @@\n x\n a\n b\n-a\n-b\n y\n",
+  "code": 0
+ },
+ {
+  "script": "printf 'a\\nb\\nc\\nd\\n' \u003e p; printf 'c\\nd\\na\\nb\\n' \u003e q; diff p q",
+  "stdout": "1,2d0\n\u003c a\n\u003c b\n4a3,4\n\u003e a\n\u003e b\n",
+  "code": 1
+ },
+ {
+  "script": "printf '{\\n  f();\\n}\\n\\n{\\n  g();\\n}\\n' \u003e p; printf '{\\n  f();\\n}\\n\\n{\\n  h();\\n}\\n\\n{\\n  g();\\n}\\n' \u003e q; diff p q; diff -u p q | tail -n +3",
+  "stdout": "5a6,9\n\u003e   h();\n\u003e }\n\u003e \n\u003e {\n@@ -3,5 +3,9 @@\n }\n \n {\n+  h();\n+}\n+\n+{\n   g();\n }\n",
+  "code": 0
+ },
+ {
+  "script": "mkdir d1 d2 d1/s d2/s; printf 'x\\n' \u003e d1/x; printf 'y\\n' \u003e d2/x; printf 'o\\n' \u003e d1/o; printf 'p\\n' \u003e d2/p; printf '1\\n' \u003e d1/s/z; printf '2\\n' \u003e d2/s/z; diff d1 d2; echo $?",
+  "stdout": "Only in d1: o\nOnly in d2: p\nCommon subdirectories: d1/s and d2/s\ndiff d1/x d2/x\n1c1\n\u003c x\n---\n\u003e y\n1\n",
+  "code": 0
+ },
+ {
+  "script": "mkdir d1 d2 d1/s d2/s; printf 'x\\n' \u003e d1/x; printf 'y\\n' \u003e d2/x; printf 'o\\n' \u003e d1/o; printf 'p\\n' \u003e d2/p; printf '1\\n' \u003e d1/s/z; printf '2\\n' \u003e d2/s/z; diff -r d1 d2; echo $?",
+  "stdout": "Only in d1: o\nOnly in d2: p\ndiff -r d1/s/z d2/s/z\n1c1\n\u003c 1\n---\n\u003e 2\ndiff -r d1/x d2/x\n1c1\n\u003c x\n---\n\u003e y\n1\n",
+  "code": 0
+ },
+ {
+  "script": "mkdir d1 d2 d1/s d2/s; printf 'x\\n' \u003e d1/x; printf 'y\\n' \u003e d2/x; printf 'o\\n' \u003e d1/o; printf 'p\\n' \u003e d2/p; printf '1\\n' \u003e d1/s/z; printf '2\\n' \u003e d2/s/z; diff -rq d1/ d2; echo $?",
+  "stdout": "Only in d1/: o\nOnly in d2: p\nFiles d1/s/z and d2/s/z differ\nFiles d1/x and d2/x differ\n1\n",
+  "code": 0
+ },
+ {
+  "script": "mkdir d1 d2 d1/s d2/s; printf 'x\\n' \u003e d1/x; printf 'y\\n' \u003e d2/x; printf 'o\\n' \u003e d1/o; printf 'p\\n' \u003e d2/p; printf '1\\n' \u003e d1/s/z; printf '2\\n' \u003e d2/s/z; diff -rN d1 d2; echo $?",
+  "stdout": "diff -rN d1/o d2/o\n1d0\n\u003c o\ndiff -rN d1/p d2/p\n0a1\n\u003e p\ndiff -rN d1/s/z d2/s/z\n1c1\n\u003c 1\n---\n\u003e 2\ndiff -rN d1/x d2/x\n1c1\n\u003c x\n---\n\u003e y\n1\n",
+  "code": 0
+ },
+ {
+  "script": "mkdir d1 d2 d1/s d2/s; printf 'x\\n' \u003e d1/x; printf 'y\\n' \u003e d2/x; printf '1\\n' \u003e d1/s/z; printf '2\\n' \u003e d2/s/z; diff -ru d1 d2 | grep -v '^[-+][-+][-+] '; diff -r -U 0 d1 d2 | grep '^diff'",
+  "stdout": "diff -ru d1/s/z d2/s/z\n@@ -1 +1 @@\n-1\n+2\ndiff -ru d1/x d2/x\n@@ -1 +1 @@\n-x\n+y\ndiff -r -U 0 d1/s/z d2/s/z\ndiff -r -U 0 d1/x d2/x\n",
+  "code": 0
+ },
+ {
+  "script": "mkdir d1 d2 d1/n; printf 'k\\n' \u003e d1/k; mkdir d2/k; printf 'v\\n' \u003e d1/n/v; : \u003e d2/e; mkdir d1/e; diff -r d1 d2; echo $?; diff -rN d1 d2; echo $?",
+  "stdout": "File d1/e is a directory while file d2/e is a regular empty file\nFile d1/k is a regular file while file d2/k is a directory\nOnly in d1: n\n1\nFile d1/e is a directory while file d2/e is a regular empty file\nFile d1/k is a regular file while file d2/k is a directory\ndiff -rN d1/n/v d2/n/v\n1d0\n\u003c v\n1\n",
+  "code": 0
+ },
+ {
+  "script": "mkdir d1 d2; printf 'a\\0\\n' \u003e d1/b; printf 'b\\0\\n' \u003e d2/b; cp fruits d1/f; cp fruits d2/f; diff -r d1 d2; echo $?; diff -rs d1 d2; echo $?",
+  "stdout": "Binary files d1/b and d2/b differ\n1\nBinary files d1/b and d2/b differ\nFiles d1/f and d2/f are identical\n1\n",
+  "code": 0
+ },
+ {
+  "script": "diff -c -u fruits hello; echo $?",
+  "stdout": "2\n",
+  "code": 0
+ },
+ {
+  "script": "diff -U x fruits hello; echo $?",
+  "stdout": "2\n",
+  "code": 0
+ },
+ {
+  "script": "diff fruits; echo $?",
+  "stdout": "2\n",
+  "code": 0
+ },
+ {
+  "script": "diff --frobnicate fruits hello; echo $?",
+  "stdout": "2\n",
+  "code": 0
+ },
+ {
+  "script": "diff --brie fruits hello; echo $?",
+  "stdout": "Files fruits and hello differ\n1\n",
+  "code": 0
+ },
+ {
+  "script": "diff -k fruits hello; echo $?",
+  "stdout": "2\n",
+  "code": 0
+ },
+ {
+  "script": "awk '{ print $1 }' words",
+  "stdout": "one\nfour\n",
+  "code": 0
+ },
+ {
+  "script": "awk '{ print NF \": \" $0 }' words",
+  "stdout": "3: one two  three\n1: \tfour\n",
+  "code": 0
+ },
+ {
+  "script": "awk -F: '{ print $3, $1 }' colon",
+  "stdout": "c a\nf d\n",
+  "code": 0
+ },
+ {
+  "script": "awk -F: -v OFS=- '{ $1 = $1; print }' colon",
+  "stdout": "a-b-c\nd-e-f\n",
+  "code": 0
+ },
+ {
+  "script": "awk 'BEGIN { FS = \":\" } { print $2 }' colon",
+  "stdout": "b\ne\n",
+  "code": 0
+ },
+ {
+  "script": "awk -v x=5 'BEGIN { print x * 2 }'",
+  "stdout": "10\n",
+  "code": 0
+ },
+ {
+  "script": "awk 'BEGIN { print length(\"hello\"), length() }'",
+  "stdout": "5 0\n",
+  "code": 0
+ },
+ {
+  "script": "awk 'NR == 2' fruits",
+  "stdout": "apple\n",
+  "code": 0
+ },
+ {
+  "script": "awk 'NR == 2, NR == 3 { print NR \": \" $0 }' fruits",
+  "stdout": "2: apple\n3: cherry\n",
+  "code": 0
+ },
+ {
+  "script": "awk '/an/' fruits",
+  "stdout": "banana\n",
+  "code": 0
+ },
+ {
+  "script": "awk '!/an/' fruits",
+  "stdout": "apple\ncherry\napple\n",
+  "code": 0
+ },
+ {
+  "script": "awk '$0 ~ /^a/ { n++ } END { print n }' fruits",
+  "stdout": "2\n",
+  "code": 0
+ },
+ {
+  "script": "awk '$0 !~ \"a\" { print \"no a: \" $0 }' fruits hello",
+  "stdout": "no a: cherry\nno a: Hello World\nno a: hello world\nno a: HELLO\n",
+  "code": 0
+ },
+ {
+  "script": "awk '{ count[$0]++ } END { for (k in count) print k, count[k] }' fruits | sort",
+  "stdout": "apple 2\nbanana 1\ncherry 1\n",
+  "code": 0
+ },
+ {
+  "script": "awk '{ a[NR] = $0 } END { for (i = NR; i \u003e= 1; i--) print a[i] }' fruits",
+  "stdout": "apple\ncherry\napple\nbanana\n",
+  "code": 0
+ },
+ {
+  "script": "awk 'BEGIN { a[\"x\"] = 1; a[\"y\"] = 2; delete a[\"x\"]; print (\"x\" in a), (\"y\" in a), length(a) }'",
+  "stdout": "0 1 1\n",
+  "code": 0
+ },
+ {
+  "script": "awk 'BEGIN { a[1]; a[2]; delete a; print length(a) }'",
+  "stdout": "0\n",
+  "code": 0
+ },
+ {
+  "script": "awk 'BEGIN { a[1, 2] = 3; for (k in a) { split(k, p, SUBSEP); print p[1], p[2], a[k] } ; if ((1, 2) in a) print \"yes\" }'",
+  "stdout": "1 2 3\nyes\n",
+  "code": 0
+ },
+ {
+  "script": "awk 'BEGIN { n = split(\"a:b:c\", parts, \":\"); print n, parts[1], parts[3] }'",
+  "stdout": "3 a c\n",
+  "code": 0
+ },
+ {
+  "script": "awk 'BEGIN { n = split(\"  one  two three \", p); print n, p[1] \"|\" p[3] }'",
+  "stdout": "3 one|three\n",
+  "code": 0
+ },
+ {
+  "script": "awk 'BEGIN { n = split(\"a1b22c\", p, /[0-9]+/); print n, p[2], p[3] }'",
+  "stdout": "3 b c\n",
+  "code": 0
+ },
+ {
+  "script": "awk 'BEGIN { s = \"hello world\"; sub(/o/, \"0\", s); print s; gsub(/o/, \"[\u0026]\", s); print s }'",
+  "stdout": "hell0 world\nhell0 w[o]rld\n",
+  "code": 0
+ },
+ {
+  "script": "awk 'BEGIN { s = \"aaa\"; n = gsub(/a/, \"\\\\\u0026\", s); print n, s }'",
+  "stdout": "3 \u0026\u0026\u0026\n",
+  "code": 0
+ },
+ {
+  "script": "awk 'BEGIN { s = \"abc\"; gsub(/x*/, \"-\", s); print s }'",
+  "stdout": "-a-b-c-\n",
+  "code": 0
+ },
+ {
+  "script": "awk '{ gsub(/a/, \"A\"); print }' fruits",
+  "stdout": "bAnAnA\nApple\ncherry\nApple\n",
+  "code": 0
+ },
+ {
+  "script": "awk '{ n = sub(/an/, \"AN\", $1); print n, $0 }' fruits",
+  "stdout": "1 bANana\n0 apple\n0 cherry\n0 apple\n",
+  "code": 0
+ },
+ {
+  "script": "awk 'BEGIN { print match(\"foobar\", /o+b/), RSTART, RLENGTH; print match(\"xyz\", /a/), RSTART, RLENGTH }'",
+  "stdout": "2 2 3\n0 0 -1\n",
+  "code": 0
+ },
+ {
+  "script": "awk 'BEGIN { print substr(\"hello\", 2, 3), substr(\"hello\", 0, 2), substr(\"hello\", 4), substr(\"hello\", -1, 3) \"|\" substr(\"hello\", 9) \"|\" }'",
+  "stdout": "ell he lo hel||\n",
+  "code": 0
+ },
+ {
+  "script": "awk 'BEGIN { print index(\"banana\", \"an\"), index(\"banana\", \"x\") }'",
+  "stdout": "2 0\n",
+  "code": 0
+ },
+ {
+  "script": "awk 'BEGIN { print toupper(\"abc Def\"), tolower(\"ABC dEf\") }'",
+  "stdout": "ABC DEF abc def\n",
+  "code": 0
+ },
+ {
+  "script": "awk 'BEGIN { print int(3.9), int(-3.9), int(\"12abc\"), 7 % 3, -7 % 3, 2 ^ 10, 2 ** 3 ** 2 }'",
+  "stdout": "3 -3 12 1 -1 1024 512\n",
+  "code": 0
+ },
+ {
+  "script": "awk 'BEGIN { print 1 / 3; OFMT = \"%.2f\"; print 1 / 3, 10, 2.5 \"\" }'",
+  "stdout": "0.333333\n0.33 10 2.5\n",
+  "code": 0
+ },
+ {
+  "script": "awk 'BEGIN { CONVFMT = \"%.3f\"; x = 3.14159; y = x \"\"; print y; a[x] = 1; for (k in a) print k }'",
+  "stdout": "3.142\n3.142\n",
+  "code": 0
+ },
+ {
+  "script": "awk 'BEGIN { print 1e6, 1e16, 123456789012, 0.1 + 0.2, 1e300 * 10, -0 }'",
+  "stdout": "1000000 10000000000000000 123456789012 0.3 10000000000000000525047602552044202487044685811081591549158541155118024579889081957863713750804478640437044438328838781769425232353604305756447921847867069828483872009265758037378302337947880900593689532349707999450811190389676408800746527427801424945792587888200568428381156694721963868654594005401600 0\n",
+  "code": 0
+ },
+ {
+  "script": "awk 'BEGIN { printf \"%d|%5d|%-5d|%05d|%+d|%x|%X|%o|%c|%c\\n\", 42.9, 42, 42, 42, 42, 255, 255, 8, 65, \"hello\" }'",
+  "stdout": "42|   42|42   |00042|+42|ff|FF|10|A|h\n",
+  "code": 0
+ },
+ {
+  "script": "awk 'BEGIN { printf \"%s|%10s|%-10s|%.2s|%5.1f|%e|%g|%G|%%\\n\", \"abc\", \"abc\", \"abc\", \"abc\", 3.14159, 1234.5, 0.0001, 1e-10 }'",
+  "stdout": "abc|       abc|abc       |ab|  3.1|1.234500e+03|0.0001|1E-10|%\n",
+  "code": 0
+ },
+ {
+  "script": "awk 'BEGIN { printf \"%*d|%-*d|%.*f\\n\", 5, 42, 4, 7, 2, 3.14159 }'",
+  "stdout": "   42|7   |3.14\n",
+  "code": 0
+ },
+ {
+  "script": "awk 'BEGIN { x = sprintf(\"%03d-%s\", 7, \"x\"); print x, length(x) }'",
+  "stdout": "007-x 5\n",
+  "code": 0
+ },
+ {
+  "script": "awk 'BEGIN { printf \"%i %5.3d %#o %#x %.0e %#.3g\\n\", 3.7, 5, 8, 255, 15000, 1 }'",
+  "stdout": "3   005 010 0xff 2e+04 1.00\n",
+  "code": 0
+ },
+ {
+  "script": "awk '{ s += $1 } END { print s, s / NR }' nums",
+  "stdout": "25 6.25\n",
+  "code": 0
+ },
+ {
+  "script": "awk '$1 \u003e 5' nums",
+  "stdout": "10\n10\n",
+  "code": 0
+ },
+ {
+  "script": "awk '$1 \u003e \"5\"' nums",
+  "stdout": "",
+  "code": 0
+ },
+ {
+  "script": "awk 'BEGIN { x = \"10\"; y = 9; print (x \u003c y), (\"10\" \u003c \"9\"), (x + 0 \u003c y) }'",
+  "stdout": "1 1 0\n",
+  "code": 0
+ },
+ {
+  "script": "echo \"10 9\" | awk '{ print ($1 \u003c $2), ($1 \u003c \"9\"), ($1 == 10.0) }'",
+  "stdout": "0 1 1\n",
+  "code": 0
+ },
+ {
+  "script": "echo \"0x1A 1e3 .5 +2 abc\" | awk '{ print $1 + 0, $2 + 0, $3 + 0, $4 + 0, $5 + 0 }'",
+  "stdout": "0 1000 0.5 2 0\n",
+  "code": 0
+ },
+ {
+  "script": "echo \" 3 \" | awk '{ print ($0 == 3), ($0 \u003c 10) }'",
+  "stdout": "1 1\n",
+  "code": 0
+ },
+ {
+  "script": "awk 'BEGIN { if (x == 0 \u0026\u0026 x == \"\") print \"uninit\"; print length(x), x + 0, \"[\" x \"]\" }'",
+  "stdout": "uninit\n0 0 []\n",
+  "code": 0
+ },
+ {
+  "script": "awk '{ print FILENAME, NR, FNR }' fruits nums",
+  "stdout": "fruits 1 1\nfruits 2 2\nfruits 3 3\nfruits 4 4\nnums 5 1\nnums 6 2\nnums 7 3\nnums 8 4\n",
+  "code": 0
+ },
+ {
+  "script": "awk 'FNR == 1 { print \"--\", FILENAME } END { print NR }' fruits colon nums",
+  "stdout": "-- fruits\n-- colon\n-- nums\n10\n",
+  "code": 0
+ },
+ {
+  "script": "awk '{ print v, $0 }' v=1 colon v=2 colon",
+  "stdout": "1 a:b:c\n1 d:e:f\n2 a:b:c\n2 d:e:f\n",
+  "code": 0
+ },
+ {
+  "script": "echo hi | awk '{ print FILENAME \"|\" $0 }'",
+  "stdout": "-|hi\n",
+  "code": 0
+ },
+ {
+  "script": "echo hi | awk '{ print FILENAME \"|\" $0 }' - fruits",
+  "stdout": "-|hi\nfruits|banana\nfruits|apple\nfruits|cherry\nfruits|apple\n",
+  "code": 0
+ },
+ {
+  "script": "echo \"a b c\" | awk '{ $5 = \"e\"; print; print NF; NF = 2; print; $0 = \"p q r\"; print $2, NF }' OFS=-",
+  "stdout": "a-b-c--e\n5\na-b\nq-3\n",
+  "code": 0
+ },
+ {
+  "script": "echo \"a b c d\" | awk '{ $2 = \"\"; print; print NF }'",
+  "stdout": "a  c d\n4\n",
+  "code": 0
+ },
+ {
+  "script": "echo \"a   b\" | awk '{ $1 = $1 } 1'",
+  "stdout": "a b\n",
+  "code": 0
+ },
+ {
+  "script": "echo \"a b c\" | awk '{ NF++; $NF = \"z\"; print }'",
+  "stdout": "a b c z\n",
+  "code": 0
+ },
+ {
+  "script": "echo \"a b c\" | awk '{ print $NF, $(NF-1), $(1+1) }'",
+  "stdout": "c b b\n",
+  "code": 0
+ },
+ {
+  "script": "awk 'BEGIN { while ((getline line \u003c \"fruits\") \u003e 0) n++; print n, line; close(\"fruits\"); getline line \u003c \"fruits\"; print line }'",
+  "stdout": "4 apple\nbanana\n",
+  "code": 0
+ },
+ {
+  "script": "awk 'NR == 1 { getline; print \"after:\", $0, NR } NR == 3 { getline x; print \"x:\", x, NR, $0 }' fruits",
+  "stdout": "after: apple 2\nx: apple 4 cherry\n",
+  "code": 0
+ },
+ {
+  "script": "awk 'BEGIN { print (getline line \u003c \"nonexistent\") }'",
+  "stdout": "-1\n",
+  "code": 0
+ },
+ {
+  "script": "awk 'BEGIN { getline; print \"first:\", $0 } { print \"rest:\", $0 }' fruits",
+  "stdout": "first: banana\nrest: apple\nrest: cherry\nrest: apple\n",
+  "code": 0
+ },
+ {
+  "script": "awk 'function fact(n) { return n \u003c= 1 ? 1 : n * fact(n - 1) } BEGIN { print fact(10), fact(20) }'",
+  "stdout": "3628800 2432902008176640000\n",
+  "code": 0
+ },
+ {
+  "script": "awk 'function fib(n) { if (n \u003c 2) return n; return fib(n-1) + fib(n-2) } BEGIN { print fib(20) }'",
+  "stdout": "6765\n",
+  "code": 0
+ },
+ {
+  "script": "awk 'function fill(arr, n,   i) { for (i = 1; i \u003c= n; i++) arr[i] = i * i } BEGIN { fill(sq, 5); print sq[3], length(sq), i \"\" }'",
+  "stdout": "9 5 \n",
+  "code": 0
+ },
+ {
+  "script": "awk 'function f(a) { a = 5; return a } BEGIN { x = 1; print f(x), x }'",
+  "stdout": "5 1\n",
+  "code": 0
+ },
+ {
+  "script": "awk 'function g(a) { a[\"k\"] = \"v\" } BEGIN { g(arr); print arr[\"k\"] }'",
+  "stdout": "v\n",
+  "code": 0
+ },
+ {
+  "script": "awk 'function noret() { } BEGIN { x = noret(); print \"[\" x \"]\" }'",
+  "stdout": "[]\n",
+  "code": 0
+ },
+ {
+  "script": "awk 'BEGIN { print \"a\" \u003e \"out.txt\"; print \"b\" \u003e \"out.txt\"; close(\"out.txt\"); print \"c\" \u003e\u003e \"out.txt\" }'; cat out.txt",
+  "stdout": "a\nb\nc\n",
+  "code": 0
+ },
+ {
+  "script": "awk '{ print \u003e ($1 \".txt\") }' colon; cat a:b:c.txt d:e:f.txt",
+  "stdout": "a:b:c\nd:e:f\n",
+  "code": 0
+ },
+ {
+  "script": "awk 'BEGIN { printf \"x=%d\\n\", 3 \u003e \"p.txt\" }'; cat p.txt",
+  "stdout": "x=3\n",
+  "code": 0
+ },
+ {
+  "script": "awk 'BEGIN { exit 3 } END { print \"end runs\" }'; echo $?",
+  "stdout": "end runs\n3\n",
+  "code": 0
+ },
+ {
+  "script": "awk '{ exit NR + 4 } END { exit }' fruits; echo $?",
+  "stdout": "5\n",
+  "code": 0
+ },
+ {
+  "script": "awk 'END { print NR; exit 1; print \"no\" }' fruits; echo $?",
+  "stdout": "4\n1\n",
+  "code": 0
+ },
+ {
+  "script": "awk 'BEGIN { exit -1 }'; echo $?",
+  "stdout": "255\n",
+  "code": 0
+ },
+ {
+  "script": "awk 'BEGIN { print \"x\" '; echo $?",
+  "stdout": "1\n",
+  "code": 0
+ },
+ {
+  "script": "awk 'BEGIN { print 1 +* 2 }'; echo $?",
+  "stdout": "1\n",
+  "code": 0
+ },
+ {
+  "script": "awk '{ print $1 '; echo $?",
+  "stdout": "1\n",
+  "code": 0
+ },
+ {
+  "script": "awk 'BEGIN { f( }'; echo $?",
+  "stdout": "1\n",
+  "code": 0
+ },
+ {
+  "script": "awk -f nosuchprog; echo $?",
+  "stdout": "2\n",
+  "code": 0
+ },
+ {
+  "script": "awk '{ print }' nosuchfile; echo $?",
+  "stdout": "2\n",
+  "code": 0
+ },
+ {
+  "script": "printf 'a b\\n\\n\\nc d\\ne f\\n\\n' | awk 'BEGIN { RS = \"\" } { print NR \": \" $0 \" NF=\" NF; print $3 }'",
+  "stdout": "1: a b NF=2\n\n2: c d\ne f NF=4\ne\n",
+  "code": 0
+ },
+ {
+  "script": "printf 'a:b\\nc:d\\n\\n' | awk 'BEGIN { RS = \"\"; FS = \":\" } { for (i = 1; i \u003c= NF; i++) printf \"[%s]\", $i; print \"\" }'",
+  "stdout": "[a][b][c][d]\n",
+  "code": 0
+ },
+ {
+  "script": "printf 'a,b;c,d;' | awk 'BEGIN { RS = \";\"; FS = \",\" } { print NR, $2 }'",
+  "stdout": "1 b\n2 d\n",
+  "code": 0
+ },
+ {
+  "script": "printf '1\\n2\\n' | awk 'END { print $0, NF, NR }'",
+  "stdout": "2 1 2\n",
+  "code": 0
+ },
+ {
+  "script": "printf 'a|b.c\\n' | awk -F'|' '{ print $2 }'",
+  "stdout": "b.c\n",
+  "code": 0
+ },
+ {
+  "script": "printf 'a|b.c\\n' | awk -F. '{ print $2 }'",
+  "stdout": "c\n",
+  "code": 0
+ },
+ {
+  "script": "printf 'a1b22c\\n' | awk -F'[0-9]+' '{ print $1, $2, $3, NF }'",
+  "stdout": "a b c 3\n",
+  "code": 0
+ },
+ {
+  "script": "printf 'a\\tb c\\td\\n' | awk -F'\\t' '{ print $2 }'",
+  "stdout": "b c\n",
+  "code": 0
+ },
+ {
+  "script": "printf 'a\\tb c\\td\\n' | awk -Ft '{ print $3 }'",
+  "stdout": "\n",
+  "code": 0
+ },
+ {
+  "script": "printf 'x;y\\n' | awk '{ FS = \";\"; print $1 } END { }'",
+  "stdout": "x;y\n",
+  "code": 0
+ },
+ {
+  "script": "printf 'x;y\\nz;w\\n' | awk '{ FS = \";\"; print $1 }'",
+  "stdout": "x;y\nz\n",
+  "code": 0
+ },
+ {
+  "script": "awk 'BEGIN { x = 5; x += 2; x -= 1; x *= 3; x /= 2; x %= 5; x ^= 2; print x; y++; ++y; print y--, y, --y }'",
+  "stdout": "16\n2 1 0\n",
+  "code": 0
+ },
+ {
+  "script": "awk 'BEGIN { a = 1; b = a++ + ++a; print a, b }'",
+  "stdout": "3 4\n",
+  "code": 0
+ },
+ {
+  "script": "awk 'BEGIN { print 1 == 1 ? \"yes\" : \"no\", (2 \u003e 3) ? \"a\" : \"b\" }'",
+  "stdout": "yes b\n",
+  "code": 0
+ },
+ {
+  "script": "awk 'BEGIN { print 1 \" \" 2, 1 \" \" -1, 2 - 1 }'",
+  "stdout": "1 2 1-1 1\n",
+  "code": 0
+ },
+ {
+  "script": "awk 'BEGIN { print !0, !1, !\"\", !\"a\", - \"3\", -\"-3\" }'",
+  "stdout": "1 0 1 0 -3 3\n",
+  "code": 0
+ },
+ {
+  "script": "awk 'BEGIN { print 10 % 3 * 2, 2 * 3 ^ 2, -2 ^ 2, (1 \u003c 2) + 1 }'",
+  "stdout": "2 18 -4 2\n",
+  "code": 0
+ },
+ {
+  "script": "awk 'BEGIN { i = 0; while (i \u003c 3) { i++; if (i == 2) continue; print \"w\" i }; do { print \"d\" i; i-- } while (i \u003e 1) }'",
+  "stdout": "w1\nw3\nd3\nd2\n",
+  "code": 0
+ },
+ {
+  "script": "awk 'BEGIN { for (i = 0; ; i++) { if (i \u003e 3) break; s = s i }; print s }'",
+  "stdout": "0123\n",
+  "code": 0
+ },
+ {
+  "script": "awk 'BEGIN { for (;;) { n++; if (n == 5) break }; print n }'",
+  "stdout": "5\n",
+  "code": 0
+ },
+ {
+  "script": "awk 'BEGIN { x[\"a\"]; if (\"a\" in x) print \"in\"; if (!(\"b\" in x)) print \"not in\"; print length(x) }'",
+  "stdout": "in\nnot in\n1\n",
+  "code": 0
+ },
+ {
+  "script": "awk 'BEGIN { a[\"x\"] = 1; for (k in a) delete a[k]; print length(a) }'",
+  "stdout": "0\n",
+  "code": 0
+ },
+ {
+  "script": "awk 'BEGIN { split(\"c b a\", arr); for (k in arr) n++; print n }'",
+  "stdout": "3\n",
+  "code": 0
+ },
+ {
+  "script": "awk 'BEGIN { print length(12345), length(1/3) }'",
+  "stdout": "5 8\n",
+  "code": 0
+ },
+ {
+  "script": "awk 'BEGIN { print substr(\"hello\", 1.5, 2.3), substr(\"hello\", 2, 0.6) \"|\" substr(\"hello\", 2, 1.5) }'",
+  "stdout": "he |e\n",
+  "code": 0
+ },
+ {
+  "script": "awk 'BEGIN { printf \"%s %s %s\\n\", \"a\", \"b\" }'; echo $?",
+  "stdout": "2\n",
+  "code": 0
+ },
+ {
+  "script": "awk 'BEGIN { s = sprintf(\"%c\", 256); print length(s) }'",
+  "stdout": "1\n",
+  "code": 0
+ },
+ {
+  "script": "awk 'BEGIN { print -3 % 2, 3 % -2, 5.5 % 2 }'",
+  "stdout": "-1 1 1.5\n",
+  "code": 0
+ },
+ {
+  "script": "awk 'BEGIN { print 1e30, 2^53, 2^53 + 1, 100 / 3 * 3 }'",
+  "stdout": "1000000000000000019884624838656 9007199254740992 9007199254740992 100\n",
+  "code": 0
+ },
+ {
+  "script": "awk 'BEGIN { print 3 \" \" 4 == 3 \" \" 4 }'",
+  "stdout": "1\n",
+  "code": 0
+ },
+ {
+  "script": "awk 'BEGIN { $0 = \"a b c\"; print NF, $2; $3 = \"\"; print NF \"[\" $0 \"]\" }'",
+  "stdout": "3 b\n3[a b ]\n",
+  "code": 0
+ },
+ {
+  "script": "awk 'BEGIN { printf \"%s\\n\", ENVIRON[\"HOME\"] != \"\" }'",
+  "stdout": "1\n",
+  "code": 0
+ },
+ {
+  "script": "awk 'BEGIN { print ARGC, ARGV[0], ARGV[1], ARGV[2] }' x y",
+  "stdout": "3 awk x y\n",
+  "code": 0
+ },
+ {
+  "script": "awk 'BEGIN { ARGV[1] = \"nums\"; ARGC = 2 } { print }' fruits",
+  "stdout": "3\n10\n2\n10\n",
+  "code": 0
+ },
+ {
+  "script": "awk 'BEGIN { ARGV[1] = \"\" } { print }' fruits colon",
+  "stdout": "a:b:c\nd:e:f\n",
+  "code": 0
+ },
+ {
+  "script": "awk 'BEGIN { print length }' ",
+  "stdout": "0\n",
+  "code": 0
+ },
+ {
+  "script": "awk 'length \u003e 5' fruits",
+  "stdout": "banana\ncherry\n",
+  "code": 0
+ },
+ {
+  "script": "awk 'length($0) \u003e 5 { print length }' fruits",
+  "stdout": "6\n6\n",
+  "code": 0
+ },
+ {
+  "script": "awk '/apple/, /cherry/ { print NR }' fruits",
+  "stdout": "2\n3\n4\n",
+  "code": 0
+ },
+ {
+  "script": "awk '/apple/, /apple/ { print NR }' fruits",
+  "stdout": "2\n4\n",
+  "code": 0
+ },
+ {
+  "script": "awk 'NR==1 { next } { print }' fruits",
+  "stdout": "apple\ncherry\napple\n",
+  "code": 0
+ },
+ {
+  "script": "awk 'FNR == 2 { nextfile } { print FILENAME, $0 }' fruits colon",
+  "stdout": "fruits banana\ncolon a:b:c\n",
+  "code": 0
+ },
+ {
+  "script": "awk '{ print; print \"!\" \u003e \"/dev/stderr\" }' colon",
+  "stdout": "a:b:c\nd:e:f\n",
+  "code": 0
+ },
+ {
+  "script": "awk '{ printf \"%s%s\", sep, $0; sep = \",\" } END { print \"\" }' fruits",
+  "stdout": "banana,apple,cherry,apple\n",
+  "code": 0
+ },
+ {
+  "script": "awk 'BEGIN { OFS = \"-\"; ORS = \"|\\n\" } { print $1, NR }' colon",
+  "stdout": "a:b:c-1|\nd:e:f-2|\n",
+  "code": 0
+ },
+ {
+  "script": "awk -v 'msg=a\\tb' 'BEGIN { print msg }'",
+  "stdout": "a\tb\n",
+  "code": 0
+ },
+ {
+  "script": "awk -v n=010 'BEGIN { print n + 0, n }'",
+  "stdout": "10 010\n",
+  "code": 0
+ },
+ {
+  "script": "awk 'BEGIN { print 011, 0x11, 1.5e1 }'",
+  "stdout": "9 17 15\n",
+  "code": 0
+ },
+ {
+  "script": "awk 'BEGIN { print \"a\\tb\\\\c\\\"d\\/e\\101\" }'",
+  "stdout": "a\tb\\c\"d/eA\n",
+  "code": 0
+ },
+ {
+  "script": "awk 'BEGIN { s = \"a.b.c\"; n = gsub(\".\", \"-\", s); print n, s; t = \"a.b.c\"; gsub(/\\./, \"-\", t); print t; u = \"a.b\"; gsub(\"\\\\.\", \"-\", u); print u }'",
+  "stdout": "5 -----\na-b-c\na-b\n",
+  "code": 0
+ },
+ {
+  "script": "awk 'BEGIN { s = \"foo\"; gsub(/o/, \"\\\\\\\\\u0026\", s); print s }'",
+  "stdout": "f\\o\\o\n",
+  "code": 0
+ },
+ {
+  "script": "awk 'BEGIN { s = \"hello\"; gsub(/l/, \"\", s); print s; t = \"abc\"; gsub(\"\", \"-\", t); print t }'",
+  "stdout": "heo\n-a-b-c-\n",
+  "code": 0
+ },
+ {
+  "script": "awk 'BEGIN { s = \"aaa\"; print gsub(/^a/, \"b\", s), s }'",
+  "stdout": "1 baa\n",
+  "code": 0
+ },
+ {
+  "script": "awk 'BEGIN { print match(\"aaa\", /a*/), RLENGTH; print match(\"xabcabc\", /(abc)+/), RLENGTH; print match(\"ab\", /b|ab/), RLENGTH }'",
+  "stdout": "1 3\n2 6\n1 2\n",
+  "code": 0
+ },
+ {
+  "script": "awk 'BEGIN { re = \"^[a-c]+$\"; print (\"abc\" ~ re), (\"abd\" ~ re), (\"ABC\" ~ /^[[:upper:]]+$/) }'",
+  "stdout": "1 0 1\n",
+  "code": 0
+ },
+ {
+  "script": "awk 'BEGIN { print (\"a.c\" ~ /a\\.c/), (\"abc\" ~ /a\\.c/), (\"a/c\" ~ /a\\/c/), (\"x{2}\" ~ /x{2}/), (\"xx\" ~ /^x{2}$/) }'",
+  "stdout": "1 0 1 0 1\n",
+  "code": 0
+ },
+ {
+  "script": "printf '# comment\\nBEGIN {\\n  x = 1 + \\\\\\n      2   # continued\\n  if (x == 3)\\n    print \"three\"\\n  else\\n    print \"other\"\\n}\\n' \u003e p.awk; awk -f p.awk",
+  "stdout": "three\n",
+  "code": 0
+ },
+ {
+  "script": "awk 'BEGIN { if (1) { print \"a\" } else if (0) { print \"b\" } else print \"c\"; if (0) print \"x\"; else if (1) print \"y\"; else print \"z\" }'",
+  "stdout": "a\ny\n",
+  "code": 0
+ },
+ {
+  "script": "awk 'BEGIN { x = 1; { x = 2; { print x } } }'",
+  "stdout": "2\n",
+  "code": 0
+ },
+ {
+  "script": "awk 'BEGIN{n=split(\"3 1 2\",a);for(i=1;i\u003c=n;i++)for(j=i+1;j\u003c=n;j++)if(a[j]\u003ca[i]){t=a[i];a[i]=a[j];a[j]=t};for(i=1;i\u003c=n;i++)printf \"%s \",a[i];print \"\"}'",
+  "stdout": "1 2 3 \n",
+  "code": 0
+ },
+ {
+  "script": "awk 'BEGIN { srand(1); x = rand(); srand(1); y = rand(); print (x == y), (x \u003e= 0 \u0026\u0026 x \u003c 1), srand(5) }'",
+  "stdout": "1 1 1\n",
+  "code": 0
+ },
+ {
+  "script": "awk 'BEGIN { printf \"%.4f %.4f %.4f %.4f %.4f\\n\", sin(0), cos(0), atan2(0, -1), exp(1), log(10); print sqrt(16) }'",
+  "stdout": "0.0000 1.0000 3.1416 2.7183 2.3026\n4\n",
+  "code": 0
+ },
+ {
+  "script": "awk 'BEGIN { print substr(\"abc\", 2) substr(\"abc\", 1, 1) }'",
+  "stdout": "bca\n",
+  "code": 0
+ },
+ {
+  "script": "awk '{ $3 = toupper($3) } 1' colon",
+  "stdout": "a:b:c  \nd:e:f  \n",
+  "code": 0
+ },
+ {
+  "script": "awk 'BEGIN { getline \u003c \"colon\"; print $2; print NF, NR }' ",
+  "stdout": "\n1 0\n",
+  "code": 0
+ },
+ {
+  "script": "awk '{ while ((getline line \u003c FILENAME) \u003e 0) n++ } END { print n }' fruits",
+  "stdout": "4\n",
+  "code": 0
+ },
+ {
+  "script": "awk 'BEGIN { print length(ARGV) }' a b c",
+  "stdout": "4\n",
+  "code": 0
+ },
+ {
+  "script": "awk 'BEGIN { print 1,2 \u003e \"/dev/stdout\" }'",
+  "stdout": "1 2\n",
+  "code": 0
+ },
+ {
+  "script": "awk 'BEGIN { print \"z\"; fflush(); print \"y\"; print close(\"nothing\") }'",
+  "stdout": "z\ny\n-1\n",
+  "code": 0
+ },
+ {
+  "script": "awk 'BEGIN { x = \"A\"; x = x x; x = x x; print x, length(x) }'",
+  "stdout": "AAAA 4\n",
+  "code": 0
+ },
+ {
+  "script": "awk 'BEGIN{a=\"x\";b=a;b=b\"y\";print a,b}'",
+  "stdout": "x xy\n",
+  "code": 0
+ },
+ {
+  "script": "awk 'BEGIN { print substr(\"hello\", 2) \u003e \"s.txt\"; close(\"s.txt\"); while ((getline l \u003c \"s.txt\") \u003e 0) print \"got\", l }'",
+  "stdout": "got ello\n",
+  "code": 0
+ },
+ {
+  "script": "awk 'BEGIN { printf(\"%s-%s\\n\", \"a\", \"b\"); print(\"p\", \"q\") }'",
+  "stdout": "a-b\np q\n",
+  "code": 0
+ },
+ {
+  "script": "awk 'BEGIN { print (1, 2) \u003e \"g.txt\" }'; cat g.txt",
+  "stdout": "1 2\n",
+  "code": 0
+ },
+ {
+  "script": "awk 'BEGIN { x = 3; print x \" is \" (x % 2 ? \"odd\" : \"even\") }'",
+  "stdout": "3 is odd\n",
+  "code": 0
+ },
+ {
+  "script": "awk 'BEGIN { print 2 \u003c 10, \"2\" \u003c \"10\", 2 \u003c \"10\" }'",
+  "stdout": "1 0 0\n",
+  "code": 0
+ },
+ {
+  "script": "awk '{ print ($1 \u003c 3) }' nums",
+  "stdout": "0\n0\n1\n0\n",
+  "code": 0
+ },
+ {
+  "script": "awk 'BEGIN { print 1==1, 1==\"1\", \"a\"\u003c\"b\", \"abc\" \u003e= \"abd\" }'",
+  "stdout": "1 1 1 0\n",
+  "code": 0
+ },
+ {
+  "script": "awk 'BEGIN { n = split(\"\", arr); print n, length(arr) }'",
+  "stdout": "0 0\n",
+  "code": 0
+ },
+ {
+  "script": "awk 'BEGIN { s = \"x\"; s = s s s; print s }' ",
+  "stdout": "xxx\n",
+  "code": 0
+ },
+ {
+  "script": "awk 'func f(x) { return x * 2 } BEGIN { print f(4) }'",
+  "stdout": "8\n",
+  "code": 0
+ },
+ {
+  "script": "awk 'BEGIN { a[\"1\"] = \"one\"; print a[1], a[1.0], a[\"01\"] \"|\" }'",
+  "stdout": "one one |\n",
+  "code": 0
+ },
+ {
+  "script": "awk 'BEGIN { x[1] = 1; print x }'; echo $?",
+  "stdout": "2\n",
+  "code": 0
+ },
+ {
+  "script": "awk 'BEGIN { x = 1; x[1] = 1 }'; echo $?",
+  "stdout": "2\n",
+  "code": 0
+ },
+ {
+  "script": "awk 'function f(a) { a[1] = 1 } BEGIN { f(1) }'; echo $?",
+  "stdout": "2\n",
+  "code": 0
+ },
+ {
+  "script": "awk 'BEGIN { f(1) }'; echo $?",
+  "stdout": "2\n",
+  "code": 0
+ },
+ {
+  "script": "awk 'function f(a, b) { return a } BEGIN { print f(1, 2, 3) }'; echo $?",
+  "stdout": "1\n0\n",
+  "code": 0
+ },
+ {
+  "script": "awk 'BEGIN { print 1/0 }'; echo $?",
+  "stdout": "2\n",
+  "code": 0
+ },
+ {
+  "script": "awk 'BEGIN { next }'; echo $?",
+  "stdout": "1\n",
+  "code": 0
+ },
+ {
+  "script": "awk 'BEGIN { break }'; echo $?",
+  "stdout": "1\n",
+  "code": 0
+ },
+ {
+  "script": "awk 'BEGIN { return }'; echo $?",
+  "stdout": "1\n",
+  "code": 0
+ },
+ {
+  "script": "awk 'BEGIN { print \u003e \"/nonexistent/dir/x\" }'; echo $?",
+  "stdout": "2\n",
+  "code": 0
+ },
+ {
+  "script": "awk 'BEGIN { print substr(\"x\", 1) } junk junk'; echo $?",
+  "stdout": "x\n0\n",
+  "code": 0
+ },
+ {
+  "script": "awk 'BEGIN { printf \"%d %d %d\\n\", \"3x\", \"-2.9\", \"1e2\" }'",
+  "stdout": "3 -2 100\n",
+  "code": 0
+ },
+ {
+  "script": "printf 'function max(a, b) {\\n  return a \u003e b ? a : b\\n}\\n{ m = max(m, $1 + 0) }\\nEND { print m }\\n' \u003e m.awk; awk -f m.awk nums",
+  "stdout": "10\n",
+  "code": 0
+ },
+ {
+  "script": "awk 'BEGIN { RS = \":\" } { printf \"\u003c%s\u003e\", $0 } END { print \"\" }' colon",
+  "stdout": "\u003ca\u003e\u003cb\u003e\u003cc\nd\u003e\u003ce\u003e\u003cf\n\u003e\n",
+  "code": 0
+ },
+ {
+  "script": "awk 'END { print NR }' empty",
+  "stdout": "0\n",
+  "code": 0
+ },
+ {
+  "script": "awk '{ print NR }' nonl",
+  "stdout": "1\n",
+  "code": 0
+ },
+ {
+  "script": "awk 1 nonl",
+  "stdout": "no newline\n",
+  "code": 0
+ },
+ {
+  "script": "awk '{ $0 = $0 \"!\"; print $1 }' words",
+  "stdout": "one\nfour!\n",
+  "code": 0
+ },
+ {
+  "script": "awk -v OFS=: 'BEGIN { $3 = \"c\"; print; print NF }'",
+  "stdout": "::c\n3\n",
+  "code": 0
+ },
+ {
+  "script": "awk 'BEGIN { $0 = \"a b\"; $1 = \"\"; print length($0), NF }'",
+  "stdout": "2 2\n",
+  "code": 0
+ },
+ {
+  "script": "echo \"a:b:c\" | awk -F: -v OFS=: '{ NF = 2 } 1'",
+  "stdout": "a:b\n",
+  "code": 0
+ },
+ {
+  "script": "awk '{ for (i = NF; i \u003e 0; i--) printf \"%s%s\", $i, (i \u003e 1 ? \" \" : \"\\n\") }' words",
+  "stdout": "three two one\nfour\n",
+  "code": 0
+ },
+ {
+  "script": "awk 'BEGIN { print length(\"héllo\") }'",
+  "stdout": "6\n",
+  "code": 0
+ },
+ {
+  "script": "awk 'BEGIN { print toupper(\"héllo\") }'",
+  "stdout": "HéLLO\n",
+  "code": 0
+ },
+ {
+  "script": "awk 'BEGIN { a[01] = \"x\"; a[\"01\"] = \"y\"; for (k in a) print k, a[k] }' | sort",
+  "stdout": "01 y\n1 x\n",
+  "code": 0
+ },
+ {
+  "script": "awk 'BEGIN { a[0.1 + 0.2] = 1; for (k in a) print k }'",
+  "stdout": "0.3\n",
+  "code": 0
+ },
+ {
+  "script": "awk -F ' ' '{ print $2 }' words",
+  "stdout": "two\n\n",
+  "code": 0
+ },
+ {
+  "script": "awk 'BEGIN { FS = \",\" } { print NF }' words",
+  "stdout": "1\n1\n",
+  "code": 0
+ },
+ {
+  "script": "awk '{ print NF }' empty nonl",
+  "stdout": "2\n",
+  "code": 0
+ },
+ {
+  "script": "printf 'a\\n\\nb\\n' | awk '{ print NR \":\" $0 \":\" NF }'",
+  "stdout": "1:a:1\n2::0\n3:b:1\n",
+  "code": 0
+ },
+ {
+  "script": "printf 'one\\ntwo' | awk '{ print NR, $0 }'",
+  "stdout": "1 one\n2 two\n",
+  "code": 0
+ },
+ {
+  "script": "awk 'END { $0 = \"x y\"; print NF, $2 }' fruits",
+  "stdout": "2 y\n",
+  "code": 0
+ },
+ {
+  "script": "echo \"a b c\" | awk '{ NF = 0; print \"[\" $0 \"]\", NF }'",
+  "stdout": "[] 0\n",
+  "code": 0
+ },
+ {
+  "script": "echo \"a b c\" | awk '{ $7 = \"g\"; print NF; print }'",
+  "stdout": "7\na b c    g\n",
+  "code": 0
+ },
+ {
+  "script": "awk 'BEGIN { x; print length(x), (x == 0), (x == \"\") }'",
+  "stdout": "0 1 1\n",
+  "code": 0
+ },
+ {
+  "script": "awk 'BEGIN { print substr(\"hello\", 2, -1) \"|\" substr(\"\", 1, 2) \"|\" }'",
+  "stdout": "||\n",
+  "code": 0
+ },
+ {
+  "script": "awk 'BEGIN { printf \"%c%c%c\\n\", 72, 105, 33 }'",
+  "stdout": "Hi!\n",
+  "code": 0
+ },
+ {
+  "script": "awk 'BEGIN { printf \"[%5s][%-5s][%5.2f][%-8.3e]\\n\", \"ab\", \"ab\", 3.14159, 1234.5 }'",
+  "stdout": "[   ab][ab   ][ 3.14][1.234e+03]\n",
+  "code": 0
+ },
+ {
+  "script": "awk 'BEGIN { printf \"%d %d\\n\", 2147483648 * 4, -9007199254740993 }'",
+  "stdout": "8589934592 -9007199254740992\n",
+  "code": 0
+ },
+ {
+  "script": "awk 'BEGIN { printf \"%.3s|%.0s|%s\\n\", 12345, \"abc\", 1e6 }'",
+  "stdout": "123||1000000\n",
+  "code": 0
+ },
+ {
+  "script": "awk 'BEGIN { x = 0.1; printf \"%s %s %d\\n\", x * 3, 1e-5, \"  12  \" }'",
+  "stdout": "0.3 1e-05 12\n",
+  "code": 0
+ },
+ {
+  "script": "awk 'BEGIN { print 100000 * 100000, 2^31, 1e15 + 1, 123.0, \"1e3\" + 0, 017 + 0 }'",
+  "stdout": "10000000000 2147483648 1000000000000001 123 1000 15\n",
+  "code": 0
+ },
+ {
+  "script": "awk 'BEGIN { print 3.0 == 3, \"3.0\" == 3, \"abc\" \u003c 1 }'",
+  "stdout": "1 0 0\n",
+  "code": 0
+ },
+ {
+  "script": "echo \"3.0 3\" | awk '{ print ($1 == $2), ($1 == \"3\") }'",
+  "stdout": "1 0\n",
+  "code": 0
+ },
+ {
+  "script": "echo \"1e2 100\" | awk '{ print ($1 == $2) }'",
+  "stdout": "1\n",
+  "code": 0
+ },
+ {
+  "script": "awk 'BEGIN { getline line \u003c \"fruits\"; getline line \u003c \"fruits\"; print line, NR }'",
+  "stdout": "apple 0\n",
+  "code": 0
+ },
+ {
+  "script": "awk '{ getline line \u003c \"colon\"; print $0, line }' fruits",
+  "stdout": "banana a:b:c\napple d:e:f\ncherry d:e:f\napple d:e:f\n",
+  "code": 0
+ },
+ {
+  "script": "awk 'NR == 1 { while ((getline) \u003e 0) last = $0; print last, NR }' fruits",
+  "stdout": "apple 4\n",
+  "code": 0
+ },
+ {
+  "script": "echo x | awk '{ print (getline), $0; print (getline), $0 }'",
+  "stdout": "0 x\n0 x\n",
+  "code": 0
+ },
+ {
+  "script": "awk 'BEGIN { while ((getline l \u003c \"fruits\") \u003e 0) if (l ~ /an/) c++; print c }'",
+  "stdout": "1\n",
+  "code": 0
+ },
+ {
+  "script": "awk 'BEGIN { s = \"The Quick Fox\"; n = gsub(/[A-Z]/, \"(\u0026)\", s); print n, s }'",
+  "stdout": "3 (T)he (Q)uick (F)ox\n",
+  "code": 0
+ },
+ {
+  "script": "awk 'BEGIN { s = \"aaa\"; gsub(/a/, \"b\u0026b\", s); print s }'",
+  "stdout": "babbabbab\n",
+  "code": 0
+ },
+ {
+  "script": "awk 'BEGIN { s = \"path/to/file\"; gsub(\"/\", \"\\\\\", s); print s }'",
+  "stdout": "path\\to\\file\n",
+  "code": 0
+ },
+ {
+  "script": "awk 'BEGIN { s = \"a b  c\"; gsub(/ +/, \" \", s); print s; print gsub(/z/, \"y\", s) }'",
+  "stdout": "a b c\n0\n",
+  "code": 0
+ },
+ {
+  "script": "awk '{ sub(/$/, \"!\") } 1' fruits",
+  "stdout": "banana!\napple!\ncherry!\napple!\n",
+  "code": 0
+ },
+ {
+  "script": "awk '{ sub(/^/, \"\u003e\") } 1' colon",
+  "stdout": "\u003ea:b:c\n\u003ed:e:f\n",
+  "code": 0
+ },
+ {
+  "script": "awk 'BEGIN { str = \"foo bar baz\"; while (match(str, /ba./)) { print substr(str, RSTART, RLENGTH); str = substr(str, RSTART + RLENGTH) } }'",
+  "stdout": "bar\nbaz\n",
+  "code": 0
+ },
+ {
+  "script": "awk 'BEGIN { print length(sprintf(\"%10s\", \"\")) }'",
+  "stdout": "10\n",
+  "code": 0
+ },
+ {
+  "script": "awk 'BEGIN { printf \"a\" \"b\" \"\\n\" }'",
+  "stdout": "ab\n",
+  "code": 0
+ },
+ {
+  "script": "awk 'BEGIN { print \"a\" \"b\", \"c\" }'",
+  "stdout": "ab c\n",
+  "code": 0
+ },
+ {
+  "script": "awk 'BEGIN { x = \"abc\"; print x ~ \"b\", x ~ /^b/, \"b\" ~ x }'",
+  "stdout": "1 0 0\n",
+  "code": 0
+ },
+ {
+  "script": "awk '$1 ~ /^[0-9]+$/ \u0026\u0026 $1 \u003e 2' nums",
+  "stdout": "3\n10\n10\n",
+  "code": 0
+ },
+ {
+  "script": "awk '$1 == 10 || NR == 1' nums",
+  "stdout": "3\n10\n10\n",
+  "code": 0
+ },
+ {
+  "script": "awk 'NR % 2' fruits",
+  "stdout": "banana\ncherry\n",
+  "code": 0
+ },
+ {
+  "script": "awk 'NR \u003e 1 \u0026\u0026 NR \u003c 4 { print NR }' fruits",
+  "stdout": "2\n3\n",
+  "code": 0
+ },
+ {
+  "script": "awk '!seen[$0]++' fruits",
+  "stdout": "banana\napple\ncherry\n",
+  "code": 0
+ },
+ {
+  "script": "awk '{ lines[NR] = $0 } END { print lines[2] lines[1] }' fruits",
+  "stdout": "applebanana\n",
+  "code": 0
+ },
+ {
+  "script": "awk 'BEGIN { for (i = 1; i \u003c= 3; i++) for (j = 1; j \u003c= 3; j++) if (i == j) d++; print d }'",
+  "stdout": "3\n",
+  "code": 0
+ },
+ {
+  "script": "awk 'BEGIN { i = 5; while (i --\u003e 0) printf \"%d \", i; print \"\" }'",
+  "stdout": "4 3 2 1 0 \n",
+  "code": 0
+ },
+ {
+  "script": "awk 'BEGIN { do x++; while (x \u003c 3); print x }'",
+  "stdout": "3\n",
+  "code": 0
+ },
+ {
+  "script": "awk 'BEGIN { if (!(3 in a)) print \"absent\"; print length(a) }'",
+  "stdout": "absent\n0\n",
+  "code": 0
+ },
+ {
+  "script": "awk 'BEGIN { a[1]; a[2]; a[3]; n = 0; for (k in a) { delete a[k]; n++ }; print n, length(a) }'",
+  "stdout": "3 0\n",
+  "code": 0
+ },
+ {
+  "script": "awk 'function f(n) { if (n == 0) return 0; return n + f(n - 1) } BEGIN { print f(50) }'",
+  "stdout": "1275\n",
+  "code": 0
+ },
+ {
+  "script": "awk 'function swap(arr, i, j,   t) { t = arr[i]; arr[i] = arr[j]; arr[j] = t } BEGIN { a[1] = \"x\"; a[2] = \"y\"; swap(a, 1, 2); print a[1], a[2] }'",
+  "stdout": "y x\n",
+  "code": 0
+ },
+ {
+  "script": "awk 'function inc(arr) { arr[\"n\"]++ } BEGIN { inc(c); inc(c); print c[\"n\"] }'",
+  "stdout": "2\n",
+  "code": 0
+ },
+ {
+  "script": "awk 'function f(x) { x[1] = 1; return length(x) } BEGIN { print f(y), length(y) }'",
+  "stdout": "1 1\n",
+  "code": 0
+ },
+ {
+  "script": "awk 'function g() { return } BEGIN { print \"[\" g() \"]\" }'",
+  "stdout": "[]\n",
+  "code": 0
+ },
+ {
+  "script": "awk 'function h(a) { print a; next } { h($1) } END { print \"done\" }' colon",
+  "stdout": "a:b:c\nd:e:f\ndone\n",
+  "code": 0
+ },
+ {
+  "script": "awk 'function e() { exit 4 } BEGIN { e(); print \"no\" } END { print \"end\" }'; echo $?",
+  "stdout": "end\n4\n",
+  "code": 0
+ },
+ {
+  "script": "awk 'BEGIN { printf \"%s\\n\" }'; echo $?",
+  "stdout": "2\n",
+  "code": 0
+ },
+ {
+  "script": "awk 'BEGIN { print length(1, 2) }'; echo $?",
+  "stdout": "1\n",
+  "code": 0
+ },
+ {
+  "script": "awk 'BEGIN { x = 1 ; ; print x }'",
+  "stdout": "1\n",
+  "code": 0
+ },
+ {
+  "script": "awk 'BEGIN { print 1; } ; END { print 2 }' empty",
+  "stdout": "1\n2\n",
+  "code": 0
+ },
+ {
+  "script": "awk -v FS=: '{ print $2 }' colon",
+  "stdout": "b\ne\n",
+  "code": 0
+ },
+ {
+  "script": "awk '{ print $2 }' FS=: colon",
+  "stdout": "b\ne\n",
+  "code": 0
+ },
+ {
+  "script": "awk -f nosuch.awk; echo $?",
+  "stdout": "2\n",
+  "code": 0
+ },
+ {
+  "script": "awk 'BEGIN { print ENVIRON[\"NO_SUCH_VAR\"] \"|\" }'",
+  "stdout": "|\n",
+  "code": 0
+ },
+ {
+  "script": "awk 'BEGIN { print -\"\" , +\"3x\", 1 - - 1 }'",
+  "stdout": "0 3 2\n",
+  "code": 0
+ },
+ {
+  "script": "awk 'BEGIN { print 1 \u003e 2 ? \"a\" : \"b\" }'; cat 2",
+  "stdout": "",
+  "code": 1
+ },
+ {
+  "script": "awk 'BEGIN { print (1 \u003e 2) ? \"a\" : \"b\" }'",
+  "stdout": "b\n",
+  "code": 0
+ },
+ {
+  "script": "awk 'BEGIN { x = y = 3; print x, y }'",
+  "stdout": "3 3\n",
+  "code": 0
+ },
+ {
+  "script": "awk 'BEGIN { a = \"3\"; b = a + 0; print (a == b), (a \"\" == b \"\") }'",
+  "stdout": "1 1\n",
+  "code": 0
+ },
+ {
+  "script": "awk 'BEGIN { $3 = \"x\"; print NF, \"[\" $0 \"]\" }'",
+  "stdout": "3 [  x]\n",
+  "code": 0
+ },
+ {
+  "script": "awk 'BEGIN { CONVFMT = \"%d\"; a = 3.9; b = a \"\"; print b }'",
+  "stdout": "3\n",
+  "code": 0
+ },
+ {
+  "script": "awk 'BEGIN { OFMT = \"%.1e\"; print 1234.5678; x = 1234.5678; print x \"\" }'",
+  "stdout": "1.2e+03\n1234.57\n",
+  "code": 0
+ },
+ {
+  "script": "awk 'BEGIN { print index(\"abc\", \"c\") substr(\"xyz\", 2, 1) }'",
+  "stdout": "3y\n",
+  "code": 0
+ },
+ {
+  "script": "awk 'BEGIN { print toupper(123), length(toupper(\"x\")) }'",
+  "stdout": "123 1\n",
+  "code": 0
+ },
+ {
+  "script": "awk 'BEGIN { split(\"a b c\", arr); print arr[0] \"|\" arr[1] \"|\" arr[4] \"|\" length(arr) }'",
+  "stdout": "|a||5\n",
+  "code": 0
+ },
+ {
+  "script": "awk 'BEGIN { n = split(\"abc\", chars, \"\"); print n, chars[1], chars[3] }'",
+  "stdout": "3 a c\n",
+  "code": 0
+ },
+ {
+  "script": "awk 'BEGIN { n = split(\":a::b:\", p, \":\"); print n, \"[\" p[1] \"]\", \"[\" p[3] \"]\" }'",
+  "stdout": "5 [] []\n",
+  "code": 0
+ },
+ {
+  "script": "awk 'BEGIN { n = split(\"a.b.c\", p, \".\"); print n, p[2] }'",
+  "stdout": "3 b\n",
+  "code": 0
+ },
+ {
+  "script": "awk 'BEGIN { n = split(\"aXbxc\", p, \"x\"); print n }'",
+  "stdout": "2\n",
+  "code": 0
+ },
+ {
+  "script": "awk 'BEGIN { s = \"x\"; for (i = 0; i \u003c 10; i++) s = s s; print length(s) }'",
+  "stdout": "1024\n",
+  "code": 0
+ },
+ {
+  "script": "awk 'BEGIN { printf \"%5s|%-3d|\\n\", \"toolong\", 12345 }'",
+  "stdout": "toolong|12345|\n",
+  "code": 0
+ },
+ {
+  "script": "awk 'BEGIN { printf \"%#.0f %+.2e % d\\n\", 3, 12345.678, 42 }'",
+  "stdout": "3. +1.23e+04  42\n",
+  "code": 0
+ },
+ {
+  "script": "awk 'BEGIN { printf \"%G %g %g %g\\n\", 1e-5, 123456, 1234567, 0.0001234 }'",
+  "stdout": "1E-05 123456 1.23457e+06 0.0001234\n",
+  "code": 0
+ },
+ {
+  "script": "awk 'BEGIN { printf \"%.10g %.15g\\n\", 1/3, 0.1 }'",
+  "stdout": "0.3333333333 0.1\n",
+  "code": 0
+ },
+ {
+  "script": "awk 'BEGIN { printf \"%u %o\\n\", 42, 0 }'",
+  "stdout": "42 0\n",
+  "code": 0
+ },
+ {
+  "script": "awk 'BEGIN { print 1==1.0 ? \"eq\" : \"ne\" }'",
+  "stdout": "eq\n",
+  "code": 0
+ },
+ {
+  "script": "awk 'BEGIN { print substr(\"hello world\", index(\"hello world\", \" \") + 1) }'",
+  "stdout": "world\n",
+  "code": 0
+ },
+ {
+  "script": "echo \"a,b,c\" | awk 'BEGIN { FS = \",\" } { $2 = \"X\" } 1'",
+  "stdout": "a X c\n",
+  "code": 0
+ },
+ {
+  "script": "echo \"a,b,c\" | awk 'BEGIN { FS = \",\"; OFS = \";\" } { $1 = $1 } 1'",
+  "stdout": "a;b;c\n",
+  "code": 0
+ },
+ {
+  "script": "echo \"  lead  trail  \" | awk '{ print NF, \"[\" $1 \"]\" }'",
+  "stdout": "2 [lead]\n",
+  "code": 0
+ },
+ {
+  "script": "echo \"  lead  trail  \" | awk -F' +' '{ print NF, \"[\" $1 \"]\" }'",
+  "stdout": "4 []\n",
+  "code": 0
+ },
+ {
+  "script": "echo \"aXXbXc\" | awk -FX '{ print NF, $3 }'",
+  "stdout": "4 b\n",
+  "code": 0
+ },
+ {
+  "script": "echo \"abc\" | awk -F '' '{ print NF, $2 }'",
+  "stdout": "3 b\n",
+  "code": 0
+ },
+ {
+  "script": "awk 'BEGIN { RS = \"\" } END { print NR }' empty",
+  "stdout": "0\n",
+  "code": 0
+ },
+ {
+  "script": "printf '\\n\\n\\na\\nb\\n\\n\\n\\nc\\n' | awk 'BEGIN { RS = \"\" } { print NR, NF, $1 }'",
+  "stdout": "1 2 a\n2 1 c\n",
+  "code": 0
+ },
+ {
+  "script": "printf 'a b\\nc\\n\\nd\\n' | awk 'BEGIN { RS = \"\" } { for (i = 1; i \u003c= NF; i++) printf \"\u003c%s\u003e\", $i; print \"\" }'",
+  "stdout": "\u003ca\u003e\u003cb\u003e\u003cc\u003e\n\u003cd\u003e\n",
+  "code": 0
+ },
+ {
+  "script": "printf 'a-b\\nc-d\\n\\ne\\n' | awk 'BEGIN { RS = \"\"; FS = \"-\" } { print NF \":\" $2 }'",
+  "stdout": "4:b\n1:\n",
+  "code": 0
+ },
+ {
+  "script": "printf 'x1y1z' | awk 'BEGIN { RS = \"1\" } { print NR, $0 }'",
+  "stdout": "1 x\n2 y\n3 z\n",
+  "code": 0
+ },
+ {
+  "script": "printf 'a\\nb\\n' | awk 'BEGIN { RS = \"\\n\" } END { print NR }'",
+  "stdout": "2\n",
+  "code": 0
+ },
+ {
+  "script": "awk 'BEGIN { printf \"%s %s\\n\", NR, NF }'",
+  "stdout": "0 0\n",
+  "code": 0
+ },
+ {
+  "script": "awk '{ print NR, FNR }' fruits fruits | tail -n 2",
+  "stdout": "7 3\n8 4\n",
+  "code": 0
+ },
+ {
+  "script": "echo 'x' | awk '{ print \u003e \"o1\"; print \"y\" \u003e \"o1\" } END { close(\"o1\"); while ((getline l \u003c \"o1\") \u003e 0) print \"r\", l }'",
+  "stdout": "r x\nr y\n",
+  "code": 0
+ },
+ {
+  "script": "awk 'BEGIN { print \"a\" \u003e\u003e \"app\"; print \"b\" \u003e\u003e \"app\" }'; awk 'BEGIN { print \"c\" \u003e\u003e \"app\" }'; cat app",
+  "stdout": "a\nb\nc\n",
+  "code": 0
+ },
+ {
+  "script": "awk 'BEGIN { print close(\"x\"), fflush(\"x\") }'",
+  "stdout": "-1 -1\n",
+  "code": 0
+ },
+ {
+  "script": "awk 'BEGIN { x = \"a\"; y = x++; print x, y }'",
+  "stdout": "1 0\n",
+  "code": 0
+ },
+ {
+  "script": "awk 'BEGIN { x[\"k\"]++; x[\"k\"] += 2; print x[\"k\"] }'",
+  "stdout": "3\n",
+  "code": 0
+ },
+ {
+  "script": "awk '{ $2++ } 1' words",
+  "stdout": "one 1 three\nfour 1\n",
+  "code": 0
+ },
+ {
+  "script": "echo \"5 apples\" | awk '{ $1 *= 2 } 1'",
+  "stdout": "10 apples\n",
+  "code": 0
+ },
+ {
+  "script": "awk 'BEGIN { n = 3; print n \" items\", n+1 \" items\" }'",
+  "stdout": "3 items 4 items\n",
+  "code": 0
+ },
+ {
+  "script": "awk 'BEGIN { print 1 2, 1 -2, 1 \" \" -2 }'",
+  "stdout": "12 -1 1-2\n",
+  "code": 0
+ },
+ {
+  "script": "awk 'BEGIN { a = \"x\"; print a (1 + 2) a }'",
+  "stdout": "x3x\n",
+  "code": 0
+ },
+ {
+  "script": "awk 'BEGIN { print length() }' \u003c fruits",
+  "stdout": "0\n",
+  "code": 0
+ },
+ {
+  "script": "awk 'BEGIN { while ((\"x\" in a) == 0 \u0026\u0026 n \u003c 3) n++; print n }'",
+  "stdout": "3\n",
+  "code": 0
+ },
+ {
+  "script": "awk 'BEGIN { s = sprintf(\"%s\", 0.1 + 0.2); print s, (s == 0.3) }'",
+  "stdout": "0.3 1\n",
+  "code": 0
+ },
+ {
+  "script": "awk 'BEGIN { print substr(12345, 2, 3) + 1 }'",
+  "stdout": "235\n",
+  "code": 0
+ },
+ {
+  "script": "awk 'BEGIN { $0 = \"1 2 3\"; sum = 0; for (i = 1; i \u003c= NF; i++) sum += $i; print sum }'",
+  "stdout": "6\n",
+  "code": 0
+ },
+ {
+  "script": "awk 'BEGIN { getline \u003c \"nums\"; print $1 + $1 }'",
+  "stdout": "6\n",
+  "code": 0
+ },
+ {
+  "script": "awk 'BEGIN { print 2 ^ 0.5 \u003e \"/dev/stdout\" }'",
+  "stdout": "1.41421\n",
+  "code": 0
+ },
+ {
+  "script": "awk 'BEGIN { print -2 ^ 2, (-2) ^ 2, 2 ^ -1, !x++, x }'",
+  "stdout": "-4 4 0.5 1 1\n",
+  "code": 0
+ },
+ {
+  "script": "awk 'BEGIN { x = \"abc\"; print x \u003e \"f1\"; print x \u003e\u003e \"f1\" }'; cat f1",
+  "stdout": "abc\nabc\n",
+  "code": 0
+ },
+ {
+  "script": "awk 'BEGIN { print \u003e \"f2\" }' \u003c /dev/null; cat f2",
+  "stdout": "\n",
+  "code": 0
+ },
+ {
+  "script": "awk 'BEGIN { print length(x[1]), length(x) }'",
+  "stdout": "0 1\n",
+  "code": 0
+ },
+ {
+  "script": "awk '{ print $(NF) }' colon",
+  "stdout": "a:b:c\nd:e:f\n",
+  "code": 0
+ },
+ {
+  "script": "awk 'BEGIN { $0 = \"a b\"; print $-1 }'; echo $?",
+  "stdout": "2\n",
+  "code": 0
+ },
+ {
+  "script": "awk 'BEGIN { NF = -1 }'; echo $?",
+  "stdout": "2\n",
+  "code": 0
+ },
+ {
+  "script": "awk 'BEGIN { print 1 / 0 }'; echo $?",
+  "stdout": "2\n",
+  "code": 0
+ },
+ {
+  "script": "awk 'BEGIN { print 5 % 0 }'; echo $?",
+  "stdout": "2\n",
+  "code": 0
+ },
+ {
+  "script": "awk 'BEGIN { getline x \u003c \"d\"; print \"r=\" (getline y \u003c \"d\") }'",
+  "stdout": "r=-1\n",
+  "code": 0
+ },
+ {
+  "script": "awk '{ print }' d; echo $?",
+  "stdout": "0\n",
+  "code": 0
+ },
+ {
+  "script": "awk '{ print | \"sort -r\" } END { close(\"sort -r\"); print \"end\" }' fruits",
+  "stdout": "cherry\nbanana\napple\napple\nend\n",
+  "code": 0
+ },
+ {
+  "script": "awk 'BEGIN { while ((\"sort nums\" | getline n) \u003e 0) s = s n \",\"; print s }'",
+  "stdout": "10,10,2,3,\n",
+  "code": 0
+ },
+ {
+  "script": "awk 'BEGIN { r = system(\"exit 4\"); print \"r=\" r }'",
+  "stdout": "r=4\n",
+  "code": 0
+ },
+ {
+  "script": "awk '{ print $1 | \"cat 1\u003e\u00262\" }' words 2\u003e\u00261",
+  "stdout": "one\nfour\n",
+  "code": 0
+ },
+ {
+  "script": "diff --unified 5 fruits words; echo $?",
+  "stdout": "2\n",
+  "code": 0
+ },
+ {
+  "script": "realpath --relative-to d/sub d/x fruits; echo $?",
+  "stdout": "../x\n../../fruits\n0\n",
+  "code": 0
+ },
+ {
+  "script": "realpath --relative-base \"$PWD\" d/x /etc; echo $?",
+  "stdout": "d/x\n/etc\n0\n",
+  "code": 0
+ },
+ {
+  "script": "realpath --relative-to; echo $?",
+  "stdout": "1\n",
+  "code": 0
+ },
+ {
+  "script": "realpath --bogus d; echo $?",
+  "stdout": "1\n",
+  "code": 0
+ },
+ {
+  "script": "comm --output-delimiter : fruits words; echo $?",
+  "stdout": "banana\napple\ncherry\napple\n:one two  three\n:\tfour\n1\n",
+  "code": 0
+ },
+ {
+  "script": "comm --output-delimiter; echo $?",
+  "stdout": "1\n",
+  "code": 0
+ },
+ {
+  "script": "du --max-depth 0 d | cut -f2; du -a --max-depth 1 d | cut -f2 | sort",
+  "stdout": "d\nd\nd/sub\nd/x\n",
+  "code": 0
+ },
+ {
+  "script": "du --max-depth; echo $?",
+  "stdout": "1\n",
+  "code": 0
+ },
+ {
+  "script": "du --bogus d; echo $?",
+  "stdout": "1\n",
+  "code": 0
  }
 ]

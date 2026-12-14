@@ -27,11 +27,21 @@ func New(o Options) map[string]shell.Command {
 		o.MaxSortBytes = DefaultMaxSortBytes
 	}
 	return map[string]shell.Command{
+		"awk":      o.awk,
 		"basename": basename,
 		"cat":      cat,
+		"comm":     comm,
+		"date":     date,
+		"du":       du,
+		"nl":       nl,
+		"paste":    paste,
+		"realpath": realpath,
+		"rev":      rev,
+		"stat":     stat,
 		"chmod":    chmod,
 		"cp":       cp,
 		"cut":      cut,
+		"diff":     o.diff,
 		"dirname":  dirname,
 		"find":     find,
 		"grep":     grep,
@@ -49,6 +59,7 @@ func New(o Options) map[string]shell.Command {
 		"tr":       tr,
 		"uniq":     uniq,
 		"wc":       wc,
+		"xargs":    xargs,
 	}
 }
 

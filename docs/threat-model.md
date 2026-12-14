@@ -19,14 +19,20 @@ in a page.
 
 The module imports clocks, random bytes, a sleep and an output stream for the
 messages of the Go runtime from WASI, and two functions of the host,
-`host_call` and `host_read`, which run the commands the host added. It is
-given no directory, no socket, no environment variable and no argument.
+`host_call` and `host_read`, which run the commands the host added, and
+`module_run`, `guest_read` and `guest_write`, which run WebAssembly modules.
+It is given no directory, no socket, no environment variable and no argument.
 
 A script therefore has:
 
 - the files of its session, which live in the memory of the module;
 - the commands compiled in the module, which only touch those files;
-- the commands the host added, which do whatever their code does.
+- the commands the host added, which do whatever their code does;
+- WebAssembly modules, those of the host and those a script writes as files.
+  The host runs them in a sandbox of their own, and every function they
+  import is a WASI call served by the shell from the files of the session.
+  They import nothing else: a module that asks for another import does not
+  start. The policy name of a module file is `wasm`.
 
 It has no process to start, no file of the machine to open and no network,
 unless a host command gives it one.
@@ -45,6 +51,7 @@ unless a host command gives it one.
 | Nesting of a script | 256 levels of commands, words and expressions, a syntax error past them; one level per command of a `\|` or `&&` chain, per 8 operators of a flat arithmetic chain, two per parenthesis or array index; the values of variables evaluated in an expression included | `syntax.MaxNesting`, `syntax.ArithmChainWeight`, build |
 | Arithmetic work of one command | 256 KiB of operands and values of variables read, then the script stops | `expand.MaxArithmWork`, build |
 | Index of an array | below `max_words` for an indexed array, checked before the array grows, in arithmetic as in `a[i]=x` and `a=([i]=x)`; past it the script stops. The keys of an associative array count in `max_value_bytes` | `Config` |
+| A WebAssembly module | its input: 16 MiB, read before it starts; its time: the deadline of the script, at each WASI call, and under the MCP server also within its code; its memory: `module_memory_bytes` under the MCP server, the engine's limit in a page; 1024 open files, 1 MiB per read or write | `wasi`, policy file |
 | Sessions, scripts per minute | `max_sessions`, `exec_per_minute`, `session_timeout` | policy file |
 
 A script that takes all the memory of its session crashes that session and no
@@ -87,6 +94,9 @@ builtins ends at the timeout.
   `memory_bytes` plus twice `max_file_bytes`: the instance, its copy of the
   files, and the JSON that carries them. `max_sessions` times that must fit in
   the machine.
+- **A module that computes in a page.** The engine of the browser cannot stop
+  a module that runs without calling WASI. `HardnessWorker` restarts its
+  worker 5 s after the timeout; `Hardness` on the main thread stays blocked.
 - **Timing between sessions.** Sessions of one server share a process and its
   caches. Nothing here addresses side channels.
 - **Bugs in the runtime.** The boundary is the WebAssembly runtime. A flaw in

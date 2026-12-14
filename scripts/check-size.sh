@@ -4,8 +4,8 @@
 # promises: raise a budget on purpose, in the commit that needs it.
 set -eu
 
-MAX_BYTES=8500000
-MAX_GZIP_BYTES=2300000
+MAX_BYTES=9700000
+MAX_GZIP_BYTES=2560000
 
 wasm=$(dirname "$0")/../web/hardness.wasm
 size=$(wc -c <"$wasm")

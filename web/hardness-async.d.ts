@@ -22,7 +22,15 @@ export interface WorkerOptions {
   trackChanges?: boolean;
   /** A server that adds commands to the shell. */
   remoteCommands?: Remote | null;
-  /** Limits and policy of the session, see Config. */
+  /**
+   * WebAssembly modules added as commands, see HostModule. A source cannot be
+   * a Response here: give its URL.
+   */
+  modules?: Record<string, { description?: string; source: string | URL | Uint8Array | ArrayBuffer | WebAssembly.Module }>;
+  /**
+   * Limits and policy of the session, see Config. A script that outlasts
+   * timeout_ms by more than 5 seconds has the worker restarted.
+   */
   config?: Config | null;
   onChanges?: ((changes: ChangeSet) => void) | null;
   /** Called when a write to the store failed. The next change rewrites the store. */

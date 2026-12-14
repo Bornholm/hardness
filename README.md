@@ -13,7 +13,8 @@ or a Go function registered by the embedder. Anything else is refused.
 |---|---|
 | `vfs/` | The `FileSystem` interface the shell works on, and `Memory`, its in-memory implementation with a byte quota |
 | `shell/` | Shell session: runs scripts, routes commands, records what ran |
-| `commands/` | `cat`, `ls`, `grep`, `sed`, `find`… written in Go on top of `vfs` |
+| `commands/` | `cat`, `ls`, `grep`, `sed`, `awk`, `diff`, `xargs`, `find`… written in Go on top of `vfs` |
+| `wasi/` | WASI preview 1 over the files of the shell, for the WebAssembly modules scripts run |
 | `api/` | JSON requests and responses around a session |
 | `cmd/hardness-wasm/` | The WebAssembly module (`wasip1` reactor, capped at 512 MiB) |
 | `web/hardness.js` | JavaScript host for the module, on the calling thread (browsers and Node) |
@@ -109,9 +110,14 @@ and an unknown field is an error.
   "memory_bytes": 268435456,
   "max_sessions": 16,
   "exec_per_minute": 120,
-  "session_timeout": "30m"
+  "session_timeout": "30m",
+  "modules": [{ "name": "jq", "description": "JSON processor", "path": "jq.wasm" }],
+  "module_memory_bytes": 134217728
 }
 ```
+
+`modules` adds WebAssembly modules as commands, read from paths relative to
+the policy file: see [Running WebAssembly modules](#running-webassembly-modules).
 
 Over HTTP the server refuses to listen on an address other machines reach
 unless `HARDNESS_MCP_TOKEN` holds the bearer token clients must send. A request
@@ -293,6 +299,44 @@ commands.Register(sh)
 res := sh.Run(ctx, `echo hello | tr a-z A-Z`)
 ```
 
+### Running WebAssembly modules
+
+A command can also be a WebAssembly module built for WASI preview 1, such as
+a Go program built with `GOOS=wasip1 GOARCH=wasm`, or a Rust or C one built for
+`wasm32-wasip1`. Unlike a host command, a module sees the files of the shell:
+`jq . data.json` works. It sees nothing else. It gets its arguments, the
+exported variables, the files of the session (with `/` and the working
+directory as its preopened directories), the time of day and random bytes. It
+has no network, no file of the machine and no other process.
+
+```js
+const hardness = await Hardness.load(wasmURL, {
+  modules: { jq: { description: "JSON processor", source: new URL("./jq.wasm", import.meta.url) } },
+});
+```
+
+`source` is a URL, the bytes of the module or a `WebAssembly.Module`.
+`HardnessWorker.start` takes the same option. Under the MCP server, the policy
+file lists them, and `wasmhost.EngineOptions.Modules` does in Go.
+
+A script also runs a module it holds as a file, once made executable:
+`chmod +x tool.wasm && ./tool.wasm`. That is the command `wasm` as far as the
+policy goes: `"deny": ["wasm"]` refuses them, and leaves the modules of the
+host alone.
+
+The host runs the module: the engine of the browser in a page, wazero under the
+MCP server. It runs at native speed, not interpreted inside the shell. Every
+WASI call of the module comes back to the shell, which serves it from its files
+in Go, so that the browser and the server behave the same. A module gets its
+standard input whole before it starts, up to 16 MiB, and writes its output as
+it runs, so modules work in pipelines.
+
+The deadline of the script stops a module at its next WASI call. Under the MCP
+server, wazero also stops one that computes without calling WASI. In a page it
+cannot be stopped: `HardnessWorker` restarts its worker when a call outlasts
+`timeout_ms` by more than 5 seconds, as `interrupt()` does, and `Hardness`,
+which runs on the calling thread, stays blocked.
+
 `shell.Options.FS` takes any `vfs.FileSystem`. `vfs.Memory` is the only
 implementation so far. A filesystem that also implements `vfs.ChangeTracker`
 can be followed by a store.
@@ -346,20 +390,27 @@ policy file of the MCP server.
 - The page holds a second copy of the files, in base64, next to the one in the
   module. Fine for a few megabytes, wasteful beyond.
 - Host commands get their whole input before they start and return their
-  whole output when they end: no streaming. Running a separate WebAssembly
-  module as a command, with access to the files, is not done yet.
+  whole output when they end: no streaming. WebAssembly modules get their
+  whole input too, and stream their output.
+- A WebAssembly module sees no symbolic link, no hard link and no socket, and
+  its files have one owner. A module compiled from a file of the session is
+  kept for the next run, 16 of them at most.
 - Script files run with `sh file`, `bash file` or, once `chmod +x`, by their
   path. They run in this same interpreter as a child shell: exported variables
   go in, nothing comes back. A file that asks for another interpreter, python
   for instance, is refused.
 - Commands cover common options only. `commands/testdata/scripts.txt` lists
-  what is checked against GNU coreutils, grep, sed and findutils: 378 command
-  lines whose output and exit code are the same. Patterns are POSIX ones,
+  what is checked against GNU coreutils, grep, sed, awk, diffutils and
+  findutils: 844 command lines whose output and exit code are the same. Patterns are POSIX ones,
   basic or extended, without backreferences. `sed` has the commands `s`, `y`,
   `p`, `d`, `q` and blocks, with line, `$`, regular expression and range
-  addresses. `ls` marks directories with a slash, as `ls -p` does.
-- There is no network, no process spawning and no way to add a command at run
-  time. Running tools shipped as separate WASI modules is the intended next step.
+  addresses. `ls` marks directories with a slash, as `ls -p` does. `awk` is
+  POSIX awk without the extensions of gawk; `for (k in a)` lists the keys in
+  sorted order. `awk` and `xargs` run their commands through the shell, under
+  its policy; `print | "cmd"` runs `cmd` when the stream is closed, on all
+  that was printed to it. `date` works in UTC only.
+- There is no network and no process spawning. A tool comes in as a
+  WebAssembly module, which a script can also bring as a file.
 - Two tabs of the demo on the same store overwrite each other's files. The
   conversation is not saved.
 - A store cannot be the reference: the interpreter calls the filesystem

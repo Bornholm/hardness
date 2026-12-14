@@ -97,6 +97,7 @@ export type Request =
   | { op: "restore_write"; path: string; offset?: number; payload: Uint8Array }
   | { op: "restore_commit" }
   | { op: "register_commands"; commands: CommandInfo[] }
+  | { op: "register_modules"; modules: { name: string; description?: string }[] }
   | { op: "configure"; config: Config };
 
 /**
@@ -178,8 +179,21 @@ export interface HostCommand {
 
 export type HostCommands = Record<string, HostCommand>;
 
+/**
+ * A WebAssembly module built for WASI preview 1, added to the shell as a
+ * command. It sees the files of the shell and nothing else.
+ */
+export interface HostModule {
+  /** Shown by the help command. */
+  description?: string;
+  source: string | URL | Response | Uint8Array | ArrayBuffer | WebAssembly.Module;
+}
+
+export type HostModules = Record<string, HostModule>;
+
 export interface LoadOptions {
   commands?: HostCommands;
+  modules?: HostModules;
   config?: Config | null;
 }
 

@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"path"
 	"strings"
 
@@ -182,6 +183,42 @@ func (s *Shell) runFile(ctx context.Context, c *Call) int {
 		return 126
 	}
 	return s.runScript(ctx, c, name, bytes.NewReader(data), nil, c.Args[1:])
+}
+
+// isWasmFile tells whether the file at p holds a WebAssembly module.
+func (s *Shell) isWasmFile(p string) bool {
+	f, err := s.fs.OpenFile(vfs.Clean(p), os.O_RDONLY, 0)
+	if err != nil {
+		return false
+	}
+	defer func() { _ = f.Close() }() // read only
+	head := make([]byte, 4)
+	n, _ := io.ReadFull(f, head)
+	return n == 4 && string(head) == "\x00asm"
+}
+
+// runWasmFile runs an executable file that holds a WebAssembly module.
+func (s *Shell) runWasmFile(ctx context.Context, c *Call) int {
+	name := c.Args[0]
+	p := c.Path(name)
+	info, err := c.FS.Stat(p)
+	switch {
+	case err != nil:
+		fmt.Fprintf(c.Stderr, "hardness: %s: no such file or directory\n", name)
+		return 127
+	case info.Mode()&0o111 == 0:
+		fmt.Fprintf(c.Stderr, "hardness: %s: permission denied (run chmod +x %s)\n", name, name)
+		return 126
+	case s.opts.RunWasm == nil:
+		fmt.Fprintf(c.Stderr, "hardness: %s: this shell cannot run WebAssembly modules\n", name)
+		return 126
+	}
+	code, err := vfs.ReadFile(c.FS, p)
+	if err != nil {
+		fmt.Fprintf(c.Stderr, "hardness: %s: %v\n", name, err)
+		return 126
+	}
+	return s.opts.RunWasm(ctx, c, code)
 }
 
 // shebang returns the name of the interpreter a script asks for, or "".

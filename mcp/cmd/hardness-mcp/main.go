@@ -57,6 +57,37 @@ type Policy struct {
 	// ForgetFiles tells not to keep the copy of the files that lets a
 	// session that ran out of memory start again with them.
 	ForgetFiles bool `json:"forget_files,omitempty"`
+	// Modules are WebAssembly modules built for WASI preview 1, added to
+	// every shell as commands. They see the files of the session and
+	// nothing of the machine.
+	Modules []PolicyModule `json:"modules,omitempty"`
+	// ModuleMemoryBytes bounds the memory of a module a script runs.
+	ModuleMemoryBytes int64 `json:"module_memory_bytes,omitempty"`
+}
+
+// PolicyModule names the file of a module. A relative path is read from the
+// directory of the policy file.
+type PolicyModule struct {
+	Name        string `json:"name"`
+	Description string `json:"description,omitempty"`
+	Path        string `json:"path"`
+}
+
+// readModules reads the modules a policy names.
+func readModules(policyPath string, modules []PolicyModule) ([]wasmhost.Module, error) {
+	out := make([]wasmhost.Module, 0, len(modules))
+	for _, m := range modules {
+		p := m.Path
+		if !filepath.IsAbs(p) {
+			p = filepath.Join(filepath.Dir(policyPath), p)
+		}
+		code, err := os.ReadFile(p)
+		if err != nil {
+			return nil, fmt.Errorf("module %s: %w", m.Name, err)
+		}
+		out = append(out, wasmhost.Module{Name: m.Name, Description: m.Description, Code: code})
+	}
+	return out, nil
 }
 
 func loadPolicy(path string) (Policy, time.Duration, error) {
@@ -137,11 +168,22 @@ func run() error {
 		}
 		defer func() { _ = listener.Close() }()
 	}
-	engine, err := wasmhost.NewEngine(ctx, module, wasmhost.EngineOptions{MemoryBytes: policy.MemoryBytes, CacheDir: *cacheDir})
+	modules, err := readModules(*policyPath, policy.Modules)
+	if err != nil {
+		return err
+	}
+	engineOptions := wasmhost.EngineOptions{
+		MemoryBytes:       policy.MemoryBytes,
+		CacheDir:          *cacheDir,
+		Modules:           modules,
+		ModuleMemoryBytes: policy.ModuleMemoryBytes,
+	}
+	engine, err := wasmhost.NewEngine(ctx, module, engineOptions)
 	if err != nil && *cacheDir != "" {
 		// A cache is a saving, not a requirement.
 		logger.Warn("starting without a compilation cache", "error", err)
-		engine, err = wasmhost.NewEngine(ctx, module, wasmhost.EngineOptions{MemoryBytes: policy.MemoryBytes})
+		engineOptions.CacheDir = ""
+		engine, err = wasmhost.NewEngine(ctx, module, engineOptions)
 	}
 	if err != nil {
 		return err

@@ -50,12 +50,20 @@ type EngineOptions struct {
 	// of the process, so NewEngine refuses one that others can write to.
 	// Empty compiles at each start.
 	CacheDir string
+	// Modules are added to the shell of every instance as commands. A
+	// script also runs the modules it holds as executable files, unless the
+	// policy denies the command "wasm".
+	Modules []Module
+	// ModuleMemoryBytes bounds the memory of a module a script runs. Zero
+	// means DefaultModuleMemoryBytes.
+	ModuleMemoryBytes int64
 }
 
 // Engine holds the compiled module, shared by its instances.
 type Engine struct {
 	runtime  wazero.Runtime
 	compiled wazero.CompiledModule
+	guests   *guests
 }
 
 type instanceKey struct{}
@@ -95,6 +103,9 @@ func NewEngine(ctx context.Context, module []byte, opts EngineOptions) (*Engine,
 	_, err := runtime.NewHostModuleBuilder("hardness").
 		NewFunctionBuilder().WithFunc(hostCall).Export("host_call").
 		NewFunctionBuilder().WithFunc(hostRead).Export("host_read").
+		NewFunctionBuilder().WithFunc(moduleRun).Export("module_run").
+		NewFunctionBuilder().WithFunc(guestRead).Export("guest_read").
+		NewFunctionBuilder().WithFunc(guestWrite).Export("guest_write").
 		Instantiate(ctx)
 	if err != nil {
 		return fail(fmt.Errorf("wasmhost: host functions: %w", err))
@@ -103,7 +114,11 @@ func NewEngine(ctx context.Context, module []byte, opts EngineOptions) (*Engine,
 	if err != nil {
 		return fail(fmt.Errorf("wasmhost: compile: %w", err))
 	}
-	return &Engine{runtime: runtime, compiled: compiled}, nil
+	guests, err := newGuests(ctx, opts.Modules, opts.ModuleMemoryBytes)
+	if err != nil {
+		return fail(err)
+	}
+	return &Engine{runtime: runtime, compiled: compiled, guests: guests}, nil
 }
 
 // privateDir creates dir for this user only, or checks that no one else can
@@ -134,7 +149,9 @@ func privateDir(dir string) error {
 }
 
 // Close releases the engine and every instance made from it.
-func (e *Engine) Close(ctx context.Context) error { return e.runtime.Close(ctx) }
+func (e *Engine) Close(ctx context.Context) error {
+	return errors.Join(e.runtime.Close(ctx), e.guests.close(ctx))
+}
 
 // Command is a command the host adds to the shell of an instance. Its
 // arguments and its input are chosen by whoever writes the scripts: it must
@@ -195,6 +212,8 @@ type Instance struct {
 	// module has read it.
 	hostResult []byte
 	commands   map[string]hostcmd.Func
+	// runs holds the modules running for the script, by run number.
+	runs map[uint32]*guestRun
 	// request and payload are buffers of the module kept from one request
 	// to the next: each call of an exported function starts a goroutine in
 	// the module, whose stack it allocates and clears.
@@ -210,7 +229,7 @@ type Instance struct {
 
 // NewInstance starts a module.
 func (e *Engine) NewInstance(ctx context.Context, opts InstanceOptions) (*Instance, error) {
-	in := &Instance{engine: e, opts: opts, entries: map[string]api.SnapshotEntry{}, contents: api.Contents{}, commands: map[string]hostcmd.Func{}}
+	in := &Instance{engine: e, opts: opts, entries: map[string]api.SnapshotEntry{}, contents: api.Contents{}, commands: map[string]hostcmd.Func{}, runs: map[uint32]*guestRun{}}
 	for _, command := range opts.Commands {
 		in.commands[command.Name] = command.Run
 	}
@@ -255,6 +274,11 @@ func (in *Instance) start(ctx context.Context) error {
 			return fail(fmt.Errorf("wasmhost: register commands: %w", err))
 		}
 	}
+	if infos := in.engine.guests.infos; len(infos) > 0 {
+		if _, err := in.send(ctx, api.Request{Op: "register_modules", Modules: infos}); err != nil {
+			return fail(fmt.Errorf("wasmhost: register modules: %w", err))
+		}
+	}
 	if len(in.entries) > 0 || in.dir != "" {
 		res, err := api.Restore(in.caller(ctx), in.snapshot(), in.contents)
 		if err != nil {
@@ -269,6 +293,7 @@ func (in *Instance) start(ctx context.Context) error {
 
 func (in *Instance) drop(ctx context.Context) {
 	in.request, in.payload = moduleBuffer{}, moduleBuffer{}
+	clear(in.runs)
 	if in.mod != nil {
 		_ = in.mod.Close(ctx)
 		in.mod = nil
@@ -388,8 +413,8 @@ func (in *Instance) Do(ctx context.Context, req api.Request) (api.Response, erro
 	if in.closed {
 		return api.Response{}, errors.New("wasmhost: the instance is closed")
 	}
-	if req.Op == "configure" || req.Op == "register_commands" {
-		return api.Response{}, fmt.Errorf("wasmhost: %s is set with InstanceOptions", req.Op)
+	if req.Op == "configure" || req.Op == "register_commands" || req.Op == "register_modules" {
+		return api.Response{}, fmt.Errorf("wasmhost: %s is set with the options of the engine and the instance", req.Op)
 	}
 	if in.mod == nil {
 		// The restart that followed a crash failed.

@@ -55,6 +55,14 @@ type Call struct {
 	FS  vfs.FileSystem
 	// Getenv returns the value of a shell variable.
 	Getenv func(name string) string
+	// Environ returns the exported variables, as NAME=value.
+	Environ func() []string
+	// Exec runs another command, as xargs does: a registered command or a
+	// script by its path, under the same policy as the commands of the
+	// script and counted with them, in the working directory of this call.
+	// It returns the exit code. Shell builtins and functions are not
+	// commands: as with xargs, they do not run this way.
+	Exec func(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.Writer) int
 }
 
 // Path resolves p against the working directory.
@@ -99,6 +107,11 @@ type Options struct {
 	// echo and test, are not counted: the timeout bounds them. Zero means
 	// no limit.
 	MaxCommands int
+	// RunWasm runs a WebAssembly module whose content is code, as the
+	// command c, when a script runs an executable file that holds one. Nil
+	// refuses such files. Running one is running the command "wasm", as far
+	// as Allow goes.
+	RunWasm func(ctx context.Context, c *Call, code []byte) int
 	// Blocked lists texts a script must not contain. It is a filter on the
 	// text, before parsing: quoting or building a name from pieces gets
 	// around it, so use Allow to forbid a command. It and MaxScriptBytes
@@ -407,7 +420,6 @@ func IsBuiltin(name string) bool { return interp.IsBuiltin(name) }
 func (s *Shell) execMiddleware(next interp.ExecHandlerFunc) interp.ExecHandlerFunc {
 	return func(ctx context.Context, args []string) error {
 		hc := interp.HandlerCtx(ctx)
-		name := args[0]
 		record := CommandRecord{Args: append([]string(nil), args...)}
 
 		s.mu.Lock()
@@ -419,35 +431,12 @@ func (s *Shell) execMiddleware(next interp.ExecHandlerFunc) interp.ExecHandlerFu
 			return errTooManyCommands
 		}
 
-		cmd, ok := s.commands[name]
-		// A name with a slash is the path of a script, as in ./build.sh.
-		// Running one is running sh, as far as the policy goes.
-		policyName := name
-		if !ok && strings.Contains(name, "/") {
-			cmd, ok, policyName = s.runFile, true, "sh"
+		stdin := hc.Stdin
+		if stdin == nil {
+			stdin = strings.NewReader("")
 		}
-		switch {
-		case !ok:
-			fmt.Fprintf(hc.Stderr, "hardness: %s: command not found\n", name)
-			record.Blocked, record.ExitCode = true, 127
-		case s.opts.Allow != nil && !s.opts.Allow(policyName):
-			fmt.Fprintf(hc.Stderr, "hardness: %s: blocked by policy\n", name)
-			record.Blocked, record.ExitCode = true, 126
-		default:
-			stdin := hc.Stdin
-			if stdin == nil {
-				stdin = strings.NewReader("")
-			}
-			record.ExitCode = cmd(ctx, &Call{
-				Args:   args,
-				Stdin:  ctxReader{ctx: ctx, r: stdin},
-				Stdout: ctxWriter{ctx: ctx, w: hc.Stdout},
-				Stderr: hc.Stderr,
-				Dir:    hc.Dir,
-				FS:     s.fs,
-				Getenv: func(name string) string { return hc.Env.Get(name).String() },
-			})
-		}
+		env := callEnv{getenv: func(name string) string { return hc.Env.Get(name).String() }, environ: func() []string { return exported(hc.Env) }}
+		record.ExitCode, record.Blocked = s.dispatch(ctx, args, stdin, hc.Stdout, hc.Stderr, hc.Dir, env)
 		s.mu.Lock()
 		s.records = append(s.records, record)
 		// A script run with sh that went over the limit ends this one too.
@@ -461,6 +450,105 @@ func (s *Shell) execMiddleware(next interp.ExecHandlerFunc) interp.ExecHandlerFu
 		}
 		return nil
 	}
+}
+
+// dispatch runs the command args names with the given streams, and tells
+// whether it was unknown or refused.
+func (s *Shell) dispatch(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.Writer, dir string, env callEnv) (code int, blocked bool) {
+	name := args[0]
+	cmd, ok := s.commands[name]
+	// A name with a slash is the path of a script, as in ./build.sh.
+	// Running one is running sh, as far as the policy goes.
+	policyName := name
+	if !ok && strings.Contains(name, "/") {
+		cmd, ok, policyName = s.runFile, true, "sh"
+		if s.isWasmFile((&Call{Dir: dir}).Path(name)) {
+			cmd, policyName = s.runWasmFile, "wasm"
+		}
+	}
+	if !ok && programBuiltins[name] {
+		// Only Call.Exec gets here with a builtin: the interpreter runs its
+		// builtins itself. These also exist as programs, which xargs runs;
+		// a script may always run them, so the policy is not asked.
+		return s.runScript(ctx, &Call{
+			Args: args, Stdin: stdin, Stdout: stdout, Stderr: stderr, Dir: dir, FS: s.fs, Getenv: env.getenv, Environ: env.environ,
+		}, name, strings.NewReader(`"$@"`), nil, args), false
+	}
+	switch {
+	case !ok:
+		fmt.Fprintf(stderr, "hardness: %s: command not found\n", name)
+		return 127, true
+	case s.opts.Allow != nil && !s.opts.Allow(policyName):
+		fmt.Fprintf(stderr, "hardness: %s: blocked by policy\n", name)
+		return 126, true
+	}
+	return cmd(ctx, &Call{
+		Args:    args,
+		Stdin:   ctxReader{ctx: ctx, r: stdin},
+		Stdout:  ctxWriter{ctx: ctx, w: stdout},
+		Stderr:  stderr,
+		Dir:     dir,
+		FS:      s.fs,
+		Getenv:  env.getenv,
+		Environ: env.environ,
+		Exec: func(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.Writer) int {
+			return s.exec(ctx, args, stdin, stdout, stderr, dir, env)
+		},
+	}), false
+}
+
+// callEnv gives a command the variables of the script.
+type callEnv struct {
+	getenv  func(string) string
+	environ func() []string
+}
+
+// exported returns the exported variables of env, as NAME=value.
+func exported(env expand.Environ) []string {
+	var out []string
+	env.Each(func(name string, vr expand.Variable) bool {
+		if vr.Exported && vr.IsSet() && vr.Kind == expand.String {
+			out = append(out, name+"="+vr.Str)
+		}
+		return true
+	})
+	return out
+}
+
+// programBuiltins are the builtins of the interpreter that are also programs
+// on a usual system, so that xargs echo runs echo.
+var programBuiltins = map[string]bool{
+	"echo": true, "printf": true, "true": true, "false": true,
+	"test": true, "[": true, "pwd": true,
+}
+
+// exec runs a command for Call.Exec: counted and recorded as one of the
+// script.
+func (s *Shell) exec(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.Writer, dir string, env callEnv) int {
+	if len(args) == 0 {
+		return 0
+	}
+	if err := ctx.Err(); err != nil {
+		return 1
+	}
+	s.mu.Lock()
+	s.started++
+	over := s.opts.MaxCommands > 0 && s.started > s.opts.MaxCommands
+	s.mu.Unlock()
+	if over {
+		// The calling command ends the script when it returns: the
+		// middleware sees the count over the limit.
+		return 126
+	}
+	if stdin == nil {
+		stdin = strings.NewReader("")
+	}
+	record := CommandRecord{Args: append([]string(nil), args...)}
+	record.ExitCode, record.Blocked = s.dispatch(ctx, args, stdin, stdout, stderr, dir, env)
+	s.mu.Lock()
+	s.records = append(s.records, record)
+	s.mu.Unlock()
+	return record.ExitCode
 }
 
 func (s *Shell) abs(ctx context.Context, p string) string {

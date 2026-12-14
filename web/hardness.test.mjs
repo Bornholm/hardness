@@ -1,7 +1,10 @@
 // End-to-end test of the WebAssembly module: node --test web/
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
+import { mkdtempSync, rmSync } from "node:fs";
 import { readFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
 import { test } from "node:test";
 
 import { PROTOCOL_VERSION, Hardness, HardnessError } from "./hardness.js";
@@ -262,7 +265,10 @@ test("reports a module whose call ran out of the call stack of the engine", asyn
       "--stack-size=100",
       "--input-type=module",
       "-e",
-      `import { readFile } from "node:fs/promises";
+      `import { mkdtempSync, rmSync } from "node:fs";
+import { readFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
        import { Hardness } from ${module("./hardness.js")};
        const hardness = await Hardness.load(await readFile(new URL(${module("./hardness.wasm")})));
        const errors = [];
@@ -313,4 +319,57 @@ test("snapshots and restores files near the quota", async () => {
   assert.equal(restored.exec(look).stdout, hardness.exec(look).stdout);
   const again = restored.changes(0);
   assert.ok(again.upserts.some((entry) => entry.path === "/home/user/b49" && entry.data === files[0].data));
+});
+
+// The WASI module of the tests of wasmhost, built for the tests below.
+const guest = (() => {
+  const out = join(mkdtempSync(join(tmpdir(), "hardness-guest-")), "guest.wasm");
+  const built = spawnSync("go", ["build", "-o", out, "./wasmhost/testdata/guest"], {
+    cwd: new URL("../mcp", import.meta.url).pathname,
+    env: { ...process.env, GOOS: "wasip1", GOARCH: "wasm" },
+    encoding: "utf8",
+  });
+  if (built.status !== 0) throw new Error(`building the guest: ${built.stderr}`);
+  return out;
+})();
+
+test("runs WebAssembly modules over the files of the shell", async (t) => {
+  const code = await readFile(guest);
+  t.after(() => rmSync(dirname(guest), { recursive: true, force: true }));
+  const hardness = await Hardness.load(wasm, {
+    modules: { guest: { description: "test module", source: code } },
+    config: { timeout_ms: 1000 },
+  });
+  let result = hardness.exec("echo hello > input.txt && guest files && cat /tmp/sub/moved.txt");
+  assert.equal(
+    result.stdout,
+    "cwd /home/user\ninput hello\nlist dir moved.txt\nhost file true\nmade by a module\nappended\n",
+    result.stderr,
+  );
+  result = hardness.exec("echo abc | guest upper | guest cat | tr B Y; export GREETING=hi; guest env 'last arg'");
+  assert.equal(result.stdout, "AYC\nhi 3 last arg\n");
+  result = hardness.exec("guest flood | guest cat | wc -l");
+  assert.equal(result.stdout.trim(), "20000");
+  result = hardness.exec('guest exit 7; echo "code $?"; guest panic; echo "code $?"');
+  assert.match(result.stdout, /code 7\ncode 2\n/);
+  assert.match(result.stderr, /on purpose/);
+  // A module waiting for its clock stops at the deadline. One that computes
+  // without calling WASI is stopped by HardnessWorker only.
+  result = hardness.exec("guest sleep; echo after");
+  assert.equal(result.timed_out, true);
+  assert.equal(hardness.exec("echo alive").stdout, "alive\n");
+
+  // A file holding a module runs once executable, compiled once.
+  hardness.restore({
+    cwd: "/home/user",
+    entries: [
+      { path: "/home", is_dir: true },
+      { path: "/home/user", is_dir: true },
+      { path: "/home/user/tool.wasm", data: Buffer.from(code).toString("base64") },
+    ],
+  });
+  result = hardness.exec('./tool.wasm env; echo "code $?"');
+  assert.match(result.stdout, /code 126/);
+  result = hardness.exec("chmod +x tool.wasm && echo hi | ./tool.wasm upper && echo hi | ./tool.wasm upper");
+  assert.equal(result.stdout, "HI\nHI\n", result.stderr);
 });

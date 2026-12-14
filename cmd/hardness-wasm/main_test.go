@@ -96,7 +96,7 @@ func TestConfigureIsTheFirstRequestOrNone(t *testing.T) {
 	}
 	session = nil
 	defer func() { session = nil }()
-	if res := call(`{"v":2,"op":"configure","config":{"deny":["ls"]}}`); !res.OK || res.Dir == "" {
+	if res := call(`{"v":3,"op":"configure","config":{"deny":["ls"]}}`); !res.OK || res.Dir == "" {
 		t.Fatalf("configure: %+v", res)
 	}
 	if res := call(`{"op":"exec","script":"ls; echo ok"}`); res.Result.Stdout != "ok\n" || !res.Result.Commands[0].Blocked {

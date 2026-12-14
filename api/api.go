@@ -21,12 +21,13 @@ import (
 	"github.com/bornholm/hardness/hostcmd"
 	"github.com/bornholm/hardness/shell"
 	"github.com/bornholm/hardness/vfs"
+	"github.com/bornholm/hardness/wasi"
 )
 
 // ProtocolVersion is the version of the requests and responses of this
 // package, and of the functions the WebAssembly module exports and imports.
 // It changes when a host written for the previous one would stop working.
-const ProtocolVersion = 2
+const ProtocolVersion = 3
 
 // MaxChunkBytes bounds the content one read_chunk or restore_write request
 // carries. ChunkBytes is the size the client functions of this package use.
@@ -42,7 +43,7 @@ type Request struct {
 	Version int `json:"v,omitempty"`
 	// Op is one of: exec, read_file, read_bytes, write_file, list_dir, stat,
 	// mkdir, remove, snapshot, changes, read_chunk, restore_begin,
-	// restore_write, restore_commit, register_commands.
+	// restore_write, restore_commit, register_commands, register_modules.
 	Op string `json:"op"`
 	// Script is the shell script of an exec request.
 	Script string `json:"script,omitempty"`
@@ -69,6 +70,9 @@ type Request struct {
 	// Commands lists the host commands a register_commands request adds
 	// to the shell.
 	Commands []hostcmd.Info `json:"commands,omitempty"`
+	// Modules lists the WebAssembly modules of the host a
+	// register_modules request adds to the shell as commands.
+	Modules []ModuleInfo `json:"modules,omitempty"`
 	// Config holds the limits and the policy of the session, for configure.
 	Config *Config `json:"config,omitempty"`
 }
@@ -151,6 +155,13 @@ type Response struct {
 	Dir string `json:"cwd"`
 }
 
+// ModuleInfo declares a WebAssembly module of the host to the shell.
+type ModuleInfo struct {
+	Name string `json:"name"`
+	// Description is shown by the help command.
+	Description string `json:"description,omitempty"`
+}
+
 // Options configures a session.
 type Options struct {
 	// FS is the filesystem of the session. Nil creates an in-memory one.
@@ -172,6 +183,10 @@ type Options struct {
 	// Host runs the commands added by register_commands requests. Nil
 	// makes those requests fail.
 	Host hostcmd.Func
+	// Modules runs WebAssembly modules: those of the host, added by
+	// register_modules requests, and the executable files of the session
+	// that hold one. Nil makes the requests fail and refuses the files.
+	Modules wasi.Host
 }
 
 // Config is what a host that only speaks the protocol can set of a session:
@@ -244,10 +259,12 @@ const MaxHostStdin = 4 << 20
 // runs it: that request would wait for the command to end.
 type Session struct {
 	// mu is held while a request is handled.
-	mu   sync.Mutex
-	sh   *shell.Shell
-	host hostcmd.Func
-	// hostCommands holds the names added by register_commands.
+	mu      sync.Mutex
+	sh      *shell.Shell
+	host    hostcmd.Func
+	modules wasi.Host
+	// hostCommands holds the names added by register_commands and
+	// register_modules.
 	hostCommands map[string]bool
 	// staged is the restore under way, between restore_begin and
 	// restore_commit.
@@ -267,13 +284,19 @@ func NewSession(opts Options) (*Session, error) {
 	} else {
 		opts.MaxBytes, opts.MaxFiles = 1<<62, maxInt
 	}
+	if opts.Modules != nil {
+		modules := opts.Modules
+		opts.Shell.RunWasm = func(ctx context.Context, c *shell.Call, code []byte) int {
+			return wasi.Run(ctx, modules, wasi.FromCode(code), c)
+		}
+	}
 	opts.Shell.FS, opts.Shell.Timeout = opts.FS, opts.Timeout
 	sh, err := shell.New(opts.Shell)
 	if err != nil {
 		return nil, err
 	}
 	commands.RegisterWith(sh, opts.Commands)
-	return &Session{sh: sh, host: opts.Host, hostCommands: map[string]bool{}, maxBytes: opts.MaxBytes, maxFiles: opts.MaxFiles}, nil
+	return &Session{sh: sh, host: opts.Host, modules: opts.Modules, hostCommands: map[string]bool{}, maxBytes: opts.MaxBytes, maxFiles: opts.MaxFiles}, nil
 }
 
 // Shell returns the underlying shell, to register more commands before the
@@ -358,6 +381,8 @@ func (s *Session) handle(ctx context.Context, req Request) (Response, error) {
 		return Response{Changes: changes}, err
 	case "register_commands":
 		return Response{}, s.registerCommands(req.Commands)
+	case "register_modules":
+		return Response{}, s.registerModules(req.Modules)
 	case "configure":
 		return Response{}, fmt.Errorf("configure: the session exists already, send it before any other request")
 	}
@@ -445,23 +470,52 @@ func (s *Session) registerCommands(infos []hostcmd.Info) error {
 	if s.host == nil {
 		return errors.New("register_commands: this session has no host to run commands")
 	}
-	seen := map[string]bool{}
-	for _, info := range infos {
-		if info.Name == "" || strings.ContainsAny(info.Name, "/ \t\n") {
-			return fmt.Errorf("register_commands: invalid command name %q", info.Name)
-		}
-		if seen[info.Name] {
-			return fmt.Errorf("register_commands: %s is listed twice", info.Name)
-		}
-		seen[info.Name] = true
-		// A builtin of the interpreter runs before any command of that name.
-		if shell.IsBuiltin(info.Name) || s.sh.Has(info.Name) && !s.hostCommands[info.Name] {
-			return fmt.Errorf("register_commands: %s is already a command of the shell", info.Name)
-		}
+	if err := s.checkNames("register_commands", infos); err != nil {
+		return err
 	}
 	for _, info := range infos {
 		s.hostCommands[info.Name] = true
 		s.sh.Register(info.Name, s.hostCommand(info))
+		s.sh.Describe(info.Name, info.Description)
+	}
+	return nil
+}
+
+// checkNames refuses names a host cannot give its commands.
+func (s *Session) checkNames(op string, infos []hostcmd.Info) error {
+	seen := map[string]bool{}
+	for _, info := range infos {
+		if info.Name == "" || strings.ContainsAny(info.Name, "/ \t\n") {
+			return fmt.Errorf("%s: invalid command name %q", op, info.Name)
+		}
+		if seen[info.Name] {
+			return fmt.Errorf("%s: %s is listed twice", op, info.Name)
+		}
+		seen[info.Name] = true
+		// A builtin of the interpreter runs before any command of that name.
+		if shell.IsBuiltin(info.Name) || s.sh.Has(info.Name) && !s.hostCommands[info.Name] {
+			return fmt.Errorf("%s: %s is already a command of the shell", op, info.Name)
+		}
+	}
+	return nil
+}
+
+// registerModules adds the modules of the host to the shell, as commands,
+// under the same rules as host commands.
+func (s *Session) registerModules(infos []ModuleInfo) error {
+	if s.modules == nil {
+		return errors.New("register_modules: this session has no host to run modules")
+	}
+	commands := make([]hostcmd.Info, len(infos))
+	for i, info := range infos {
+		commands[i] = hostcmd.Info{Name: info.Name, Description: info.Description}
+	}
+	if err := s.checkNames("register_modules", commands); err != nil {
+		return err
+	}
+	for _, info := range infos {
+		s.hostCommands[info.Name] = true
+		s.sh.Register(info.Name, wasi.Command(s.modules, info.Name))
 		s.sh.Describe(info.Name, info.Description)
 	}
 	return nil

@@ -59,6 +59,9 @@ fuzz:
 	go test -run '^$$' -fuzz '^FuzzMemory$$' -fuzztime $(FUZZTIME) ./vfs
 	go test -run '^$$' -fuzz '^FuzzClean$$' -fuzztime $(FUZZTIME) ./vfs
 	go test -run '^$$' -fuzz '^FuzzCommands$$' -fuzztime $(FUZZTIME) ./commands
+	go test -run '^$$' -fuzz '^FuzzAwk$$' -fuzztime $(FUZZTIME) ./commands
+	go test -run '^$$' -fuzz '^FuzzDiff$$' -fuzztime $(FUZZTIME) ./commands
+	go test -run '^$$' -fuzz '^FuzzFunctions$$' -fuzztime $(FUZZTIME) ./wasi
 	go test -run '^$$' -fuzz '^FuzzHandleJSON$$' -fuzztime $(FUZZTIME) ./api
 	go test -run '^$$' -fuzz '^FuzzRun$$' -fuzztime $(FUZZTIME) ./shell
 
