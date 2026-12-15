@@ -370,8 +370,11 @@ func (r *Runner) builtin(ctx context.Context, pos syntax.Pos, name string, args 
 		args := fp.args()
 		for _, arg := range args {
 			if mode == "-p" || mode == "-P" {
-				if path, err := LookPathDir(r.Dir, r.writeEnv, arg); err == nil {
-					r.outf("%s\n", path)
+				if path, err := r.lookPath(ctx, arg); err == nil {
+					// hardness: a command with no file has no path to print.
+					if path != arg || strings.Contains(arg, "/") {
+						r.outf("%s\n", path)
+					}
 				} else {
 					anyNotFound = true
 				}
@@ -411,7 +414,7 @@ func (r *Runner) builtin(ctx context.Context, pos syntax.Pos, name string, args 
 				}
 				continue
 			}
-			if IsBuiltin(arg) {
+			if IsRunnableBuiltin(arg) { // hardness: not the unimplemented ones
 				if mode == "-t" {
 					r.out("builtin\n")
 				} else {
@@ -419,10 +422,14 @@ func (r *Runner) builtin(ctx context.Context, pos syntax.Pos, name string, args 
 				}
 				continue
 			}
-			if path, err := LookPathDir(r.Dir, r.writeEnv, arg); err == nil {
-				if mode == "-t" {
+			if path, err := r.lookPath(ctx, arg); err == nil {
+				switch {
+				case mode == "-t":
 					r.out("file\n")
-				} else {
+				case path == arg && !strings.Contains(arg, "/"):
+					// hardness: a command with no file.
+					r.outf("%s is a command\n", arg)
+				default:
 					r.outf("%s is %s\n", arg, path)
 				}
 				continue
@@ -562,6 +569,9 @@ func (r *Runner) builtin(ctx context.Context, pos syntax.Pos, name string, args 
 			switch flag := fp.flag(); flag {
 			case "-v":
 				show = true
+			case "-V":
+				// hardness: says what each name is, as type does.
+				return r.builtin(ctx, pos, "type", fp.args())
 			default:
 				return failf(2, "command: invalid option %q\n", flag)
 			}
@@ -578,18 +588,18 @@ func (r *Runner) builtin(ctx context.Context, pos syntax.Pos, name string, args 
 			exit = r.exit
 			return exit
 		}
-		last := uint8(0)
+		// hardness: fails if any name is missing, not only the last one.
+		failed := uint8(0)
 		for _, arg := range args {
-			last = 0
-			if r.Funcs[arg] != nil || IsBuiltin(arg) {
+			if r.Funcs[arg] != nil || IsRunnableBuiltin(arg) { // hardness: not the unimplemented ones
 				r.outf("%s\n", arg)
-			} else if path, err := LookPathDir(r.Dir, r.writeEnv, arg); err == nil {
+			} else if path, err := r.lookPath(ctx, arg); err == nil {
 				r.outf("%s\n", path)
 			} else {
-				last = 1
+				failed = 1
 			}
 		}
-		exit.code = last
+		exit.code = failed
 	case "dirs":
 		for i, dir := range slices.Backward(r.dirStack) {
 			r.outf("%s", dir)

@@ -130,8 +130,10 @@ func tee(ctx context.Context, c *shell.Call) int {
 	return code
 }
 
+// ls never lists . or .., with or without -a or -A: the two options are the
+// same here.
 func ls(ctx context.Context, c *shell.Call) int {
-	f, err := parseFlags(c.Args[1:], "la1Rh")
+	f, err := parseFlags(c.Args[1:], "laA1Rh")
 	if err != nil {
 		c.Errorf("%v", err)
 		return 2
@@ -171,7 +173,7 @@ func ls(ctx context.Context, c *shell.Call) int {
 		entries, _ := c.FS.ReadDir(p)
 		var dirs []string
 		for _, entry := range entries {
-			if strings.HasPrefix(entry.Name(), ".") && !f.has('a') {
+			if strings.HasPrefix(entry.Name(), ".") && !f.has('a') && !f.has('A') {
 				continue
 			}
 			entryInfo, _ := entry.Info()
@@ -220,6 +222,68 @@ func mkdir(ctx context.Context, c *shell.Call) int {
 		}
 	}
 	return code
+}
+
+// rmdir removes empty directories; -p removes each parent named in the path
+// too, as long as it is empty.
+func rmdir(ctx context.Context, c *shell.Call) int {
+	f, err := parseFlags(c.Args[1:], "p")
+	if err != nil || len(f.rest) == 0 {
+		c.Errorf("usage: rmdir [-p] DIR...")
+		return 2
+	}
+	code := 0
+	for _, name := range f.rest {
+		names := []string{name}
+		if f.has('p') {
+			for d := path.Dir(strings.TrimRight(name, "/")); d != "." && d != "/"; d = path.Dir(d) {
+				names = append(names, d)
+			}
+		}
+		for _, n := range names {
+			if why := removeEmptyDir(c, n); why != "" {
+				c.Errorf("failed to remove '%s': %s", n, why)
+				code = 1
+				break
+			}
+		}
+	}
+	return code
+}
+
+// removeEmptyDir removes the directory name when it is empty, and returns
+// why it could not, as GNU rmdir says it, or "".
+func removeEmptyDir(c *shell.Call, name string) string {
+	// Like GNU rmdir, refuse . and .., and do not remove the working
+	// directory of the script or the root under another name either.
+	switch base := path.Base(name); {
+	case name == "":
+		return "No such file or directory"
+	case base == "." || base == "..":
+		return "Invalid argument"
+	}
+	p := c.Path(name)
+	if p == "/" || p == c.Path(".") {
+		return "Device or resource busy"
+	}
+	info, err := c.FS.Stat(p)
+	switch {
+	case err != nil:
+		return errText(err)
+	case !info.IsDir():
+		return "Not a directory"
+	}
+	entries, err := c.FS.ReadDir(p)
+	switch {
+	case err != nil:
+		return errText(err)
+	case len(entries) > 0:
+		return "Directory not empty"
+	}
+	if err := c.FS.Remove(p); err != nil {
+		return errText(err)
+	}
+	return ""
 }
 
 func rm(ctx context.Context, c *shell.Call) int {

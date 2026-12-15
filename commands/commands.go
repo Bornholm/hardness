@@ -50,6 +50,7 @@ func New(o Options) map[string]shell.Command {
 		"mkdir":    mkdir,
 		"mv":       mv,
 		"rm":       rm,
+		"rmdir":    rmdir,
 		"sed":      sed,
 		"seq":      seq,
 		"sort":     o.sort,
@@ -63,15 +64,41 @@ func New(o Options) map[string]shell.Command {
 	}
 }
 
-// Register adds every command of the package to the shell, plus "help", with
-// the default options.
+// Register adds every command of the package to the shell, plus "help" and
+// "which", with the default options.
 func Register(s *shell.Shell) { RegisterWith(s, Options{}) }
 
-// RegisterWith adds every command of the package to the shell, plus "help".
+// RegisterWith adds every command of the package to the shell, plus "help"
+// and "which".
 func RegisterWith(s *shell.Shell, o Options) {
 	for name, cmd := range New(o) {
 		s.Register(name, cmd)
 	}
+	// which prints each command a script can run, as command -v does, and
+	// fails when one is missing. Like the which of a system, it does not see
+	// the functions of the script. -a is accepted, there is one of each.
+	s.Register("which", func(ctx context.Context, c *shell.Call) int {
+		f, err := parseFlags(c.Args[1:], "as")
+		if err != nil || len(f.rest) == 0 {
+			c.Errorf("usage: which [-as] COMMAND...")
+			return 2
+		}
+		code := 0
+		for _, name := range f.rest {
+			// A builtin runs before a command of the same name.
+			found, ok := name, shell.IsRunnableBuiltin(name)
+			if !ok {
+				found, ok = s.Lookup(c.Dir, name)
+			}
+			switch {
+			case !ok:
+				code = 1
+			case !f.has('s'):
+				fmt.Fprintln(c.Stdout, found)
+			}
+		}
+		return code
+	})
 	s.Register("help", func(ctx context.Context, c *shell.Call) int {
 		var plain, described []string
 		for _, name := range s.Commands() {
@@ -86,7 +113,7 @@ func RegisterWith(s *shell.Shell, o Options) {
 			}
 		}
 		fmt.Fprintln(c.Stdout, "Commands:", strings.Join(plain, " "))
-		fmt.Fprintln(c.Stdout, "Shell builtins: cd pwd echo printf test read export set unset exit true false")
+		fmt.Fprintln(c.Stdout, "Shell builtins: cd pwd echo printf test read export set unset exit true false type command")
 		if len(described) > 0 {
 			fmt.Fprintln(c.Stdout, "More commands:")
 			for _, name := range described {

@@ -158,6 +158,17 @@ mkdir d
 mkdir -p d; echo $?
 mkdir x/y
 mkdir a b; ls ## mkdir a b; ls -p
+ls -A d ## ls -Ap d
+mkdir -p a/b/c; rmdir a/b/c; echo $?; ls a/b
+mkdir -p a/b/c; rmdir a; echo $?; ls ## mkdir -p a/b/c; rmdir a; echo $?; ls -p
+mkdir -p a/b/c; rmdir -p a/b/c; echo $?; ls ## mkdir -p a/b/c; rmdir -p a/b/c; echo $?; ls -p
+mkdir -p a/b; touch a/f; rmdir -p a/b; echo $?; ls a
+mkdir a b; rmdir a missing b; echo $?; ls ## mkdir a b; rmdir a missing b; echo $?; ls -p
+rmdir fruits; echo $?
+mkdir e2; cd e2; rmdir .; echo $?; cd ..; test -d e2 && echo yes
+mkdir -p a/b; cd a/b; rmdir ..; echo $?
+rmdir ""; echo $?
+mkdir -p a/b; rmdir a/b/.; echo $?; ls a ## mkdir -p a/b; rmdir a/b/.; echo $?; ls -p a
 rm fruits; ls ## rm fruits; ls -p
 rm missing
 rm -f missing

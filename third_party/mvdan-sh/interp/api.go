@@ -103,6 +103,10 @@ type Runner struct {
 	// statHandler is a function responsible for getting file stat. It must be non-nil.
 	statHandler StatHandlerFunc
 
+	// lookupHandler finds commands for type and command -v. hardness: nil
+	// looks in $PATH.
+	lookupHandler LookupHandlerFunc
+
 	stdin  io.ReadCloser // leash2: any reader, pipes are in-memory
 	stdout io.Writer
 	stderr io.Writer
@@ -793,6 +797,7 @@ func (r *Runner) Reset() {
 		openHandler:    r.openHandler,
 		readDirHandler: r.readDirHandler,
 		statHandler:    r.statHandler,
+		lookupHandler:  r.lookupHandler,
 		limits:         r.limits,
 
 		// These can be set by functions like [Dir] or [Params], but
@@ -980,6 +985,7 @@ func (r *Runner) subshell(background bool) *Runner {
 		openHandler:    r.openHandler,
 		readDirHandler: r.readDirHandler,
 		statHandler:    r.statHandler,
+		lookupHandler:  r.lookupHandler,
 		stdin:          r.stdin,
 		stdout:         r.stdout,
 		stderr:         r.stderr,

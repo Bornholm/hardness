@@ -212,6 +212,7 @@ func New(opts Options) (*Shell, error) {
 		interp.OpenHandler(s.open),
 		interp.ReadDirHandler2(s.readDir),
 		interp.StatHandler(s.stat),
+		interp.LookupHandler(s.lookup),
 		interp.Limits(opts.MaxValueBytes, opts.MaxWords, opts.MaxDepth),
 	)
 	if err != nil {
@@ -430,9 +431,45 @@ func unsupported(file *syntax.File) string {
 	return reason
 }
 
+// Lookup tells whether a script in dir can run name as a command, other
+// than a builtin of the interpreter or a function, and how type and
+// command -v show it: the name of a registered command, or the path of an
+// executable file. What the policy refuses is not found.
+func (s *Shell) Lookup(dir, name string) (string, bool) {
+	if !strings.Contains(name, "/") {
+		_, ok := s.commands[name]
+		return name, ok && s.Allowed(name)
+	}
+	p := (&Call{Dir: dir}).Path(name)
+	info, err := s.fs.Stat(p)
+	if err != nil || info.IsDir() || info.Mode()&0o111 == 0 {
+		return "", false
+	}
+	// What runFile and runWasmFile would refuse is not found either.
+	if s.isWasmFile(p) {
+		return name, s.opts.RunWasm != nil && s.Allowed("wasm")
+	}
+	data, err := vfs.ReadFile(s.fs, p)
+	if err != nil {
+		return "", false
+	}
+	if interpreter := shebang(data); interpreter != "" && !isShell(interpreter) {
+		return "", false
+	}
+	return name, s.Allowed("sh") && s.refused(string(data)) == ""
+}
+
+func (s *Shell) lookup(ctx context.Context, dir, name string) (string, bool) {
+	return s.Lookup(dir, name)
+}
+
 // IsBuiltin tells whether name is a builtin of the interpreter, such as echo
 // or cd. A builtin runs before any registered command of the same name.
 func IsBuiltin(name string) bool { return interp.IsBuiltin(name) }
+
+// IsRunnableBuiltin tells whether name is a builtin the interpreter runs:
+// IsBuiltin also counts kill, jobs and the others it does not implement.
+func IsRunnableBuiltin(name string) bool { return interp.IsRunnableBuiltin(name) }
 
 func (s *Shell) execMiddleware(next interp.ExecHandlerFunc) interp.ExecHandlerFunc {
 	return func(ctx context.Context, args []string) error {

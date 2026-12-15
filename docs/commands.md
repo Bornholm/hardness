@@ -85,7 +85,14 @@ diffutils and findutils.
 - Patterns are POSIX ones, basic or extended, without backreferences.
 - `sed` has the commands `s`, `y`, `p`, `d`, `q` and blocks, with line, `$`,
   regular expression and range addresses.
-- `ls` marks directories with a slash, as `ls -p` does.
+- `ls` marks directories with a slash, as `ls -p` does. It never lists `.`
+  and `..`, so `-a` and `-A` are the same.
+- `which`, `type` and `command -v` find the commands a script can run: the
+  built-in ones, the host commands and the modules, under their names, and
+  executable files by their paths when they would run. What the policy
+  refuses is not found, so `command -v jq >/dev/null` tells whether `jq` will
+  run. `which`, as on a system, does not see the functions of the script.
+- `rmdir` refuses `.`, `..` and the working directory of the script.
 - `awk` is POSIX awk without the gawk extensions. `for (k in a)` lists the
   keys in sorted order. `print | "cmd"` runs `cmd` when the stream is closed,
   on everything printed to it.

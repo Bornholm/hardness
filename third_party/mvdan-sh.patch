@@ -953,16 +953,20 @@ diff -ruN a/mvdan-sh/interp/api.go b/mvdan-sh/interp/api.go
  	// Env specifies the initial environment for the interpreter, which must
  	// not be nil. It can only be set via [Env].
  	//
-@@ -97,7 +103,7 @@
+@@ -97,7 +103,11 @@
  	// statHandler is a function responsible for getting file stat. It must be non-nil.
  	statHandler StatHandlerFunc
  
 -	stdin  *os.File // e.g. the read end of a pipe
++	// lookupHandler finds commands for type and command -v. hardness: nil
++	// looks in $PATH.
++	lookupHandler LookupHandlerFunc
++
 +	stdin  io.ReadCloser // leash2: any reader, pipes are in-memory
  	stdout io.Writer
  	stderr io.Writer
  
-@@ -150,7 +156,7 @@
+@@ -150,7 +160,7 @@
  	origDir    string
  	origParams []string
  	origOpts   runnerOpts
@@ -971,7 +975,7 @@ diff -ruN a/mvdan-sh/interp/api.go b/mvdan-sh/interp/api.go
  	origStdout io.Writer
  	origStderr io.Writer
  
-@@ -332,13 +338,7 @@
+@@ -332,13 +342,7 @@
  		if err != nil {
  			return fmt.Errorf("could not get absolute dir: %w", err)
  		}
@@ -986,7 +990,7 @@ diff -ruN a/mvdan-sh/interp/api.go b/mvdan-sh/interp/api.go
  		r.Dir = path
  		return nil
  	}
-@@ -510,22 +510,14 @@
+@@ -510,22 +514,14 @@
  	}
  }
  
@@ -1013,15 +1017,24 @@ diff -ruN a/mvdan-sh/interp/api.go b/mvdan-sh/interp/api.go
  	}
  }
  
-@@ -801,6 +793,7 @@
+@@ -801,6 +797,8 @@
  		openHandler:    r.openHandler,
  		readDirHandler: r.readDirHandler,
  		statHandler:    r.statHandler,
++		lookupHandler:  r.lookupHandler,
 +		limits:         r.limits,
  
  		// These can be set by functions like [Dir] or [Params], but
  		// builtins can overwrite them; reset the fields to whatever the
-@@ -997,6 +990,9 @@
+@@ -987,6 +985,7 @@
+ 		openHandler:    r.openHandler,
+ 		readDirHandler: r.readDirHandler,
+ 		statHandler:    r.statHandler,
++		lookupHandler:  r.lookupHandler,
+ 		stdin:          r.stdin,
+ 		stdout:         r.stdout,
+ 		stderr:         r.stderr,
+@@ -997,6 +996,9 @@
  		lastExit:       r.lastExit,
  
  		origStdout: r.origStdout, // used for process substitutions
@@ -1180,7 +1193,48 @@ diff -ruN a/mvdan-sh/interp/builtin.go b/mvdan-sh/interp/builtin.go
  		"let", // NOTE: our parser treats this as a keyword
  		"local",
  		"logout",
-@@ -447,7 +444,12 @@
+@@ -373,8 +370,11 @@
+ 		args := fp.args()
+ 		for _, arg := range args {
+ 			if mode == "-p" || mode == "-P" {
+-				if path, err := LookPathDir(r.Dir, r.writeEnv, arg); err == nil {
+-					r.outf("%s\n", path)
++				if path, err := r.lookPath(ctx, arg); err == nil {
++					// hardness: a command with no file has no path to print.
++					if path != arg || strings.Contains(arg, "/") {
++						r.outf("%s\n", path)
++					}
+ 				} else {
+ 					anyNotFound = true
+ 				}
+@@ -414,7 +414,7 @@
+ 				}
+ 				continue
+ 			}
+-			if IsBuiltin(arg) {
++			if IsRunnableBuiltin(arg) { // hardness: not the unimplemented ones
+ 				if mode == "-t" {
+ 					r.out("builtin\n")
+ 				} else {
+@@ -422,10 +422,14 @@
+ 				}
+ 				continue
+ 			}
+-			if path, err := LookPathDir(r.Dir, r.writeEnv, arg); err == nil {
+-				if mode == "-t" {
++			if path, err := r.lookPath(ctx, arg); err == nil {
++				switch {
++				case mode == "-t":
+ 					r.out("file\n")
+-				} else {
++				case path == arg && !strings.Contains(arg, "/"):
++					// hardness: a command with no file.
++					r.outf("%s is a command\n", arg)
++				default:
+ 					r.outf("%s is %s\n", arg, path)
+ 				}
+ 				continue
+@@ -447,7 +451,12 @@
  		if err != nil {
  			return failf(1, "eval: %v\n", err)
  		}
@@ -1193,7 +1247,7 @@ diff -ruN a/mvdan-sh/interp/builtin.go b/mvdan-sh/interp/builtin.go
  		exit = r.exit
  	case "source", ".":
  		if len(args) < 1 {
-@@ -476,6 +478,14 @@
+@@ -476,6 +485,14 @@
  		oldParams := r.Params
  		oldSourceSetParams := r.sourceSetParams
  		oldInSource := r.inSource
@@ -1208,7 +1262,7 @@ diff -ruN a/mvdan-sh/interp/builtin.go b/mvdan-sh/interp/builtin.go
  
  		// If we run "source file args...", set said args as parameters.
  		// Otherwise, keep the current parameters.
-@@ -488,7 +498,13 @@
+@@ -488,7 +505,13 @@
  		// parameters.
  		r.sourceSetParams = false
  		r.inSource = true // know that we're inside a sourced script.
@@ -1222,7 +1276,7 @@ diff -ruN a/mvdan-sh/interp/builtin.go b/mvdan-sh/interp/builtin.go
  
  		// If we modified the parameters and the sourced file didn't
  		// explicitly set them, we restore the old ones.
-@@ -497,6 +513,7 @@
+@@ -497,6 +520,7 @@
  		}
  		r.sourceSetParams = oldSourceSetParams
  		r.inSource = oldInSource
@@ -1230,7 +1284,7 @@ diff -ruN a/mvdan-sh/interp/builtin.go b/mvdan-sh/interp/builtin.go
  
  		exit = r.exit
  		exit.returning = false
-@@ -521,7 +538,11 @@
+@@ -521,7 +545,11 @@
  			exit.code = 2
  			return exit
  		}
@@ -1242,7 +1296,42 @@ diff -ruN a/mvdan-sh/interp/builtin.go b/mvdan-sh/interp/builtin.go
  	case "exec":
  		// TODO: Consider unix.Exec, i.e. actually replacing
  		// the process. It's in theory what a shell should do,
-@@ -699,8 +720,8 @@
+@@ -541,6 +569,9 @@
+ 			switch flag := fp.flag(); flag {
+ 			case "-v":
+ 				show = true
++			case "-V":
++				// hardness: says what each name is, as type does.
++				return r.builtin(ctx, pos, "type", fp.args())
+ 			default:
+ 				return failf(2, "command: invalid option %q\n", flag)
+ 			}
+@@ -557,18 +588,18 @@
+ 			exit = r.exit
+ 			return exit
+ 		}
+-		last := uint8(0)
++		// hardness: fails if any name is missing, not only the last one.
++		failed := uint8(0)
+ 		for _, arg := range args {
+-			last = 0
+-			if r.Funcs[arg] != nil || IsBuiltin(arg) {
++			if r.Funcs[arg] != nil || IsRunnableBuiltin(arg) { // hardness: not the unimplemented ones
+ 				r.outf("%s\n", arg)
+-			} else if path, err := LookPathDir(r.Dir, r.writeEnv, arg); err == nil {
++			} else if path, err := r.lookPath(ctx, arg); err == nil {
+ 				r.outf("%s\n", path)
+ 			} else {
+-				last = 1
++				failed = 1
+ 			}
+ 		}
+-		exit.code = last
++		exit.code = failed
+ 	case "dirs":
+ 		for i, dir := range slices.Backward(r.dirStack) {
+ 			r.outf("%s", dir)
+@@ -699,8 +730,8 @@
  		var line []byte
  		var err error
  		if silent {
@@ -1253,7 +1342,7 @@ diff -ruN a/mvdan-sh/interp/builtin.go b/mvdan-sh/interp/builtin.go
  		} else {
  			line, err = r.readLine(ctx, raw)
  		}
-@@ -1037,7 +1058,7 @@
+@@ -1037,7 +1068,7 @@
  
  	stopc := make(chan struct{})
  	stop := context.AfterFunc(ctx, func() {
@@ -1262,7 +1351,7 @@ diff -ruN a/mvdan-sh/interp/builtin.go b/mvdan-sh/interp/builtin.go
  		close(stopc)
  	})
  	defer func() {
-@@ -1045,7 +1066,7 @@
+@@ -1045,7 +1076,7 @@
  			// The AfterFunc was started.
  			// Wait for it to complete, and reset the file's deadline.
  			<-stopc
@@ -1428,6 +1517,57 @@ diff -ruN a/mvdan-sh/interp/limits_hardness.go b/mvdan-sh/interp/limits_hardness
 +	err := fmt.Errorf(format, a...)
 +	r.errf("%v\n", err)
 +	return err
++}
+diff -ruN a/mvdan-sh/interp/lookup_hardness.go b/mvdan-sh/interp/lookup_hardness.go
+--- a/mvdan-sh/interp/lookup_hardness.go
++++ b/mvdan-sh/interp/lookup_hardness.go
+@@ -0,0 +1,47 @@
++package interp
++
++import (
++	"context"
++	"errors"
++)
++
++// LookupHandlerFunc tells type, command -v and command -V whether name runs
++// a command that is not a builtin or a function, and what to print for it:
++// a path, or the name itself for a command with no file. dir is the working
++// directory of the script.
++type LookupHandlerFunc func(ctx context.Context, dir, name string) (string, bool)
++
++// LookupHandler sets how type and command -v find commands. Without it they
++// look name up in $PATH on the disk of the machine, which a runner that
++// executes no program of the machine has no use for.
++func LookupHandler(f LookupHandlerFunc) RunnerOption {
++	return func(r *Runner) error {
++		r.lookupHandler = f
++		return nil
++	}
++}
++
++var errNotFound = errors.New("not found")
++
++// lookPath finds name for type and command.
++func (r *Runner) lookPath(ctx context.Context, name string) (string, error) {
++	if r.lookupHandler == nil {
++		return LookPathDir(r.Dir, r.writeEnv, name)
++	}
++	if p, ok := r.lookupHandler(ctx, r.Dir, name); ok {
++		return p, nil
++	}
++	return "", errNotFound
++}
++
++// IsRunnableBuiltin tells whether name is a builtin that this interpreter
++// runs: IsBuiltin also lists the builtins of POSIX and Bash it does not
++// implement, which fail with "unimplemented builtin".
++func IsRunnableBuiltin(name string) bool {
++	switch name {
++	case "bg", "fg", "jobs", "kill", "newgrp", "umask", "fc", "times", "bind", "caller",
++		"compgen", "complete", "compopt", "disown", "enable", "history", "logout", "suspend", "ulimit":
++		return false
++	}
++	return IsBuiltin(name)
 +}
 diff -ruN a/mvdan-sh/interp/os_notunix.go b/mvdan-sh/interp/os_notunix.go
 --- a/mvdan-sh/interp/os_notunix.go

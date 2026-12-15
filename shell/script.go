@@ -83,6 +83,7 @@ func (s *Shell) runScript(ctx context.Context, c *Call, name string, src io.Read
 		interp.OpenHandler(s.open),
 		interp.ReadDirHandler2(s.readDir),
 		interp.StatHandler(s.stat),
+		interp.LookupHandler(s.lookup),
 		interp.Limits(s.opts.MaxValueBytes, s.opts.MaxWords, s.opts.MaxDepth-used),
 	)
 	if err != nil {

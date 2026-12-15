@@ -765,6 +765,61 @@
   "code": 0
  },
  {
+  "script": "ls -A d",
+  "stdout": "sub/\nx\n",
+  "code": 0
+ },
+ {
+  "script": "mkdir -p a/b/c; rmdir a/b/c; echo $?; ls a/b",
+  "stdout": "0\n",
+  "code": 0
+ },
+ {
+  "script": "mkdir -p a/b/c; rmdir a; echo $?; ls",
+  "stdout": "1\na/\ncolon\nd/\ne/\nempty\nfruits\nhello\nnonl\nnums\nwords\n",
+  "code": 0
+ },
+ {
+  "script": "mkdir -p a/b/c; rmdir -p a/b/c; echo $?; ls",
+  "stdout": "0\ncolon\nd/\ne/\nempty\nfruits\nhello\nnonl\nnums\nwords\n",
+  "code": 0
+ },
+ {
+  "script": "mkdir -p a/b; touch a/f; rmdir -p a/b; echo $?; ls a",
+  "stdout": "1\nf\n",
+  "code": 0
+ },
+ {
+  "script": "mkdir a b; rmdir a missing b; echo $?; ls",
+  "stdout": "1\ncolon\nd/\ne/\nempty\nfruits\nhello\nnonl\nnums\nwords\n",
+  "code": 0
+ },
+ {
+  "script": "rmdir fruits; echo $?",
+  "stdout": "1\n",
+  "code": 0
+ },
+ {
+  "script": "mkdir e2; cd e2; rmdir .; echo $?; cd ..; test -d e2 \u0026\u0026 echo yes",
+  "stdout": "1\nyes\n",
+  "code": 0
+ },
+ {
+  "script": "mkdir -p a/b; cd a/b; rmdir ..; echo $?",
+  "stdout": "1\n",
+  "code": 0
+ },
+ {
+  "script": "rmdir \"\"; echo $?",
+  "stdout": "1\n",
+  "code": 0
+ },
+ {
+  "script": "mkdir -p a/b; rmdir a/b/.; echo $?; ls a",
+  "stdout": "1\nb/\n",
+  "code": 0
+ },
+ {
   "script": "rm fruits; ls",
   "stdout": "colon\nd/\ne/\nempty\nhello\nnonl\nnums\nwords\n",
   "code": 0
