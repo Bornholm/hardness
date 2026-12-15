@@ -1,0 +1,66 @@
+name: modules
+
+# Builds the WASI modules of scripts/wasi-modules.sh and tests them in
+# hardness. release.yml calls it and publishes what it built; it also runs on
+# its own when the build or hardness changes, so that a tag does not find it
+# broken.
+on:
+  workflow_call:
+    inputs:
+      ref:
+        description: "the commit to build; empty for the one that triggered the caller"
+        type: string
+        default: ""
+  workflow_dispatch:
+  push:
+    branches: [main]
+    # The build, and what its test runs the modules in.
+    paths:
+      - scripts/wasi-modules.sh
+      - scripts/wasi-modules-test.mjs
+      - scripts/wasm-max-memory/**
+      - .github/workflows/modules.yml
+      - web/**
+      - "**.go"
+      - go.mod
+      - go.sum
+      - Makefile
+  pull_request:
+    # The build, and what its test runs the modules in.
+    paths:
+      - scripts/wasi-modules.sh
+      - scripts/wasi-modules-test.mjs
+      - scripts/wasm-max-memory/**
+      - .github/workflows/modules.yml
+      - web/**
+      - "**.go"
+      - go.mod
+      - go.sum
+      - Makefile
+
+permissions:
+  contents: read
+
+jobs:
+  modules:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.ref }}
+      - uses: actions/setup-go@v7
+        with:
+          go-version: "1.27"
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
+      - name: Build
+        run: WORK="$RUNNER_TEMP/modules" scripts/wasi-modules.sh dist/modules
+      - name: Test in hardness
+        run: make build && node scripts/wasi-modules-test.mjs dist/modules
+      - uses: actions/upload-artifact@v7
+        with:
+          name: modules
+          path: dist/modules/
+          if-no-files-found: error
+          retention-days: 7

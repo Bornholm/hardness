@@ -16,7 +16,10 @@ permissions:
   packages: write
 
 jobs:
+  # goreleaser publishes the release: it waits for the modules to build and
+  # pass their tests, so that no release goes out without them.
   release:
+    needs: [modules]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -41,3 +44,25 @@ jobs:
           args: release --clean
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+  modules:
+    uses: ./.github/workflows/modules.yml
+    permissions:
+      contents: read
+    with:
+      ref: ${{ inputs.tag }}
+
+  # Adds the modules to the release that goreleaser made.
+  publish-modules:
+    needs: [release, modules]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: modules
+          path: modules
+      - name: Upload
+        run: gh release upload "$TAG" modules/* --clobber --repo "$GITHUB_REPOSITORY"
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ inputs.tag || github.ref_name }}

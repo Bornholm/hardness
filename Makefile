@@ -5,7 +5,7 @@ ADDR ?= 127.0.0.1:8787
 # Host names the demo is reached by, besides localhost: HOSTS=my-tunnel.example
 HOSTS ?=
 
-.PHONY: build build-mcp test test-browser check-types check-size check-fork lint fuzz demo clean
+.PHONY: build build-mcp modules test test-browser check-types check-size check-fork lint fuzz demo clean
 
 # Build the WebAssembly module with Go, as a WASI reactor. The Go linker does
 # not declare a maximum memory: wasm-max-memory writes one into the module, so
@@ -19,6 +19,12 @@ build:
 # Build the MCP server → ./hardness-mcp, with the module inside.
 build-mcp: build
 	cd mcp && go build -trimpath -o ../hardness-mcp ./cmd/hardness-mcp
+
+# Build CPython, SQLite and jq for WASI into dist/modules, then run them in
+# hardness. See scripts/wasi-modules.sh for what it needs.
+modules: build
+	scripts/wasi-modules.sh dist/modules
+	node scripts/wasi-modules-test.mjs dist/modules
 
 # Go tests run natively, then the built module is tested under Node.
 test: build

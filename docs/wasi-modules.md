@@ -119,65 +119,68 @@ computes without calling WASI is a different case:
   5 seconds, as `interrupt()` does;
 - `Hardness` runs on the calling thread, which stays blocked.
 
-## Tested programs
+## Modules in each release
+
+Each release carries modules built for hardness, next to `hardness.wasm`:
+
+| File | What | Size |
+|---|---|---|
+| `python.wasm` | CPython 3.15 | 8.1 MB |
+| `python-lib.tar.gz` | its standard library, a base for `/usr/local/lib` | 2.9 MB |
+| `python-lib-compiled.tar.gz` | the same, each module compiled | 7.6 MB |
+| `sqlite3.wasm` | the `sqlite3` shell, SQLite 3.55 | 1.7 MB |
+| `jq.wasm` | jq 1.8 | 1.3 MB |
+| `modules-licenses.txt` | their licenses | |
+| `modules-checksums.txt` | their SHA-256 | |
+
+`scripts/wasi-modules.sh` builds them on Linux x86_64, from sources at pinned
+versions, each checked against its SHA-256. `scripts/wasi-modules-test.mjs`
+runs them in hardness. The `modules` workflow runs both when the build or
+hardness changes, and the release workflow before it publishes. `make modules`
+does the same locally.
+
+A page serves its own copy of these files:
+
+```js
+const here = (file) => new URL(`./${file}`, import.meta.url);
+const hardness = await Hardness.load(here("hardness.wasm"), {
+  modules: {
+    python3: { source: here("python.wasm") },
+    sqlite3: { source: here("sqlite3.wasm") },
+    jq: { source: here("jq.wasm") },
+  },
+  base: [{ path: "/usr/local/lib", source: here("python-lib.tar.gz") }],
+});
+```
 
 ### CPython
 
-CPython 3.15 built for WASI looks for its standard library under
-`/usr/local/lib/python3.15`. That is about 13 MB and 600 files, 2.9 MB as a
-gzipped tar archive, which makes a good base:
+CPython looks for its standard library under `/usr/local/lib/python3.15`.
+The two archives hold the same library, without the tests, IDLE, tkinter,
+venv and ensurepip. They trade load time against the time of each run, as
+measured in Node:
 
-```sh
-tar -czf python-lib.tar.gz -C dist/lib python3.15
-```
+| Base | Load | Each `python3 -c 'import json, csv, re, datetime'` |
+|---|---|---|
+| `python-lib.tar.gz` | 0.6 s | 250 ms |
+| `python-lib-compiled.tar.gz` | 2.1 s | 80 ms |
 
-The module loads it in about 400 ms in Node, and Python starts in about
-380 ms:
+With `python-lib.tar.gz`, Python compiles each module it imports, and writes
+the result into `__pycache__` next to it. Below the base, those files land in
+the session. `PYTHONDONTWRITEBYTECODE=1` stops that:
 
 ```sh
 export PYTHONDONTWRITEBYTECODE=1
 python3 -c 'import sys; print(sys.version)'
 ```
 
-Python writes the compiled form of each module it imports into
-`__pycache__` next to it. Below the base, those files would land in the
-session. `PYTHONDONTWRITEBYTECODE=1` stops that. An archive that already holds
-the `__pycache__` directories also avoids it, and Python then starts faster.
-
 Files, pipes, environment variables, exit codes, `json`, `csv` and `hashlib`
-work. Sockets don't. The build tested has no `sqlite3` module.
+work. Sockets don't, and there is no `sqlite3` module. Set
+`PYTHONUNBUFFERED=1` for `onOutput` to get the output of `print` as it comes.
 
 ### SQLite
 
-The `sqlite3` shell builds with wasi-sdk from the amalgamation. WASI has no
-`popen`, so a header that makes it fail goes in with `-include`:
-
-```c
-/* nopopen.h */
-#include <errno.h>
-#include <stdio.h>
-static inline FILE *popen(const char *cmd, const char *mode) {
-  (void)cmd;
-  (void)mode;
-  errno = ENOSYS;
-  return NULL;
-}
-static inline int pclose(FILE *f) {
-  (void)f;
-  return -1;
-}
-```
-
-```sh
-$SDK/bin/clang --target=wasm32-wasip1 --sysroot=$SDK/share/wasi-sysroot -O2 \
-  -include nopopen.h -o sqlite3.wasm shell.c sqlite3.c \
-  -DSQLITE_THREADSAFE=0 -DSQLITE_OMIT_LOAD_EXTENSION -DSQLITE_OMIT_WAL \
-  -DSQLITE_NOHAVE_SYSTEM \
-  -D_WASI_EMULATED_SIGNAL -D_WASI_EMULATED_PROCESS_CLOCKS -D_WASI_EMULATED_GETPID \
-  -lwasi-emulated-signal -lwasi-emulated-process-clocks -lwasi-emulated-getpid
-```
-
-The result is 1.7 MB. SQLite 3.55 then works on the shell's files:
+The `sqlite3` shell runs on the files of the shell:
 
 ```sh
 sqlite3 notes.db 'create table notes(title text); insert into notes values ("one")'
@@ -187,4 +190,15 @@ printf 'a,b\n1,2\n' > in.csv && sqlite3 data.db '.import --csv in.csv t'
 
 Databases persist across calls and through a snapshot. A failed transaction
 leaves the file as it was. `.system` and `.shell` are not available, and
-`readfile('/etc/passwd')` reads nothing.
+`readfile('/etc/passwd')` reads nothing. WASI has no `popen`, so the build
+gives the shell one that fails.
+
+### jq
+
+jq comes with its regular expressions, Oniguruma:
+
+```sh
+jq -r '.items[] | select(.name | test("^a"; "i")) | .id' data.json
+```
+
+It reads the files of the shell, and no other.
