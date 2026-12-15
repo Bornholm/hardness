@@ -6,6 +6,16 @@
 //   const result = await hardness.exec("seq 1 5 | sort -r");
 //   await hardness.interrupt(); // stops whatever is running
 //
+// Calls run one after the other, in the order they were made. exec takes
+// onOutput, to follow what a script prints, and signal, an AbortSignal that
+// cancels that call alone:
+//
+//   const controller = new AbortController();
+//   await hardness.exec("python3 long.py", {
+//     onOutput: (text, stream) => terminal.write(text),
+//     signal: controller.signal,
+//   });
+//
 // The page keeps a copy of the files, updated after each call with what that
 // call changed. The copy serves two purposes:
 //
@@ -48,7 +58,11 @@ export class HardnessWorker {
   #settleReady;
   #terminated = false;
   #nextID = 1;
+  // The calls not answered yet, by id: #queue holds those not sent to the
+  // worker, in order, #running the one it handles.
   #pending = new Map();
+  #queue = [];
+  #running = null;
 
   // Copy of the files, by path, and of the working directory.
   #entries = new Map();
@@ -90,16 +104,21 @@ export class HardnessWorker {
   //                A source given as a Response is not accepted here: give
   //                its URL, its bytes or a WebAssembly.Module.
   //   base         tar archives of files below those of the session, as in
-  //                Hardness.load, each source a URL, bytes or a Blob. A
-  //                restarted worker loads them again.
+  //                Hardness.load, each source a URL, bytes or a Blob.
+  //
+  // The first worker fetches and compiles the modules and gunzips the
+  // archives of the base. The page then keeps them, compiled and unpacked
+  // from gzip, for the workers that replace it: a restart costs neither the
+  // network nor that work again, and the page holds the archives in memory.
   //   config       limits and policy of the session, as in Hardness.load. It
   //                applies again to the module that replaces a crashed or
   //                interrupted one.
   //
   // A script that outlasts the timeout of the session (config.timeout_ms, 10
-  // seconds by default) by more than 5 seconds has the worker restarted, as
-  // interrupt() does: a WebAssembly module that computes without calling WASI
-  // is stopped no other way.
+  // seconds by default) by more than 5 seconds fails with HardnessInterrupted
+  // and has the worker restarted: a WebAssembly module that computes without
+  // calling WASI is stopped no other way. The calls after it still run, as
+  // after a crash. The timeout counts from when the worker starts the call.
   //   onChanges    called with each set of changes: { cwd, removed, upserts }
   //   onStoreError called with the error of a failed write to the store. The
   //                next change triggers a full rewrite of the store.
@@ -167,7 +186,17 @@ export class HardnessWorker {
   }
 
   #spawn() {
-    const worker = new Worker(this.#options.workerURL, { type: "module" });
+    let worker;
+    try {
+      worker = new Worker(this.#options.workerURL, { type: "module" });
+    } catch (err) {
+      // The calls waiting for a worker learn that none will come.
+      this.#worker = { postMessage() {}, terminate() {} };
+      this.#settleReady = { resolve() {}, reject() {} };
+      this.#ready = Promise.reject(new HardnessError(`could not start the hardness worker: ${err.message}`));
+      this.#ready.catch(() => {});
+      return this.#ready;
+    }
     this.#worker = worker;
     this.#ready = new Promise((resolve, reject) => {
       this.#settleReady = { resolve, reject };
@@ -177,8 +206,20 @@ export class HardnessWorker {
         if (worker !== this.#worker || this.#terminated) return;
         switch (data.type) {
           case "ready":
+            // What the next worker starts from, without fetching again.
+            this.#options.modules = data.modules ?? this.#options.modules;
+            this.#options.base = data.base ?? this.#options.base;
             resolve();
             break;
+          case "output": {
+            const call = this.#pending.get(data.id);
+            try {
+              call?.onOutput?.(data.text, data.stream);
+            } catch (err) {
+              console.error("onOutput failed", err);
+            }
+            break;
+          }
           case "failed":
             reject(data.busy ? new OPFSBusyError(data.error) : new HardnessError(`could not start the hardness worker: ${data.error}`));
             break;
@@ -199,8 +240,9 @@ export class HardnessWorker {
             break;
           case "crashed":
             this.#settle(data.id, (call) => call.reject(new HardnessError(data.error)));
-            // A failed restart is reported by the next call, which awaits #ready.
-            this.#restart(new HardnessError("the hardness module crashed during an earlier call")).catch(() => {});
+            // The calls queued run in the next worker. A failed restart is
+            // reported by them, as they await #ready.
+            this.#replace().catch(() => {});
             break;
         }
       };
@@ -277,16 +319,67 @@ export class HardnessWorker {
     });
   }
 
+  // #settle ends the call id with fn, and sends the next one to the worker.
   #settle(id, fn) {
     const call = this.#pending.get(id);
     if (!call) return;
     this.#pending.delete(id);
+    clearTimeout(call.watchdog);
+    call.signal?.removeEventListener("abort", call.abort);
+    const queued = this.#queue.indexOf(call);
+    if (queued >= 0) this.#queue.splice(queued, 1);
+    if (this.#running === call) this.#running = null;
     fn(call);
+    this.#pump();
   }
 
-  // #restart replaces the worker and fails the calls it had not answered.
-  #restart(error) {
-    this.#failPending(error);
+  // #pump sends the next call to the worker once it has answered the last.
+  #pump() {
+    if (this.#running || this.#queue.length === 0 || this.#terminated) return;
+    const call = this.#queue.shift();
+    this.#running = call;
+    this.#current().then(
+      () => {
+        // The call may have been aborted while the worker started.
+        if (this.#running !== call) return;
+        const worker = this.#worker;
+        try {
+          worker.postMessage({ type: "call", id: call.id, request: call.request, stream: call.onOutput !== null });
+        } catch (err) {
+          // A request that cannot be copied, holding a function for instance.
+          this.#settle(call.id, (c) => c.reject(new HardnessError(`could not send the request: ${err.message}`)));
+          return;
+        }
+        call.sent = true;
+        if (call.request.op === "exec") {
+          const timeout = (this.#options.config?.timeout_ms || DEFAULT_TIMEOUT_MS) + WATCHDOG_GRACE_MS;
+          call.watchdog = setTimeout(() => {
+            if (this.#running === call && worker === this.#worker && !this.#terminated) {
+              this.#settle(call.id, (c) => c.reject(new HardnessInterrupted("the script ran past its timeout")));
+              this.#replace().catch(() => {});
+            }
+          }, timeout);
+        }
+      },
+      (err) => {
+        if (this.#running === call) this.#settle(call.id, (c) => c.reject(err));
+      },
+    );
+  }
+
+  // #abort ends call with the reason of its signal. A call the worker is
+  // running stops with the worker, which another replaces, from the files of
+  // the last completed call; the calls after it still run.
+  #abort(call) {
+    if (!this.#pending.has(call.id)) return;
+    if (this.#running === call && call.sent) this.#replace().catch(() => {});
+    this.#settle(call.id, (c) => c.reject(c.signal.reason));
+  }
+
+  // #replace starts a new worker in place of the current one. The calls
+  // queued go to the new one.
+  #replace() {
+    if (this.#running?.sent) this.#running = null;
     this.#worker.terminate();
     const replaced = this.#settleReady;
     const ready = this.#spawn();
@@ -295,9 +388,14 @@ export class HardnessWorker {
     return ready;
   }
 
+  // #restart replaces the worker and fails every call not answered.
+  #restart(error) {
+    this.#failPending(error);
+    return this.#replace();
+  }
+
   #failPending(error) {
-    for (const call of this.#pending.values()) call.reject(error);
-    this.#pending.clear();
+    for (const call of [...this.#pending.values()]) this.#settle(call.id, (c) => c.reject(error));
   }
 
   // #current resolves once the worker in place has started. A worker can be
@@ -349,31 +447,39 @@ export class HardnessWorker {
     return this.#pending.size > 0;
   }
 
-  async call(request) {
-    await this.#current();
-    const id = this.#nextID++;
-    const worker = this.#worker;
-    let watchdog;
+  // call sends one request and resolves to its response. onOutput is for an
+  // exec request, as in exec. signal, an AbortSignal, cancels the call: it
+  // rejects with the reason of the signal. A call still waiting for its turn
+  // goes without a trace; one the worker is running stops as with
+  // interrupt(), the files coming back as the last completed call left them,
+  // but the calls after it still run.
+  async call(request, { onOutput = null, signal = null } = {}) {
+    if (this.#terminated) throw new HardnessError("the hardness worker was terminated");
+    if (typeof request !== "object" || request === null) throw new HardnessError("a request is an object with an op");
+    signal?.throwIfAborted();
     const response = await new Promise((resolve, reject) => {
-      this.#pending.set(id, { resolve, reject });
-      worker.postMessage({ type: "call", id, request });
-      if (request.op === "exec") {
-        const timeout = (this.#options.config?.timeout_ms || DEFAULT_TIMEOUT_MS) + WATCHDOG_GRACE_MS;
-        watchdog = setTimeout(() => {
-          if (this.#pending.has(id) && worker === this.#worker && !this.#terminated) {
-            this.#restart(new HardnessInterrupted("the script ran past its timeout")).catch(() => {});
-          }
-        }, timeout);
+      const call = { id: this.#nextID++, request, onOutput, signal, resolve, reject, sent: false, watchdog: null, abort: null };
+      if (signal) {
+        call.abort = () => this.#abort(call);
+        signal.addEventListener("abort", call.abort, { once: true });
       }
-    }).finally(() => clearTimeout(watchdog));
+      this.#pending.set(call.id, call);
+      this.#queue.push(call);
+      this.#pump();
+    });
     if (!response.ok) throw new HardnessError(response.error);
     return response;
   }
 
   // exec runs a shell script. It resolves to
   // { stdout, stderr, exit_code, timed_out, truncated, cwd, commands }.
-  async exec(script) {
-    return (await this.call({ op: "exec", script })).result;
+  //
+  // onOutput(text, stream), stream being "stdout" or "stderr", receives what
+  // the script prints while it runs, every 50 ms at most, and the rest before
+  // exec resolves: the same text as the result, within max_output_bytes.
+  // signal cancels the call, as for call().
+  async exec(script, { onOutput = null, signal = null } = {}) {
+    return (await this.call({ op: "exec", script }, { onOutput, signal })).result;
   }
 
   async readFile(path) {

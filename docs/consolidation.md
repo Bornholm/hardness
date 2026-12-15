@@ -354,6 +354,18 @@ Reste ouvert après cette phase :
   répondre (option `opfs`) : plus de copie dans la page, reprise après
   interruption ou plantage, index en deux emplacements alternés comme point
   de validation, verrou Web Lock contre deux onglets sur les mêmes fichiers.
+- **Base en lecture seule** : faite en v0.6.0. `vfs.Layered` montre une base
+  sous les fichiers de la session, avec copie à l'écriture, hors snapshots,
+  changements et quotas. Elle vient d'archives tar (option `base`, politique
+  MCP, requête `add_base`). C'est ce qui sert la bibliothèque standard de
+  CPython.
+- **Sortie en direct et annulation dans la page** : faites. `exec` prend
+  `onOutput`, qui reçoit la sortie au fil de l'exécution par le nouvel
+  import `output` (protocole passé en version 4), et `HardnessWorker.exec`
+  prend un `AbortSignal`. Les appels passent un par un au worker, ce qui
+  permet d'annuler un appel en attente sans toucher les autres. Le worker
+  rend à la page les modules compilés et les archives décompressées, qu'un
+  redémarrage réutilise.
 
 ## Constats des revues déjà corrigés
 

@@ -47,6 +47,7 @@ const types = { ".js": "text/javascript", ".wasm": "application/wasm", ".html": 
 // A server of remote commands, speaking the protocol of package remote.
 const base64 = (text) => Buffer.from(text).toString("base64");
 let slowCallsAborted = 0;
+let archiveFetches = 0;
 async function remoteCommand(req, res, name) {
   res.setHeader("Content-Type", "application/json");
   if (req.method === "GET" && name === "") {
@@ -88,6 +89,16 @@ const server = http.createServer(async (req, res) => {
     return;
   }
   if (path.startsWith("/api/commands/")) return remoteCommand(req, res, path.slice("/api/commands/".length));
+  if (path === "/archive.tar") {
+    // An archive for a base, and how often it was fetched.
+    archiveFetches++;
+    res.end(tarOf({ "lib/a.txt": "from the base\n" }));
+    return;
+  }
+  if (path === "/archive-fetches") {
+    res.end(String(archiveFetches));
+    return;
+  }
   try {
     const data = await readFile(join(webDir, path));
     res.setHeader("Content-Type", types[extname(path)] ?? "application/octet-stream");
@@ -569,6 +580,76 @@ try {
      await deleteOPFSFiles("t-stale");
      return [errors, files];`,
     equal([["HardnessError"], "one\ntwo\nthree\n"]),
+  );
+
+  await test(
+    "hands the output of a script to the page as it comes",
+    `const hardness = await HardnessWorker.start({ remoteCommands: "/api/commands", config: { timeout_ms: 60000 } });
+     const chunks = [];
+     const started = performance.now();
+     let resolved;
+     // The command of the server holds the script 300 ms after the first line.
+     const result = await hardness.exec("echo first; slow 300 >/dev/null; echo last >&2", {
+       onOutput: (text, stream) => chunks.push({ text, stream, at: performance.now() - started }),
+     });
+     resolved = performance.now() - started;
+     hardness.terminate();
+     const first = chunks.find((c) => c.text.includes("first"));
+     return [
+       chunks.filter((c) => c.stream === "stdout").map((c) => c.text).join(""),
+       chunks.filter((c) => c.stream === "stderr").map((c) => c.text).join(""),
+       result.stdout, result.stderr,
+       first.at < resolved - 100,
+     ];`,
+    equal(["first\n", "last\n", "first\n", "last\n", true]),
+  );
+
+  await test(
+    "cancels a call with its signal, waiting or running, and runs the calls after it",
+    `const hardness = await HardnessWorker.start({ config: { timeout_ms: 60000 } });
+     const name = (err) => err?.name ?? String(err);
+     // Aborted before it is made.
+     const before = await hardness.exec("echo no", { signal: AbortSignal.abort() }).then(() => "ran", name);
+     // Aborted while it waits behind another: the other completes.
+     const waiting = new AbortController();
+     const first = hardness.exec("i=0; while [ $i -lt 20000 ]; do i=$((i+1)); done; echo first");
+     const second = hardness.exec("echo second > second.txt", { signal: waiting.signal }).then(() => "ran", name);
+     waiting.abort();
+     const results = [(await first).stdout, await second, (await hardness.exec("cat second.txt")).exit_code];
+     // Aborted while it runs: its files roll back, and the next call runs.
+     const running = new AbortController();
+     const loop = hardness.exec("echo x > lost.txt; while true; do :; done", { signal: running.signal }).then(() => "ran", name);
+     const next = hardness.exec("echo after");
+     await sleep(300);
+     running.abort();
+     results.push(await loop, (await next).stdout, (await hardness.exec("cat lost.txt")).exit_code, hardness.busy);
+     hardness.terminate();
+     return [before, ...results];`,
+    equal(["AbortError", "first\n", "AbortError", 1, "AbortError", "after\n", 1, false]),
+  );
+
+  await test(
+    "fails a request it cannot send, and goes on",
+    `const hardness = await HardnessWorker.start();
+     const sent = await hardness.call({ op: "exec", script: "echo no", extra: () => 1 }).then(() => "sent", (err) => err instanceof HardnessError);
+     const empty = await hardness.call(null).then(() => "sent", (err) => err instanceof HardnessError);
+     const after = (await hardness.exec("echo after")).stdout;
+     hardness.terminate();
+     return [sent, empty, after];`,
+    equal([true, true, "after\n"]),
+  );
+
+  await test(
+    "fetches the base once, whatever the restarts",
+    `const before = Number(await (await fetch("/archive-fetches")).text());
+     const hardness = await HardnessWorker.start({ base: [{ path: "/opt", source: "/archive.tar" }] });
+     await hardness.interrupt();
+     await hardness.interrupt();
+     const text = (await hardness.exec("cat /opt/lib/a.txt")).stdout;
+     hardness.terminate();
+     const after = Number(await (await fetch("/archive-fetches")).text());
+     return [text, after - before];`,
+    equal(["from the base\n", 1]),
   );
 
   await test(

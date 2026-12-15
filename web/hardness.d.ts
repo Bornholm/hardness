@@ -11,6 +11,10 @@ export declare class HardnessInterrupted extends HardnessError {}
 
 export declare function decodeBase64(text: string | null | undefined): Uint8Array;
 export declare function encodeBase64(bytes: Uint8Array): string;
+/** The bytes of a tar archive, gunzipped when they are gzipped. */
+export declare function readArchive(source: BaseArchive["source"]): Promise<Uint8Array>;
+/** Compiles the source of a module, as the modules option takes it. */
+export declare function compileModule(source: HostModule["source"]): Promise<WebAssembly.Module>;
 
 /** One command the shell was asked to run. */
 export interface CommandRecord {
@@ -86,7 +90,7 @@ export interface CommandInfo {
 }
 
 export type Request =
-  | { op: "exec"; script: string }
+  | { op: "exec"; script: string; stream?: boolean }
   | { op: "read_file" | "read_bytes" | "list_dir" | "stat" | "mkdir"; path: string }
   | { op: "write_file"; path: string; content: string }
   | { op: "remove"; path: string; recursive?: boolean }
@@ -98,7 +102,19 @@ export type Request =
   | { op: "restore_commit" }
   | { op: "register_commands"; commands: CommandInfo[] }
   | { op: "register_modules"; modules: { name: string; description?: string }[] }
-  | { op: "configure"; config: Config };
+  | { op: "configure"; config: Config }
+  | { op: "add_base"; path: string; payload: Uint8Array };
+
+/**
+ * Receives what a script prints while it runs, every 50 ms at most, and the
+ * rest before the call returns: the same text as the result, within
+ * max_output_bytes.
+ */
+export type OnOutput = (text: string, stream: "stdout" | "stderr") => void;
+
+export interface ExecOptions {
+  onOutput?: OnOutput | null;
+}
 
 /**
  * Limits and policy of a session. A field left out keeps its default. The
@@ -219,10 +235,10 @@ export declare class Hardness {
     source: string | URL | Response | Promise<Response> | Uint8Array | ArrayBuffer,
     options?: LoadOptions,
   ): Promise<Hardness>;
-  /** Sends a request and returns the response, failed or not. */
-  callRaw(request: Request): Response;
+  /** Sends a request and returns the response, failed or not. onOutput is for an exec request. */
+  callRaw(request: Request, options?: ExecOptions): Response;
   /** callRaw, except that a failed request throws a HardnessError. */
-  call(request: Request): Response;
+  call(request: Request, options?: ExecOptions): Response;
   /** True once the module has crashed: it is then unusable. */
   readonly crashed: boolean;
   /** The files, with their content in base64. */
@@ -231,7 +247,11 @@ export declare class Hardness {
   changes(since?: number): ChangeSet;
   /** Puts the files of a snapshot in place of those of the session. */
   restore(snapshot: Snapshot): Response;
-  exec(script: string): ExecResult;
+  /**
+   * Runs a script. onOutput gets what it prints as it runs; on the main
+   * thread, the page repaints only once exec has returned.
+   */
+  exec(script: string, options?: ExecOptions): ExecResult;
   readFile(path: string): string;
   readBytes(path: string): Uint8Array;
   writeFile(path: string, content: string): Entry;

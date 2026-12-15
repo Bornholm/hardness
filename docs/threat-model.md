@@ -19,7 +19,8 @@ in a page.
 
 The module imports clocks, random bytes, a sleep and an output stream for the
 messages of the Go runtime from WASI, and two functions of the host,
-`host_call` and `host_read`, which run the commands the host added, and
+`host_call` and `host_read`, which run the commands the host added, `output`,
+which hands the host what a script prints while it runs, and
 `module_run`, `guest_read` and `guest_write`, which run WebAssembly modules.
 It is given no directory, no socket, no environment variable and no argument.
 

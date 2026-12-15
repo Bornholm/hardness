@@ -118,6 +118,7 @@ func answer(ptr, size, payloadPtr, payloadSize uint32) ([]byte, []byte) {
 		}
 		opts.Host = host
 		opts.Modules = modules
+		opts.Output = output
 		s, err := api.NewSession(opts)
 		if err != nil {
 			return failure("could not create the session: " + err.Error()), nil

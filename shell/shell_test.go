@@ -507,3 +507,25 @@ func TestFlatArithmeticChains(t *testing.T) {
 		t.Errorf("associativity and precedence: %q, %q", res.Stdout, res.Stderr)
 	}
 }
+
+func TestRunWithOutput(t *testing.T) {
+	sh := newShell(t, shell.Options{MaxOutput: 8})
+	var got strings.Builder
+	last := 0
+	res := sh.RunWith(context.Background(), "echo one; echo two >&2; echo three", shell.RunOptions{
+		Output: func(stream int, p []byte) {
+			if stream != last {
+				fmt.Fprintf(&got, "%d:", stream)
+				last = stream
+			}
+			got.Write(p)
+		},
+	})
+	// The same bytes as the result, in the order of the writes.
+	if want := "1:one\n2:two\n1:thre"; got.String() != want {
+		t.Errorf("output %q, want %q", got.String(), want)
+	}
+	if res.Stdout != "one\nthre" || res.Stderr != "two\n" || !res.Truncated {
+		t.Errorf("result %+v", res)
+	}
+}

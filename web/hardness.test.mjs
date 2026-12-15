@@ -430,3 +430,59 @@ test("shows a base below the files of the session", async () => {
   await assert.rejects(Hardness.load(wasm, { base: [{ path: "/x", source: new Uint8Array(600).fill(7) }] }), /base \/x/);
   await assert.rejects(Hardness.load(wasm, { base: { path: "/x" } }), /array/);
 });
+
+test("hands the output of a script as it comes", async () => {
+  const hardness = await Hardness.load(wasm, {
+    commands: {
+      shout: { run: () => ({ stdout: "SHOUT\n" }) },
+      pause: {
+        run: () => {
+          const end = performance.now() + 200;
+          while (performance.now() < end);
+          return {};
+        },
+      },
+    },
+  });
+  const chunks = [];
+  const started = performance.now();
+  const result = hardness.exec("echo first; pause; printf 'caf\\303'; printf '\\251\\n'; echo oops >&2; shout", {
+    onOutput: (text, stream) => chunks.push({ text, stream, at: performance.now() - started }),
+  });
+  // The text is the one of the result, in the order it was printed.
+  const stdout = chunks.filter((c) => c.stream === "stdout").map((c) => c.text).join("");
+  const stderr = chunks.filter((c) => c.stream === "stderr").map((c) => c.text).join("");
+  assert.equal(stdout, result.stdout);
+  assert.equal(stderr, result.stderr);
+  assert.equal(stdout, "first\ncafé\nSHOUT\n");
+  // The first line came before the command of the host ended, the rest after it.
+  const early = chunks.filter((c) => c.at < 150).map((c) => c.text).join("");
+  assert.equal(early, "first\n");
+  // Without onOutput, nothing streams; an exception in onOutput leaves the module whole.
+  assert.equal(hardness.exec("echo quiet").stdout, "quiet\n");
+  const errors = console.error;
+  console.error = () => {};
+  try {
+    assert.equal(hardness.exec("echo loud", { onOutput: () => { throw new Error("nope"); } }).stdout, "loud\n");
+  } finally {
+    console.error = errors;
+  }
+  assert.equal(hardness.crashed, false);
+});
+
+test("refuses a request sent from onOutput", async () => {
+  const hardness = await Hardness.load(wasm);
+  let inner;
+  const result = hardness.exec("echo outer", {
+    onOutput: () => {
+      try {
+        hardness.exec("echo inner");
+      } catch (err) {
+        inner = err;
+      }
+    },
+  });
+  assert.equal(result.stdout, "outer\n");
+  assert.ok(inner instanceof HardnessError && /a request is running/.test(inner.message), String(inner));
+  assert.equal(hardness.exec("echo after").stdout, "after\n");
+});

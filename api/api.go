@@ -28,7 +28,7 @@ import (
 // ProtocolVersion is the version of the requests and responses of this
 // package, and of the functions the WebAssembly module exports and imports.
 // It changes when a host written for the previous one would stop working.
-const ProtocolVersion = 3
+const ProtocolVersion = 4
 
 // MaxChunkBytes bounds the content one read_chunk or restore_write request
 // carries. ChunkBytes is the size the client functions of this package use.
@@ -49,6 +49,9 @@ type Request struct {
 	Op string `json:"op"`
 	// Script is the shell script of an exec request.
 	Script string `json:"script,omitempty"`
+	// Stream asks an exec request to hand what the script prints to
+	// Options.Output as it prints it, besides the result.
+	Stream bool `json:"stream,omitempty"`
 	// Path is absolute, or relative to the shell working directory.
 	Path    string `json:"path,omitempty"`
 	Content string `json:"content,omitempty"`
@@ -198,6 +201,9 @@ type Options struct {
 	// register_modules requests, and the executable files of the session
 	// that hold one. Nil makes the requests fail and refuses the files.
 	Modules wasi.Host
+	// Output receives what the script of an exec request with Stream set
+	// prints, as shell.RunOptions.Output does. Nil ignores Stream.
+	Output func(stream int, p []byte)
 }
 
 // Config is what a host that only speaks the protocol can set of a session:
@@ -278,6 +284,7 @@ type Session struct {
 	base    vfs.FileSystem
 	host    hostcmd.Func
 	modules wasi.Host
+	output  func(stream int, p []byte)
 	// hostCommands holds the names added by register_commands and
 	// register_modules.
 	hostCommands map[string]bool
@@ -316,7 +323,7 @@ func NewSession(opts Options) (*Session, error) {
 		return nil, err
 	}
 	commands.RegisterWith(sh, opts.Commands)
-	return &Session{sh: sh, files: opts.FS, base: opts.Base, host: opts.Host, modules: opts.Modules, hostCommands: map[string]bool{}, maxBytes: opts.MaxBytes, maxFiles: opts.MaxFiles}, nil
+	return &Session{sh: sh, files: opts.FS, base: opts.Base, host: opts.Host, modules: opts.Modules, output: opts.Output, hostCommands: map[string]bool{}, maxBytes: opts.MaxBytes, maxFiles: opts.MaxFiles}, nil
 }
 
 // Shell returns the underlying shell, to register more commands before the
@@ -382,7 +389,11 @@ func (s *Session) handle(ctx context.Context, req Request) (Response, error) {
 	fsys := s.sh.FS()
 	switch req.Op {
 	case "exec":
-		result := s.sh.Run(ctx, req.Script)
+		var run shell.RunOptions
+		if req.Stream {
+			run.Output = s.output
+		}
+		result := s.sh.RunWith(ctx, req.Script, run)
 		return Response{Result: &result}, nil
 	case "snapshot":
 		snapshot, err := s.snapshot()

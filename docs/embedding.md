@@ -58,6 +58,12 @@ The JSON requests and the functions of the module carry one version number,
 request of another version. That happens when a browser has cached one of the
 two files from an earlier release.
 
+Version 4 adds the import `hardness.output(stream, ptr, len)`. The module
+calls it during an exec request that sets `"stream": true`, with what the
+script prints: stream 1 for its standard output, 2 for its standard error. A
+host that doesn't follow the output can make it do nothing, as the MCP server
+does. In Go, `shell.Shell.RunWith` and `api.Options.Output` give the same.
+
 ## File contents
 
 File contents don't travel in JSON, where they would take about 16 times

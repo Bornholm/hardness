@@ -121,6 +121,7 @@ func NewEngine(ctx context.Context, module []byte, opts EngineOptions) (*Engine,
 		NewFunctionBuilder().WithFunc(moduleRun).Export("module_run").
 		NewFunctionBuilder().WithFunc(guestRead).Export("guest_read").
 		NewFunctionBuilder().WithFunc(guestWrite).Export("guest_write").
+		NewFunctionBuilder().WithFunc(output).Export("output").
 		Instantiate(ctx)
 	if err != nil {
 		return fail(fmt.Errorf("wasmhost: host functions: %w", err))
@@ -600,6 +601,10 @@ func hostRead(ctx context.Context, m wasm.Module, ptr uint32) {
 		in.hostResult = nil
 	}
 }
+
+// output receives what a script prints while it runs, for an exec request
+// with stream set. The server answers with the whole result: it drops it.
+func output(context.Context, wasm.Module, uint32, uint32, uint32) {}
 
 // tail keeps the end of what the module printed.
 type tail struct {

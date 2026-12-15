@@ -62,7 +62,7 @@
 // Version of the protocol this file speaks: the JSON requests and the
 // functions of the module. Hardness.load refuses a module built for another
 // one, which happens when a browser has cached one of the two files.
-export const PROTOCOL_VERSION = 3;
+export const PROTOCOL_VERSION = 4;
 
 // CHUNK_BYTES is how much of a file one request carries: the content of the
 // files travels in parts, outside the JSON, which would take several times
@@ -86,10 +86,10 @@ const COMPILED_FILES = 16;
 // GuestStop unwinds a module that hardness.wasm stopped.
 class GuestStop extends Error {}
 
-// compileModule compiles what a module option gives as its source.
 // readArchive returns the bytes of a tar archive given as a URL, a Response,
-// a Blob or bytes, gunzipped when they are gzipped.
-async function readArchive(source) {
+// a Blob or bytes, gunzipped when they are gzipped. hardness-worker.js uses it
+// too.
+export async function readArchive(source) {
   let bytes;
   if (source instanceof Uint8Array) bytes = source;
   else if (source instanceof ArrayBuffer) bytes = new Uint8Array(source);
@@ -106,7 +106,9 @@ async function readArchive(source) {
   return bytes;
 }
 
-async function compileModule(source) {
+// compileModule compiles what a module option gives as its source.
+// hardness-worker.js uses it too.
+export async function compileModule(source) {
   if (source instanceof WebAssembly.Module) return source;
   if (source instanceof Uint8Array || source instanceof ArrayBuffer) return WebAssembly.compile(source);
   const response = source instanceof Response ? source : await fetch(source);
@@ -115,6 +117,64 @@ async function compileModule(source) {
 }
 
 export class HardnessError extends Error {}
+
+// OUTPUT_EVERY_MS is how often, at most, what a running script prints goes to
+// onOutput: often enough to follow it, seldom enough that a script printing
+// many short lines does not flood the page with messages.
+const OUTPUT_EVERY_MS = 50;
+
+// OutputStream hands onOutput what a script prints while it runs, as text.
+// Nothing can wake it up while the module runs: it passes the output on when
+// the script prints, reads the clock or calls the host, once the delay has
+// passed, and at the end.
+class OutputStream {
+  #onOutput;
+  #decoders = [null, new TextDecoder(), new TextDecoder()];
+  // [stream, text] in the order of the writes.
+  #chunks = [];
+  #last = -Infinity;
+
+  constructor(onOutput) {
+    this.#onOutput = onOutput;
+  }
+
+  write(stream, bytes) {
+    // A character cut between two writes waits in its decoder.
+    const text = this.#decoders[stream]?.decode(bytes, { stream: true });
+    if (text) {
+      const tail = this.#chunks.at(-1);
+      if (tail?.[0] === stream) tail[1] += text;
+      else this.#chunks.push([stream, text]);
+    }
+    this.tick();
+  }
+
+  tick() {
+    if (this.#chunks.length > 0 && performance.now() - this.#last >= OUTPUT_EVERY_MS) this.flush();
+  }
+
+  flush() {
+    this.#last = performance.now();
+    const chunks = this.#chunks;
+    this.#chunks = [];
+    for (const [stream, text] of chunks) {
+      // An exception here would go up through the module and break it.
+      try {
+        this.#onOutput(text, stream === 1 ? "stdout" : "stderr");
+      } catch (err) {
+        console.error("onOutput failed", err);
+      }
+    }
+  }
+
+  end() {
+    for (const stream of [1, 2]) {
+      const text = this.#decoders[stream].decode();
+      if (text) this.#chunks.push([stream, text]);
+    }
+    this.flush();
+  }
+}
 
 // crashReason returns the reason of a crash when line gives one, as in
 // "fatal error: out of memory", or "".
@@ -170,7 +230,7 @@ function runHostCommand(commands, call) {
 // module_run instantiates one and runs it, and every WASI call of the module
 // goes to hardness_wasi, with the number of the run. exports returns those of
 // hardness.wasm, bytes a view of its memory.
-function makeGuests(compiled, exports, bytes) {
+function makeGuests(compiled, exports, bytes, output) {
   const decoder = new TextDecoder();
   const encoder = new TextEncoder();
   const files = new Map();
@@ -232,6 +292,8 @@ function makeGuests(compiled, exports, bytes) {
 
   const imports = {
     module_run(run, reqPtr, reqLen, codePtr, codeLen, msgPtr, msgCap) {
+      // A module may compute for long without printing.
+      output.current?.flush();
       let instance;
       try {
         const request = JSON.parse(decoder.decode(bytes(reqPtr, reqLen).slice()));
@@ -291,10 +353,15 @@ export class Hardness {
   #decoder = new TextDecoder();
   // Set once the module has trapped: its memory is no longer to be trusted.
   #crashed = null;
+  #output;
+  // Set while a request runs: onOutput and the commands of the host run in
+  // the middle of it, and the module cannot take another one then.
+  #calling = false;
 
-  constructor(exports, runtime) {
+  constructor(exports, runtime, output) {
     this.#exports = exports;
     this.#runtime = runtime;
+    this.#output = output;
   }
 
   // source is a URL, a Response, or the bytes of hardness.wasm. commands maps
@@ -362,6 +429,8 @@ export class Hardness {
       fd_prestat_get: () => ERRNO_BADF,
       fd_prestat_dir_name: () => ERRNO_BADF,
       clock_time_get(id, precision, out) {
+        // The Go runtime reads the clock often: a chance to pass the output on.
+        output.current?.tick();
         const ms = id === 0 ? Date.now() : performance.now();
         view().setBigUint64(out, BigInt(Math.round(ms * 1e6)), true);
         return 0;
@@ -403,8 +472,15 @@ export class Hardness {
     };
     // The result of the host command being run, until the module has read it.
     let hostResult = new Uint8Array(0);
+    // The OutputStream of the exec request being handled, if it asked for one.
+    const output = { current: null };
     const host = {
+      output(stream, ptr, len) {
+        output.current?.write(stream, bytes(ptr, len));
+      },
       host_call(ptr, len) {
+        // The command may take long: what came before it shows first.
+        output.current?.flush();
         const call = JSON.parse(decoder.decode(bytes(ptr, len).slice()));
         hostResult = textEncoder.encode(JSON.stringify(runHostCommand(commands, call)));
         return hostResult.length;
@@ -421,7 +497,7 @@ export class Hardness {
         throw new HardnessError(`module ${name}: ${err.message}`);
       }
     }
-    const guests = makeGuests(compiled, () => instance.exports, bytes);
+    const guests = makeGuests(compiled, () => instance.exports, bytes, output);
     // Anything else the runtime imports is reported as unsupported.
     const imports = {
       hardness: { ...host, ...guests.imports },
@@ -445,7 +521,7 @@ export class Hardness {
         `hardness.wasm speaks version ${version} of the protocol and hardness.js version ${PROTOCOL_VERSION}: take both from the same release`,
       );
     }
-    const hardness = new Hardness(instance.exports, runtime);
+    const hardness = new Hardness(instance.exports, runtime, output);
     // The module takes its configuration with its first request only.
     if (config) hardness.call({ op: "configure", config });
     const infos = Object.entries(commands).map(([name, { description, stdin }]) => ({ name, description, stdin }));
@@ -469,8 +545,27 @@ export class Hardness {
   // call stack of the engine. The module is
   // then unusable, with the files it held: load another one. HardnessWorker
   // does it by itself and brings back the files of the last completed call.
-  callRaw(request) {
+  //
+  // onOutput, for an exec request, is called with what the script prints
+  // while it runs, as for exec.
+  callRaw(request, { onOutput = null } = {}) {
     if (this.#crashed) throw new HardnessError(`the hardness module crashed earlier: ${this.#crashed}`);
+    if (this.#calling) {
+      throw new HardnessError("a request is running: onOutput and the commands of the host cannot send another one");
+    }
+    this.#calling = true;
+    const stream = onOutput && request.op === "exec" ? new OutputStream(onOutput) : null;
+    this.#output.current = stream;
+    try {
+      return this.#callRaw(stream ? { ...request, stream: true } : request);
+    } finally {
+      this.#output.current = null;
+      this.#calling = false;
+      stream?.end();
+    }
+  }
+
+  #callRaw(request) {
     const { memory, hardness_alloc, hardness_free, hardness_call, hardness_payload } = this.#exports;
     const { payload, ...fields } = request;
     const input = this.#encoder.encode(JSON.stringify({ v: PROTOCOL_VERSION, ...fields }));
@@ -574,16 +669,22 @@ export class Hardness {
   }
 
   // call is callRaw, except that a failed request throws a HardnessError.
-  call(request) {
-    const response = this.callRaw(request);
+  call(request, options) {
+    const response = this.callRaw(request, options);
     if (!response.ok) throw new HardnessError(response.error);
     return response;
   }
 
-  // exec runs a shell script. It resolves to
+  // exec runs a shell script. It returns
   // { stdout, stderr, exit_code, timed_out, truncated, cwd, commands }.
-  exec(script) {
-    return this.call({ op: "exec", script }).result;
+  //
+  // onOutput(text, stream), stream being "stdout" or "stderr", receives what
+  // the script prints while it runs, every 50 ms at most, and the rest before
+  // exec returns: the same text as the result, within max_output_bytes. On
+  // the main thread, the page only repaints once exec has returned: use
+  // HardnessWorker to show it as it comes.
+  exec(script, { onOutput = null } = {}) {
+    return this.call({ op: "exec", script }, { onOutput }).result;
   }
 
   readFile(path) {

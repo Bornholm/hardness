@@ -821,3 +821,16 @@ func TestBaseGivenByTheHost(t *testing.T) {
 		t.Errorf("the copy: %q", got)
 	}
 }
+
+func TestExecStreams(t *testing.T) {
+	var got strings.Builder
+	s, err := api.NewSession(api.Options{Output: func(stream int, p []byte) { fmt.Fprintf(&got, "%d%s", stream, p) }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	call(t, s, api.Request{Op: "exec", Script: "echo quiet"})
+	res := call(t, s, api.Request{Op: "exec", Script: "echo loud", Stream: true})
+	if got.String() != "1loud1\n" || res.Result.Stdout != "loud\n" {
+		t.Errorf("output %q, result %+v", got.String(), res.Result)
+	}
+}

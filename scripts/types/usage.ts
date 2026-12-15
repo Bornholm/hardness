@@ -33,7 +33,11 @@ const worker = await HardnessWorker.start({
   onChanges: (changes) => console.log(changes.removed, changes.upserts.length),
 });
 try {
-  const out: string = (await worker.exec("seq 1 5")).stdout;
+  const controller = new AbortController();
+  const out: string = (
+    await worker.exec("seq 1 5", { onOutput: (text, stream) => console.log(stream, text), signal: controller.signal })
+  ).stdout;
+  hardness.exec("echo hi", { onOutput: (text) => console.log(text) });
   await store.apply(snapshotToChanges(worker.snapshot()));
   await worker.interrupt();
   console.log(out, code, names, bytes, version, worker.busy);

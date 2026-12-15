@@ -282,11 +282,28 @@ func (s *Shell) Commands() []string {
 	return names
 }
 
+// RunOptions are the options of one RunWith call.
+type RunOptions struct {
+	// Output, when set, receives what the script writes to its standard
+	// output, stream 1, and to its standard error, stream 2, as it writes
+	// it: the same bytes the Result holds, within MaxOutput. It is called on
+	// the goroutine that writes, one call at a time, never with an empty p,
+	// and must not keep p.
+	Output func(stream int, p []byte)
+}
+
 // Run executes a script and returns what it printed and how it ended.
 // Errors of the script itself are reported in the Result, never as a Go error.
 func (s *Shell) Run(ctx context.Context, script string) Result {
-	stdout := &capWriter{max: s.opts.MaxOutput}
-	stderr := &capWriter{max: s.opts.MaxOutput}
+	return s.RunWith(ctx, script, RunOptions{})
+}
+
+// RunWith is Run with options.
+func (s *Shell) RunWith(ctx context.Context, script string, opts RunOptions) Result {
+	// One lock for both streams keeps the order in which the script wrote.
+	var outMu sync.Mutex
+	stdout := &capWriter{max: s.opts.MaxOutput, stream: 1, out: opts.Output, outMu: &outMu}
+	stderr := &capWriter{max: s.opts.MaxOutput, stream: 2, out: opts.Output, outMu: &outMu}
 	s.records, s.writeErr, s.scriptTimedOut, s.started = nil, nil, false, 0
 	res := Result{}
 
@@ -608,20 +625,29 @@ type capWriter struct {
 	buf       bytes.Buffer
 	max       int
 	truncated bool
+	// out, when set, receives what the buffer keeps, as stream, under outMu.
+	out    func(stream int, p []byte)
+	stream int
+	outMu  *sync.Mutex
 }
 
 func (w *capWriter) Write(p []byte) (int, error) {
+	if w.out != nil {
+		w.outMu.Lock()
+		defer w.outMu.Unlock()
+	}
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	room := w.max - w.buf.Len()
-	if room < len(p) {
+	kept := p
+	if room := w.max - w.buf.Len(); room < len(p) {
 		w.truncated = true
-		if room > 0 {
-			w.buf.Write(p[:room])
-		}
-		return len(p), nil
+		kept = p[:max(room, 0)]
 	}
-	return w.buf.Write(p)
+	w.buf.Write(kept)
+	if w.out != nil && len(kept) > 0 {
+		w.out(w.stream, kept)
+	}
+	return len(p), nil
 }
 
 func (w *capWriter) String() string { return w.buf.String() }

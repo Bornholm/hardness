@@ -2,12 +2,17 @@
 // hardness-async.js. It must be loaded as a module worker.
 //
 // Messages in:  { type: "init", wasmURL, snapshot, trackChanges, reportChanges, opfs, remoteCommands, modules, base, config }
-//               { type: "call", id, request }
-// Messages out: { type: "ready" } | { type: "failed", error, busy }
+//               { type: "call", id, request, stream }
+// Messages out: { type: "ready", modules, base } | { type: "failed", error, busy }
+//               { type: "output", id, text, stream }
 //               { type: "result", id, response, changes?, storeError? }
 //               { type: "crashed", id, error }
+//
+// ready carries the modules compiled and the archives of the base unpacked
+// from gzip, which the page gives the next worker: a restart does not fetch,
+// compile or gunzip them again.
 
-import { Hardness, HardnessError } from "./hardness.js";
+import { compileModule, Hardness, HardnessError, readArchive } from "./hardness.js";
 import { OPFSBusyError, openOPFS } from "./opfs.js";
 import { remoteCommands } from "./remote-commands.js";
 
@@ -72,7 +77,27 @@ async function init(data) {
     reportChanges = data.reportChanges ?? data.trackChanges;
     const commands = data.remoteCommands ? await remoteCommands(data.remoteCommands) : {};
     if (data.opfs) opfs = await openOPFS(data.opfs);
-    hardness = await Hardness.load(data.wasmURL, { commands, modules: data.modules ?? {}, base: data.base ?? [], config: data.config });
+    const [modules, base] = await Promise.all([
+      Promise.all(
+        Object.entries(data.modules ?? {}).map(async ([name, { description, source }]) => {
+          try {
+            return [name, { description, source: await compileModule(source) }];
+          } catch (err) {
+            throw new HardnessError(`module ${name}: ${err.message}`);
+          }
+        }),
+      ).then(Object.fromEntries),
+      Promise.all(
+        (data.base ?? []).map(async ({ path, source }) => {
+          try {
+            return { path, source: await readArchive(source) };
+          } catch (err) {
+            throw new HardnessError(`base ${path}: ${err.message}`);
+          }
+        }),
+      ),
+    ]);
+    hardness = await Hardness.load(data.wasmURL, { commands, modules, base, config: data.config });
     // The files of OPFS come first: the page holds none of them.
     const snapshot = opfs ? await opfs.load() : data.snapshot;
     if (snapshot) {
@@ -81,7 +106,7 @@ async function init(data) {
       syncedGeneration = restored.generation;
       syncedDir = restored.cwd;
     }
-    self.postMessage({ type: "ready" });
+    self.postMessage({ type: "ready", modules, base });
   } catch (err) {
     opfs?.close();
     opfs = null;
@@ -92,7 +117,8 @@ async function init(data) {
 async function handleCall(data) {
   let response, changes, storeError;
   try {
-    response = hardness.callRaw(data.request);
+    const onOutput = data.stream ? (text, stream) => self.postMessage({ type: "output", id: data.id, text, stream }) : null;
+    response = hardness.callRaw(data.request, { onOutput });
     // The changes travel with the result: once a call has resolved, the page
     // knows the files that call left behind.
     changes = changesSince(response);

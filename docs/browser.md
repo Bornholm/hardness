@@ -24,6 +24,35 @@ await hardness.interrupt(); // stops a running script
 directory come back as the last completed call left them, so the writes of the
 interrupted script are rolled back. Shell variables and functions are lost.
 
+Calls run one after the other, in the order they were made. `exec` takes two
+options:
+
+```js
+const controller = new AbortController();
+const result = await hardness.exec("python3 build.py", {
+  onOutput: (text, stream) => terminal.write(text), // stream: "stdout" or "stderr"
+  signal: controller.signal,
+});
+```
+
+- `onOutput` receives what the script prints while it runs, every 50 ms at
+  most, and the rest before `exec` resolves. It is the same text as in the
+  result, cut at `max_output_bytes`. Nothing can wake the module up while it
+  runs, so the text goes out when the script prints, when the shell reads the
+  clock, and before a command of the host or a WebAssembly module starts.
+- `signal` cancels that call alone. It rejects with the reason of the signal,
+  an `AbortError` by default. A call still waiting for its turn goes without a
+  trace. A call that is running stops as with `interrupt()`, the files coming
+  back as the last completed call left them, and the calls after it still run.
+
+The first worker fetches and compiles the modules and gunzips the archives of
+the base. The page keeps them for the workers that replace it after an
+interrupt, a cancelled call or a crash, so a restart doesn't pay for that
+again. In exchange, the page holds the unpacked archives in memory.
+
+`Hardness.exec` takes `onOutput` too. On the main thread the page repaints
+only once `exec` has returned, so it serves mostly in Node.
+
 ## In Node
 
 ```js
