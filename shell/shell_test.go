@@ -109,6 +109,29 @@ func TestCommandRecords(t *testing.T) {
 	}
 }
 
+func TestCommandDurations(t *testing.T) {
+	s := newShell(t, shell.Options{})
+	s.Register("slow", func(ctx context.Context, c *shell.Call) int {
+		time.Sleep(50 * time.Millisecond)
+		return 0
+	})
+	res := s.Run(context.Background(), `true; slow | cat`)
+	if len(res.Commands) != 2 {
+		t.Fatalf("records=%+v", res.Commands)
+	}
+	for _, r := range res.Commands {
+		if r.DurationMs < 0 || r.DurationMs > res.DurationMs {
+			t.Errorf("record=%+v, script took %d ms", r, res.DurationMs)
+		}
+		if r.Args[0] == "slow" && r.DurationMs < 50 {
+			t.Errorf("slow took %d ms, want at least 50", r.DurationMs)
+		}
+	}
+	if res.DurationMs < 50 {
+		t.Errorf("the script took %d ms, want at least 50", res.DurationMs)
+	}
+}
+
 func TestTimeout(t *testing.T) {
 	s := newShell(t, shell.Options{Timeout: 50 * time.Millisecond})
 	start := time.Now()

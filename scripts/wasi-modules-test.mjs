@@ -41,6 +41,12 @@ for (const [archive, compiled] of [
   check(h, `echo '{"a":[1,2,3]}' | jq -c '.a | map(. * 2)'`, "[2,4,6]\n");
   check(h, `echo '"Hello"' | jq -r 'test("hel"; "i"), ascii_downcase'`, "true\nhello\n");
   check(h, "python3 -c 'import sys; print(sys.version_info[:2] >= (3, 13))'", "True\n");
+  // The database the sqlite3 shell wrote above, read from Python.
+  check(
+    h,
+    "PYTHONDONTWRITEBYTECODE=1 python3 -c 'import sqlite3; print(sqlite3.connect(\"notes.db\").execute(\"select sum(a) from t\").fetchone()[0])'",
+    "3\n",
+  );
   check(
     h,
     `PYTHONDONTWRITEBYTECODE=1 python3 - <<'PY'

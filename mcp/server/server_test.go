@@ -184,7 +184,7 @@ func TestRateLimitAndAudit(t *testing.T) {
 	first := records[0]
 	commands, _ := first["commands"].([]any)
 	if first["msg"] != "exec" || first["script"] != "echo one; nope" || first["level"] != "WARN" || first["exit_code"] != float64(127) ||
-		len(commands) != 1 || commands[0].(map[string]any)["blocked"] != true || first["session"] == "" {
+		len(commands) != 1 || commands[0].(map[string]any)["blocked"] != true || commands[0].(map[string]any)["duration_ms"] == nil || first["session"] == "" {
 		t.Errorf("first record: %v", first)
 	}
 	if records[2]["error"] != "rate limited" {

@@ -22,6 +22,8 @@ export interface CommandRecord {
   exit_code: number;
   /** True when the command was unknown or refused by the policy. */
   blocked: boolean;
+  /** How long the command ran, in milliseconds. The commands of a pipeline overlap. */
+  duration_ms: number;
 }
 
 /** Outcome of one script. */
@@ -35,6 +37,11 @@ export interface ExecResult {
   truncated: boolean;
   cwd: string;
   commands: CommandRecord[];
+  /**
+   * How long the shell spent on the script, in milliseconds. A caller that
+   * waited much longer lost the time outside the shell.
+   */
+  duration_ms: number;
 }
 
 /** A file or a directory, as stat and listDir describe it. */

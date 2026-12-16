@@ -350,9 +350,10 @@ func (s *Server) audit(ctx context.Context, req *mcp.CallToolRequest, script str
 				level = slog.LevelWarn
 			}
 			commands = append(commands, map[string]any{
-				"args":      clip(strings.Join(command.Args, " ")),
-				"exit_code": command.ExitCode,
-				"blocked":   command.Blocked,
+				"args":        clip(strings.Join(command.Args, " ")),
+				"exit_code":   command.ExitCode,
+				"blocked":     command.Blocked,
+				"duration_ms": command.DurationMs,
 			})
 		}
 		attrs = append(attrs,

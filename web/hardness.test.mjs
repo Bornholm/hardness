@@ -52,6 +52,7 @@ test("records commands and refuses unknown ones", async () => {
   assert.equal(result.exit_code, 127);
   assert.match(result.stderr, /curl: command not found/);
   assert.deepEqual(result.commands.map((c) => [c.args[0], c.blocked]), [["touch", false], ["curl", true]]);
+  assert.ok(result.commands.every((c) => Number.isInteger(c.duration_ms) && c.duration_ms <= result.duration_ms));
 });
 
 test("survives heredocs, substitutions and globs", async () => {

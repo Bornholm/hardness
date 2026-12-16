@@ -126,6 +126,9 @@ type CommandRecord struct {
 	ExitCode int      `json:"exit_code"`
 	// Blocked is true when the command was unknown or refused by the policy.
 	Blocked bool `json:"blocked"`
+	// DurationMs is how long the command ran, in milliseconds. The commands
+	// of a pipeline run at the same time, so their durations overlap.
+	DurationMs int64 `json:"duration_ms"`
 }
 
 // Result is the outcome of one Run call.
@@ -137,6 +140,9 @@ type Result struct {
 	Truncated bool            `json:"truncated"`
 	Dir       string          `json:"cwd"`
 	Commands  []CommandRecord `json:"commands"`
+	// DurationMs is how long the shell spent on the script, in milliseconds:
+	// a caller that waited much longer lost the time outside the shell.
+	DurationMs int64 `json:"duration_ms"`
 }
 
 // Shell is a persistent shell session: the working directory, variables and
@@ -158,6 +164,8 @@ type Shell struct {
 	scriptTimedOut bool
 	// started counts the commands of the current Run call.
 	started int
+	// began is when the current Run call started.
+	began time.Time
 }
 
 // errTooManyCommands ends a script that went over Options.MaxCommands.
@@ -305,7 +313,7 @@ func (s *Shell) RunWith(ctx context.Context, script string, opts RunOptions) Res
 	var outMu sync.Mutex
 	stdout := &capWriter{max: s.opts.MaxOutput, stream: 1, out: opts.Output, outMu: &outMu}
 	stderr := &capWriter{max: s.opts.MaxOutput, stream: 2, out: opts.Output, outMu: &outMu}
-	s.records, s.writeErr, s.scriptTimedOut, s.started = nil, nil, false, 0
+	s.records, s.writeErr, s.scriptTimedOut, s.started, s.began = nil, nil, false, 0, time.Now()
 	res := Result{}
 
 	if reason := s.refused(script); reason != "" {
@@ -407,6 +415,7 @@ func (s *Shell) finish(res Result, stdout, stderr *capWriter, code int) Result {
 	res.ExitCode = code
 	res.Dir = s.runner.Dir
 	res.Commands = s.records
+	res.DurationMs = time.Since(s.began).Milliseconds()
 	if res.Commands == nil {
 		res.Commands = []CommandRecord{}
 	}
@@ -490,7 +499,9 @@ func (s *Shell) execMiddleware(next interp.ExecHandlerFunc) interp.ExecHandlerFu
 			stdin = strings.NewReader("")
 		}
 		env := callEnv{getenv: func(name string) string { return hc.Env.Get(name).String() }, environ: func() []string { return exported(hc.Env) }}
+		start := time.Now()
 		record.ExitCode, record.Blocked = s.dispatch(ctx, args, stdin, hc.Stdout, hc.Stderr, hc.Dir, env)
+		record.DurationMs = time.Since(start).Milliseconds()
 		s.mu.Lock()
 		s.records = append(s.records, record)
 		// A script run with sh that went over the limit ends this one too.
@@ -598,7 +609,9 @@ func (s *Shell) exec(ctx context.Context, args []string, stdin io.Reader, stdout
 		stdin = strings.NewReader("")
 	}
 	record := CommandRecord{Args: append([]string(nil), args...)}
+	start := time.Now()
 	record.ExitCode, record.Blocked = s.dispatch(ctx, args, stdin, stdout, stderr, dir, env)
+	record.DurationMs = time.Since(start).Milliseconds()
 	s.mu.Lock()
 	s.records = append(s.records, record)
 	s.mu.Unlock()

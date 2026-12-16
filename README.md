@@ -21,7 +21,7 @@ import { HardnessWorker } from "./hardness-async.js";
 const hardness = await HardnessWorker.start({ opfs: "my-workspace" });
 await hardness.writeFile("data.txt", "b\na\n");
 const result = await hardness.exec("sort data.txt | head -n 1");
-// { stdout: "a\n", stderr: "", exit_code: 0, cwd: "/home/user", commands: [...] }
+// { stdout: "a\n", stderr: "", exit_code: 0, cwd: "/home/user", commands: [...], duration_ms: 3 }
 ```
 
 The `opfs` option keeps the files across reloads.

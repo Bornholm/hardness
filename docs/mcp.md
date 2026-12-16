@@ -74,7 +74,8 @@ the user's cache directory. The image has no such directory, so mount a volume
 and pass `-cache-dir` to keep the cache there.
 
 `-audit FILE` appends one JSON line per script. `-audit -` writes them to
-stderr.
+stderr. Each line gives the duration of the call and of each command, in
+`duration_ms`.
 
 ## From Go
 

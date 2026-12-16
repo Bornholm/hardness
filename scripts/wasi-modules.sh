@@ -121,10 +121,16 @@ static inline int pclose(FILE *f) {
   return -1;
 }
 EOF
+# The library goes into the shell and into the sqlite3 module of CPython.
 # shellcheck disable=SC2086
-$cc -O2 -include "$src/nopopen.h" -o "$out/sqlite3.wasm" "$src/shell.c" "$src/sqlite3.c" \
+$cc -O2 -c -o "$src/sqlite3.o" "$src/sqlite3.c" \
+	-DSQLITE_THREADSAFE=0 -DSQLITE_OMIT_LOAD_EXTENSION -DSQLITE_OMIT_WAL $emulated_cflags
+"$sdk/bin/llvm-ar" rcs "$src/libsqlite3.a" "$src/sqlite3.o"
+# shellcheck disable=SC2086
+$cc -O2 -include "$src/nopopen.h" -o "$out/sqlite3.wasm" "$src/shell.c" "$src/libsqlite3.a" \
 	-DSQLITE_THREADSAFE=0 -DSQLITE_OMIT_LOAD_EXTENSION -DSQLITE_OMIT_WAL -DSQLITE_NOHAVE_SYSTEM \
 	$emulated_cflags $emulated_libs
+sqlite=$src
 printf 'SQLite is in the public domain: https://www.sqlite.org/copyright.html\n' >"$src/LICENSE"
 license "SQLite $SQLITE" "$src/LICENSE"
 
@@ -151,15 +157,23 @@ if [ ! -x "$wasmtime/wasmtime" ]; then
 fi
 src=$work/Python-$PYTHON
 # A build from WORK is kept only if it was made with the same tools.
-stamp="$WASI_SDK_SHA256 $WASMTIME_SHA256 $PYTHON_SHA256"
+stamp="$WASI_SDK_SHA256 $WASMTIME_SHA256 $PYTHON_SHA256 $SQLITE_SHA256"
 if [ ! -x "$src/cross-build/wasm32-wasip1/python.wasm" ] || [ "$(cat "$src/.stamp" 2>/dev/null)" != "$stamp" ]; then
 	fresh "$src"
 	tar -xJf "$(fetch "https://www.python.org/ftp/python/$PYTHON/Python-$PYTHON.tar.xz" "$PYTHON_SHA256")" -C "$src" --strip-components=1
 	mkdir -p "$work/python-logs"
 	(
 		cd "$src"
-		PATH=$wasmtime:$PATH WASI_SDK_PATH=$sdk python3 Platforms/WASI build --quiet --logdir "$work/python-logs" -- --config-cache
+		export PATH="$wasmtime:$PATH" WASI_SDK_PATH="$sdk"
+		python3 Platforms/WASI build-python --quiet --logdir "$work/python-logs" -- --config-cache
+		# Only the WASI build gets SQLite: the build Python would not link it.
+		python3 Platforms/WASI build-host --quiet --logdir "$work/python-logs" -- --config-cache \
+			LIBSQLITE3_CFLAGS="-I$sqlite" LIBSQLITE3_LIBS="-L$sqlite -lsqlite3"
 	)
+	if ! grep -q '^py_cv_module__sqlite3=yes' "$src/cross-build/wasm32-wasip1/config.log"; then
+		echo "wasi-modules.sh: CPython was built without its sqlite3 module" >&2
+		exit 1
+	fi
 	echo "$stamp" >"$src/.stamp"
 fi
 # The debug information is three quarters of the module.

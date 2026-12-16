@@ -125,7 +125,7 @@ Each release carries modules built for hardness, next to `hardness.wasm`:
 
 | File | What | Size |
 |---|---|---|
-| `python.wasm` | CPython 3.15 | 8.1 MB |
+| `python.wasm` | CPython 3.15, with its `sqlite3` module | 9.3 MB |
 | `python-lib.tar.gz` | its standard library, a base for `/usr/local/lib` | 2.9 MB |
 | `python-lib-compiled.tar.gz` | the same, each module compiled | 7.6 MB |
 | `sqlite3.wasm` | the `sqlite3` shell, SQLite 3.55 | 1.7 MB |
@@ -174,8 +174,8 @@ export PYTHONDONTWRITEBYTECODE=1
 python3 -c 'import sys; print(sys.version)'
 ```
 
-Files, pipes, environment variables, exit codes, `json`, `csv` and `hashlib`
-work. Sockets don't, and there is no `sqlite3` module. Set
+Files, pipes, environment variables, exit codes, `json`, `csv`, `hashlib` and
+`sqlite3` work. Sockets don't. Set
 `PYTHONUNBUFFERED=1` for `onOutput` to get the output of `print` as it comes.
 
 ### SQLite
@@ -192,6 +192,14 @@ Databases persist across calls and through a snapshot. A failed transaction
 leaves the file as it was. `.system` and `.shell` are not available, and
 `readfile('/etc/passwd')` reads nothing. WASI has no `popen`, so the build
 gives the shell one that fails.
+
+The build leaves out write-ahead logging: `pragma journal_mode=wal` keeps the
+journal in `delete` mode. The `sqlite3` module of Python uses the same SQLite,
+so it reads and writes the same databases:
+
+```sh
+python3 -c 'import sqlite3; print(sqlite3.connect("notes.db").execute("select count(*) from notes").fetchone()[0])'
+```
 
 ### jq
 

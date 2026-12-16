@@ -15,10 +15,14 @@ import { HardnessWorker } from "./hardness-async.js";
 const hardness = await HardnessWorker.start();
 await hardness.writeFile("data.txt", "b\na\n");
 const result = await hardness.exec("sort data.txt | head -n 1");
-// { stdout: "a\n", stderr: "", exit_code: 0, cwd: "/home/user", commands: [...] }
+// { stdout: "a\n", stderr: "", exit_code: 0, cwd: "/home/user", commands: [...], duration_ms: 3 }
 
 await hardness.interrupt(); // stops a running script
 ```
+
+`duration_ms` is the time the shell spent on the script, and each entry of
+`commands` has its own. When `exec` takes much longer than `duration_ms`, the
+time went outside the shell, in the worker or in the page.
 
 `interrupt()` kills the worker and starts a new one. The files and the working
 directory come back as the last completed call left them, so the writes of the

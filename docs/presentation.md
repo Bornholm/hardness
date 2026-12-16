@@ -86,7 +86,7 @@ const hardness = await HardnessWorker.start({
 
 await hardness.writeFile("notes.txt", "b\na\n");
 const result = await hardness.exec("sort notes.txt | head -n 1");
-// { stdout: "a\n", exit_code: 0, cwd: "/home/user", commands: [...] }
+// { stdout: "a\n", exit_code: 0, cwd: "/home/user", commands: [...], duration_ms: 3 }
 ```
 
 Trois mécanismes rendent l'ensemble utilisable au quotidien :

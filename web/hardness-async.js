@@ -472,7 +472,8 @@ export class HardnessWorker {
   }
 
   // exec runs a shell script. It resolves to
-  // { stdout, stderr, exit_code, timed_out, truncated, cwd, commands }.
+  // { stdout, stderr, exit_code, timed_out, truncated, cwd, commands,
+  // duration_ms }.
   //
   // onOutput(text, stream), stream being "stdout" or "stderr", receives what
   // the script prints while it runs, every 50 ms at most, and the rest before
