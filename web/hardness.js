@@ -65,8 +65,10 @@
 //
 // The shell waits for a module it runs, so exec cannot fetch one with fetch:
 // prepare(script) does, before exec, for the modules whose names the script
-// holds. HardnessWorker calls it before each exec. A module that prepare
-// missed, run by eval or by a script file for instance, is fetched
+// holds as words of their own, wherever they are: "file=a" or a comment
+// naming tar fetches hardness-tools.wasm too. HardnessWorker calls it before
+// each exec. A module that prepare missed, whose name the script builds or
+// reads from a file for instance, is fetched
 // synchronously: in a worker, or a file: URL under Node. Anywhere else, exec
 // reports that it could not load it. Names given the same source share one
 // compilation.
@@ -135,7 +137,8 @@ export async function compileModule(source) {
 
 export class HardnessError extends Error {}
 
-// TOOLS lists the commands of hardness-tools.wasm, with their help lines.
+// TOOLS lists the commands of hardness-tools.wasm, with their help lines. A
+// test checks it against the list the module prints.
 export const TOOLS = {
   base64: "encode or decode base64",
   file: "tell the kind of a file",
@@ -241,14 +244,14 @@ class ModuleSet {
 
   // compileEager compiles the modules that are not lazy.
   async compileEager() {
-    for (const [name, entry] of this.#modules) {
-      if (entry.lazy) continue;
-      try {
-        await this.compile(name);
-      } catch (err) {
-        throw new HardnessError(`module ${name}: ${err.message}`);
-      }
-    }
+    const eager = [...this.#modules].filter(([, entry]) => !entry.lazy).map(([name]) => name);
+    await Promise.all(
+      eager.map((name) =>
+        this.compile(name).catch((err) => {
+          throw new HardnessError(`module ${name}: ${err.message}`);
+        }),
+      ),
+    );
   }
 
   // get returns the module of name, compiling it now if it is lazy.

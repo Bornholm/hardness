@@ -664,13 +664,17 @@ try {
   );
 
   await test(
-    "fetches a tool synchronously when the script names it only through a variable",
+    "fetches a tool synchronously when the script hides its name from prepare",
     `const { hardnessTools } = await import("${origin}/hardness-async.js");
+     const fetches = async () => Number(await (await fetch("/tools-fetches")).text());
      const hardness = await HardnessWorker.start({ modules: hardnessTools() });
-     const result = await hardness.exec("t=base64; printf hi | $t");
+     const before = await fetches();
+     // prepare cannot see base64 in this script: the worker fetches it
+     // while the script runs.
+     const result = await hardness.exec("t=bas; t=\${t}e64; printf hi | $t");
      hardness.terminate();
-     return [result.stdout, result.exit_code];`,
-    equal(["aGk=\n", 0]),
+     return [result.stdout, result.exit_code, (await fetches()) - before];`,
+    equal(["aGk=\n", 0, 1]),
   );
 
   await test(

@@ -39,12 +39,14 @@ hardness.exec(script);
 
 The shell waits for a command it runs, and `fetch` cannot finish while it
 waits. `prepare(script)` fetches and compiles the lazy modules whose names
-appear in the script as words of their own. `HardnessWorker` calls it before
+appear in the script as words of their own, wherever they are. A variable
+named `file` or a comment that mentions `tar` also fetches
+`hardness-tools.wasm`. `HardnessWorker` calls it before
 each `exec`, and keeps the modules it compiled for the workers that replace
 it.
 
-A script can still run a module `prepare` missed, for example through
-`t=jq; $t`. In a worker, `exec` then fetches it with a synchronous request.
+A script can still run a module `prepare` missed, one whose name it builds
+for example: `t=j; t=${t}q; $t`. In a worker, `exec` then fetches it with a synchronous request.
 Under Node it reads a `file:` URL from disk. On the main thread of a page it
 also fetches it synchronously, which blocks the page. Where it cannot load the
 module, the command fails with a message that names it.

@@ -158,7 +158,7 @@ func magic(b []byte) (fileKind, bool) {
 		return fileKind{desc: "Zstandard compressed data", mime: "application/zstd"}, true
 	case has("7z\xbc\xaf\x27\x1c"):
 		return fileKind{desc: "7-zip archive data", mime: "application/x-7z-compressed"}, true
-	case len(b) >= 262 && string(b[257:263]) == "ustar\x00":
+	case len(b) >= 263 && string(b[257:263]) == "ustar\x00":
 		return fileKind{desc: "POSIX tar archive", mime: "application/x-tar"}, true
 	case len(b) >= 265 && string(b[257:265]) == "ustar  \x00":
 		return fileKind{desc: "POSIX tar archive (GNU)", mime: "application/x-tar"}, true
