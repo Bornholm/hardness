@@ -210,7 +210,21 @@ export interface HostModule {
   /** Shown by the help command. */
   description?: string;
   source: string | URL | Response | Uint8Array | ArrayBuffer | WebAssembly.Module;
+  /**
+   * Fetch and compile the module when a script first runs it, not at load.
+   * Names given the same source share one compilation.
+   */
+  lazy?: boolean;
 }
+
+/** The commands of hardness-tools.wasm, with their help lines. */
+export declare const TOOLS: Readonly<Record<string, string>>;
+/**
+ * The commands of hardness-tools.wasm as lazy modules: unzip, zip, tar, gzip,
+ * gunzip, zcat, file, od, xxd and base64. source defaults to
+ * hardness-tools.wasm next to hardness.js.
+ */
+export declare function hardnessTools(source?: HostModule["source"]): HostModules;
 
 export type HostModules = Record<string, HostModule>;
 
@@ -248,6 +262,18 @@ export declare class Hardness {
   call(request: Request, options?: ExecOptions): Response;
   /** True once the module has crashed: it is then unusable. */
   readonly crashed: boolean;
+  /**
+   * Fetches and compiles the lazy modules whose names the script holds, so
+   * that exec finds them ready, and resolves to their names. A module that
+   * fails to load is left for exec to report.
+   */
+  prepare(script: string): Promise<string[]>;
+  /** Fetches and compiles lazy modules, all of them by default. */
+  loadModules(names?: string[]): Promise<void>;
+  /** The lazy modules compiled since the last call, by name. */
+  takeLoadedModules(): Record<string, WebAssembly.Module>;
+  /** The modules, as the modules option takes them, compiled where they are. */
+  readonly modules: HostModules;
   /** The files, with their content in base64. */
   snapshot(): Snapshot;
   /** What changed after a generation, with the content of the files in base64. */

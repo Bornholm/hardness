@@ -151,3 +151,38 @@ func writeBytes(in *wasmhost.Instance, p string, data []byte) error {
 	}
 	return err
 }
+
+// The commands of hardness-tools.wasm, given under their names, share one
+// compilation and run over the files of the shell.
+func TestToolsRunUnderEachOfTheirNames(t *testing.T) {
+	code, err := os.ReadFile("../../web/hardness-tools.wasm")
+	if err != nil {
+		t.Fatalf("%v: run make build first", err)
+	}
+	module, err := os.ReadFile(testModule)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var modules []wasmhost.Module
+	for _, name := range []string{"zip", "unzip", "file", "xxd"} {
+		modules = append(modules, wasmhost.Module{Name: name, Code: code})
+	}
+	engine, err := wasmhost.NewEngine(context.Background(), module, wasmhost.EngineOptions{
+		MemoryBytes:       64 << 20,
+		ModuleMemoryBytes: 64 << 20,
+		Modules:           modules,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = engine.Close(context.Background()) })
+	in, err := engine.NewInstance(context.Background(), wasmhost.InstanceOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = in.Close(context.Background()) })
+	res := exec(t, in, `mkdir -p site && echo hi > site/a && zip -qr s.zip site && rm -r site && unzip -q s.zip && cat site/a && file -b s.zip && printf hi | xxd -p`)
+	if res.Result.Stdout != "hi\nZip archive data\n6869\n" || res.Result.ExitCode != 0 {
+		t.Fatalf("%+v", res.Result)
+	}
+}

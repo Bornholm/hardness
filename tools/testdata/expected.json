@@ -1,0 +1,657 @@
+[
+ {
+  "script": "base64 fruits",
+  "stdout": "YmFuYW5hCmFwcGxlCmNoZXJyeQphcHBsZQo=\n",
+  "code": 0
+ },
+ {
+  "script": "base64 -w 20 fruits",
+  "stdout": "YmFuYW5hCmFwcGxlCmNo\nZXJyeQphcHBsZQo=\n",
+  "code": 0
+ },
+ {
+  "script": "base64 -w 0 fruits; echo",
+  "stdout": "YmFuYW5hCmFwcGxlCmNoZXJyeQphcHBsZQo=\n",
+  "code": 0
+ },
+ {
+  "script": "base64 fruits | base64 -d",
+  "stdout": "banana\napple\ncherry\napple\n",
+  "code": 0
+ },
+ {
+  "script": "base64 \u003c fruits",
+  "stdout": "YmFuYW5hCmFwcGxlCmNoZXJyeQphcHBsZQo=\n",
+  "code": 0
+ },
+ {
+  "script": "base64 bin | base64 --decode | od -c",
+  "stdout": "0000000   h  \\0 001  \\t  \\n  \\r 033 177 200 377       x\n0000014\n",
+  "code": 0
+ },
+ {
+  "script": "printf 'YQ==' | base64 -d",
+  "stdout": "a",
+  "code": 0
+ },
+ {
+  "script": "printf 'YWJj\\nZGVm' | base64 -d",
+  "stdout": "abcdef",
+  "code": 0
+ },
+ {
+  "script": "printf 'Y Q==' | base64 -d",
+  "stdout": "",
+  "code": 1
+ },
+ {
+  "script": "printf 'Y Q==' | base64 -di",
+  "stdout": "a",
+  "code": 0
+ },
+ {
+  "script": "base64 empty",
+  "stdout": "",
+  "code": 0
+ },
+ {
+  "script": "base64 missing",
+  "stdout": "",
+  "code": 1
+ },
+ {
+  "script": "base64 fruits nums",
+  "stdout": "",
+  "code": 1
+ },
+ {
+  "script": "xxd fruits",
+  "stdout": "00000000: 6261 6e61 6e61 0a61 7070 6c65 0a63 6865  banana.apple.che\n00000010: 7272 790a 6170 706c 650a                 rry.apple.\n",
+  "code": 0
+ },
+ {
+  "script": "xxd -g1 fruits",
+  "stdout": "00000000: 62 61 6e 61 6e 61 0a 61 70 70 6c 65 0a 63 68 65  banana.apple.che\n00000010: 72 72 79 0a 61 70 70 6c 65 0a                    rry.apple.\n",
+  "code": 0
+ },
+ {
+  "script": "xxd -c8 -g4 fruits",
+  "stdout": "00000000: 62616e61 6e610a61  banana.a\n00000008: 70706c65 0a636865  pple.che\n00000010: 7272790a 6170706c  rry.appl\n00000018: 650a               e.\n",
+  "code": 0
+ },
+ {
+  "script": "xxd -g3 fruits",
+  "stdout": "00000000: 62616e 616e61 0a6170 706c65 0a6368 65  banana.apple.che\n00000010: 727279 0a6170 706c65 0a                rry.apple.\n",
+  "code": 0
+ },
+ {
+  "script": "xxd -p fruits",
+  "stdout": "62616e616e610a6170706c650a6368657272790a6170706c650a\n",
+  "code": 0
+ },
+ {
+  "script": "xxd -u -s 2 -l 5 fruits",
+  "stdout": "00000002: 6E61 6E61 0A                             nana.\n",
+  "code": 0
+ },
+ {
+  "script": "xxd fruits | xxd -r",
+  "stdout": "banana\napple\ncherry\napple\n",
+  "code": 0
+ },
+ {
+  "script": "xxd -p fruits | xxd -r -p",
+  "stdout": "banana\napple\ncherry\napple\n",
+  "code": 0
+ },
+ {
+  "script": "xxd -i fruits",
+  "stdout": "unsigned char fruits[] = {\n  0x62, 0x61, 0x6e, 0x61, 0x6e, 0x61, 0x0a, 0x61, 0x70, 0x70, 0x6c, 0x65,\n  0x0a, 0x63, 0x68, 0x65, 0x72, 0x72, 0x79, 0x0a, 0x61, 0x70, 0x70, 0x6c,\n  0x65, 0x0a\n};\nunsigned int fruits_len = 26;\n",
+  "code": 0
+ },
+ {
+  "script": "xxd \u003c fruits",
+  "stdout": "00000000: 6261 6e61 6e61 0a61 7070 6c65 0a63 6865  banana.apple.che\n00000010: 7272 790a 6170 706c 650a                 rry.apple.\n",
+  "code": 0
+ },
+ {
+  "script": "xxd empty",
+  "stdout": "",
+  "code": 0
+ },
+ {
+  "script": "xxd missing",
+  "stdout": "",
+  "code": 2
+ },
+ {
+  "script": "xxd zeros",
+  "stdout": "00000000: 0000 0000 0000 0000 0000 0000 0000 0000  ................\n00000010: 0000 0000 0000 0000 0000 0000 0000 0000  ................\n00000020: 0000 0000 0000 0000 0000 0000 0000 0000  ................\n",
+  "code": 0
+ },
+ {
+  "script": "xxd -a zeros",
+  "stdout": "00000000: 0000 0000 0000 0000 0000 0000 0000 0000  ................\n00000010: 0000 0000 0000 0000 0000 0000 0000 0000  ................\n00000020: 0000 0000 0000 0000 0000 0000 0000 0000  ................\n",
+  "code": 0
+ },
+ {
+  "script": "xxd bin",
+  "stdout": "00000000: 6800 0109 0a0d 1b7f 80ff 2078            h......... x\n",
+  "code": 0
+ },
+ {
+  "script": "xxd fruits out \u0026\u0026 cat out",
+  "stdout": "00000000: 6261 6e61 6e61 0a61 7070 6c65 0a63 6865  banana.apple.che\n00000010: 7272 790a 6170 706c 650a                 rry.apple.\n",
+  "code": 0
+ },
+ {
+  "script": "od fruits",
+  "stdout": "0000000 060542 060556 060556 060412 070160 062554 061412 062550\n0000020 071162 005171 070141 066160 005145\n0000032\n",
+  "code": 0
+ },
+ {
+  "script": "od -c fruits",
+  "stdout": "0000000   b   a   n   a   n   a  \\n   a   p   p   l   e  \\n   c   h   e\n0000020   r   r   y  \\n   a   p   p   l   e  \\n\n0000032\n",
+  "code": 0
+ },
+ {
+  "script": "od -c bin",
+  "stdout": "0000000   h  \\0 001  \\t  \\n  \\r 033 177 200 377       x\n0000014\n",
+  "code": 0
+ },
+ {
+  "script": "od -An -tx1 fruits",
+  "stdout": " 62 61 6e 61 6e 61 0a 61 70 70 6c 65 0a 63 68 65\n 72 72 79 0a 61 70 70 6c 65 0a\n",
+  "code": 0
+ },
+ {
+  "script": "od -t x1 -c fruits",
+  "stdout": "0000000  62  61  6e  61  6e  61  0a  61  70  70  6c  65  0a  63  68  65\n          b   a   n   a   n   a  \\n   a   p   p   l   e  \\n   c   h   e\n0000020  72  72  79  0a  61  70  70  6c  65  0a\n          r   r   y  \\n   a   p   p   l   e  \\n\n0000032\n",
+  "code": 0
+ },
+ {
+  "script": "od -A x -t x2 fruits",
+  "stdout": "000000 6162 616e 616e 610a 7070 656c 630a 6568\n000010 7272 0a79 7061 6c70 0a65\n00001a\n",
+  "code": 0
+ },
+ {
+  "script": "od -A d -t d1 nums",
+  "stdout": "0000000   51   10   49   48   10   50   10   49   48   10\n0000010\n",
+  "code": 0
+ },
+ {
+  "script": "od -t u4 fruits",
+  "stdout": "0000000 1634623842 1628070254 1701605488 1701339914\n0000020  175731314 1819308129       2661\n0000032\n",
+  "code": 0
+ },
+ {
+  "script": "od -t d2 bin",
+  "stdout": "0000000    104   2305   3338  32539   -128  30752\n0000014\n",
+  "code": 0
+ },
+ {
+  "script": "od -t x8 fruits",
+  "stdout": "0000000 610a616e616e6162 6568630a656c7070\n0000020 6c7070610a797272 0000000000000a65\n0000032\n",
+  "code": 0
+ },
+ {
+  "script": "od -t o4 bin",
+  "stdout": "0000000 01100200150 17706606412 17010177600\n0000014\n",
+  "code": 0
+ },
+ {
+  "script": "od -b fruits",
+  "stdout": "0000000 142 141 156 141 156 141 012 141 160 160 154 145 012 143 150 145\n0000020 162 162 171 012 141 160 160 154 145 012\n0000032\n",
+  "code": 0
+ },
+ {
+  "script": "od -x fruits",
+  "stdout": "0000000 6162 616e 616e 610a 7070 656c 630a 6568\n0000020 7272 0a79 7061 6c70 0a65\n0000032\n",
+  "code": 0
+ },
+ {
+  "script": "od -d fruits",
+  "stdout": "0000000 24930 24942 24942 24842 28784 25964 25354 25960\n0000020 29298  2681 28769 27760  2661\n0000032\n",
+  "code": 0
+ },
+ {
+  "script": "od -t a bin",
+  "stdout": "0000000   h nul soh  ht  nl  cr esc del nul del  sp   x\n0000014\n",
+  "code": 0
+ },
+ {
+  "script": "od -c zeros",
+  "stdout": "0000000  \\0  \\0  \\0  \\0  \\0  \\0  \\0  \\0  \\0  \\0  \\0  \\0  \\0  \\0  \\0  \\0\n*\n0000060\n",
+  "code": 0
+ },
+ {
+  "script": "od -v -An -tx1 zeros",
+  "stdout": " 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00\n 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00\n 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00\n",
+  "code": 0
+ },
+ {
+  "script": "od -j 2 -N 3 -c fruits",
+  "stdout": "0000002   n   a   n\n0000005\n",
+  "code": 0
+ },
+ {
+  "script": "od -t x1z fruits",
+  "stdout": "0000000 62 61 6e 61 6e 61 0a 61 70 70 6c 65 0a 63 68 65  \u003ebanana.apple.che\u003c\n0000020 72 72 79 0a 61 70 70 6c 65 0a                    \u003erry.apple.\u003c\n0000032\n",
+  "code": 0
+ },
+ {
+  "script": "od empty",
+  "stdout": "0000000\n",
+  "code": 0
+ },
+ {
+  "script": "od -t o1 -t x2 fruits",
+  "stdout": "0000000 142 141 156 141 156 141 012 141 160 160 154 145 012 143 150 145\n           6162    616e    616e    610a    7070    656c    630a    6568\n0000020 162 162 171 012 141 160 160 154 145 012\n           7272    0a79    7061    6c70    0a65\n0000032\n",
+  "code": 0
+ },
+ {
+  "script": "od -t x1 -t u2 -t c fruits",
+  "stdout": "0000000  62  61  6e  61  6e  61  0a  61  70  70  6c  65  0a  63  68  65\n          24930   24942   24942   24842   28784   25964   25354   25960\n          b   a   n   a   n   a  \\n   a   p   p   l   e  \\n   c   h   e\n0000020  72  72  79  0a  61  70  70  6c  65  0a\n          29298    2681   28769   27760    2661\n          r   r   y  \\n   a   p   p   l   e  \\n\n0000032\n",
+  "code": 0
+ },
+ {
+  "script": "od -w8 -tx1 fruits",
+  "stdout": "0000000 62 61 6e 61 6e 61 0a 61\n0000010 70 70 6c 65 0a 63 68 65\n0000020 72 72 79 0a 61 70 70 6c\n0000030 65 0a\n0000032\n",
+  "code": 0
+ },
+ {
+  "script": "od -An -c fruits nums",
+  "stdout": "   b   a   n   a   n   a  \\n   a   p   p   l   e  \\n   c   h   e\n   r   r   y  \\n   a   p   p   l   e  \\n   3  \\n   1   0  \\n   2\n  \\n   1   0  \\n\n",
+  "code": 0
+ },
+ {
+  "script": "od missing",
+  "stdout": "",
+  "code": 1
+ },
+ {
+  "script": "gzip fruits \u0026\u0026 ls fruits*; gunzip fruits.gz \u0026\u0026 cat fruits \u0026\u0026 ls fruits*",
+  "stdout": "fruits.gz\nbanana\napple\ncherry\napple\nfruits\n",
+  "code": 0
+ },
+ {
+  "script": "gzip -c fruits | gunzip",
+  "stdout": "banana\napple\ncherry\napple\n",
+  "code": 0
+ },
+ {
+  "script": "gzip -c fruits | zcat",
+  "stdout": "banana\napple\ncherry\napple\n",
+  "code": 0
+ },
+ {
+  "script": "gzip -9 \u003c nums | gzip -d",
+  "stdout": "3\n10\n2\n10\n",
+  "code": 0
+ },
+ {
+  "script": "gzip -k nums \u0026\u0026 ls nums*",
+  "stdout": "nums\nnums.gz\n",
+  "code": 0
+ },
+ {
+  "script": "gzip -k nums; gzip -k nums; echo $?",
+  "stdout": "2\n",
+  "code": 0
+ },
+ {
+  "script": "gzip -d missing; echo $?",
+  "stdout": "1\n",
+  "code": 0
+ },
+ {
+  "script": "printf zz \u003e bad.gz; gunzip bad.gz; echo $?",
+  "stdout": "1\n",
+  "code": 0
+ },
+ {
+  "script": "gunzip nonl; echo $?",
+  "stdout": "2\n",
+  "code": 0
+ },
+ {
+  "script": "gzip d; echo $?",
+  "stdout": "2\n",
+  "code": 0
+ },
+ {
+  "script": "gzip -k fruits \u0026\u0026 gzip -t fruits.gz \u0026\u0026 echo ok",
+  "stdout": "ok\n",
+  "code": 0
+ },
+ {
+  "script": "gzip -k fruits \u0026\u0026 mv fruits.gz f.gz \u0026\u0026 zcat f.gz",
+  "stdout": "banana\napple\ncherry\napple\n",
+  "code": 0
+ },
+ {
+  "script": "gzip -k fruits \u0026\u0026 gunzip -c fruits",
+  "stdout": "",
+  "code": 1
+ },
+ {
+  "script": "gzip -k fruits \u0026\u0026 gunzip fruits; echo $?",
+  "stdout": "2\n",
+  "code": 0
+ },
+ {
+  "script": "gzip -kf fruits \u0026\u0026 gzip -kf fruits \u0026\u0026 echo $? \u0026\u0026 ls fruits*",
+  "stdout": "0\nfruits\nfruits.gz\n",
+  "code": 0
+ },
+ {
+  "script": "gzip fruits.gz 2\u003e/dev/null; echo $?",
+  "stdout": "1\n",
+  "code": 0
+ },
+ {
+  "script": "printf '' | gzip -d | wc -c",
+  "stdout": "0\n",
+  "code": 0
+ },
+ {
+  "script": "tar -cf a.tar d \u0026\u0026 tar -tf a.tar | sort",
+  "stdout": "d/\nd/sub/\nd/sub/y\nd/x\n",
+  "code": 0
+ },
+ {
+  "script": "tar -czf a.tgz d fruits \u0026\u0026 tar -tzf a.tgz | sort",
+  "stdout": "d/\nd/sub/\nd/sub/y\nd/x\nfruits\n",
+  "code": 0
+ },
+ {
+  "script": "tar -czf a.tgz fruits \u0026\u0026 tar -tf a.tgz",
+  "stdout": "fruits\n",
+  "code": 0
+ },
+ {
+  "script": "tar -czf a.tgz d fruits \u0026\u0026 mkdir o \u0026\u0026 tar -xf a.tgz -C o \u0026\u0026 cat o/d/x o/d/sub/y o/fruits",
+  "stdout": "x\ny\nbanana\napple\ncherry\napple\n",
+  "code": 0
+ },
+ {
+  "script": "tar czf a.tgz fruits nums \u0026\u0026 tar xzf a.tgz -C e \u0026\u0026 cat e/nums e/fruits",
+  "stdout": "3\n10\n2\n10\nbanana\napple\ncherry\napple\n",
+  "code": 0
+ },
+ {
+  "script": "tar -cf a.tar fruits nums \u0026\u0026 tar -xOf a.tar nums",
+  "stdout": "3\n10\n2\n10\n",
+  "code": 0
+ },
+ {
+  "script": "tar -cf a.tar d \u0026\u0026 tar -xf a.tar --strip-components=1 -C e \u0026\u0026 cat e/x e/sub/y",
+  "stdout": "x\ny\n",
+  "code": 0
+ },
+ {
+  "script": "tar --create --file=a.tar fruits \u0026\u0026 tar --list --file a.tar",
+  "stdout": "fruits\n",
+  "code": 0
+ },
+ {
+  "script": "tar -cf a.tar --exclude=sub d \u0026\u0026 tar -tf a.tar | sort",
+  "stdout": "d/\nd/x\n",
+  "code": 0
+ },
+ {
+  "script": "tar -cvf a.tar fruits nums",
+  "stdout": "fruits\nnums\n",
+  "code": 0
+ },
+ {
+  "script": "tar -cf a.tar fruits \u0026\u0026 rm fruits \u0026\u0026 tar -xvf a.tar \u0026\u0026 cat fruits",
+  "stdout": "fruits\nbanana\napple\ncherry\napple\n",
+  "code": 0
+ },
+ {
+  "script": "tar -cf - fruits | tar -tf -",
+  "stdout": "fruits\n",
+  "code": 0
+ },
+ {
+  "script": "tar -cf - nums | tar -xf - -C e \u0026\u0026 cat e/nums",
+  "stdout": "3\n10\n2\n10\n",
+  "code": 0
+ },
+ {
+  "script": "tar -tf missing.tar; echo $?",
+  "stdout": "2\n",
+  "code": 0
+ },
+ {
+  "script": "tar -cf a.tar fruits \u0026\u0026 tar -xf a.tar nope; echo $?",
+  "stdout": "2\n",
+  "code": 0
+ },
+ {
+  "script": "tar; echo $?",
+  "stdout": "2\n",
+  "code": 0
+ },
+ {
+  "script": "tar -cf c.tar; echo $?",
+  "stdout": "2\n",
+  "code": 0
+ },
+ {
+  "script": "tar -cf a.tar missing fruits; echo $?; tar -tf a.tar",
+  "stdout": "2\nfruits\n",
+  "code": 0
+ },
+ {
+  "script": "tar -czf a.tgz fruits \u0026\u0026 tar -tzf a.tgz fruits nope; echo $?",
+  "stdout": "fruits\n2\n",
+  "code": 0
+ },
+ {
+  "script": "zip -q a.zip fruits nums \u0026\u0026 unzip -l a.zip",
+  "stdout": "Archive:  a.zip\n  Length      Date    Time    Name\n---------  ---------- -----   ----\n       26  2026-01-02 03:04   fruits\n       10  2026-01-02 03:04   nums\n---------                     -------\n       36                     2 files\n",
+  "code": 0
+ },
+ {
+  "script": "zip -q a.zip d/x \u0026\u0026 unzip -Z1 a.zip",
+  "stdout": "d/x\n",
+  "code": 0
+ },
+ {
+  "script": "zip -qr a.zip d \u0026\u0026 unzip -Z1 a.zip | sort",
+  "stdout": "d/\nd/sub/\nd/sub/y\nd/x\n",
+  "code": 0
+ },
+ {
+  "script": "zip -qr a.zip d -x 'd/sub/*' \u0026\u0026 unzip -Z1 a.zip | sort",
+  "stdout": "d/\nd/x\n",
+  "code": 0
+ },
+ {
+  "script": "zip a.zip d/x",
+  "stdout": "  adding: d/x (stored 0%)\n",
+  "code": 0
+ },
+ {
+  "script": "zip a.zip d",
+  "stdout": "  adding: d/ (stored 0%)\n",
+  "code": 0
+ },
+ {
+  "script": "zip -q a.zip d/x \u0026\u0026 zip a.zip d/x",
+  "stdout": "updating: d/x (stored 0%)\n",
+  "code": 0
+ },
+ {
+  "script": "zip -q a.zip fruits nums \u0026\u0026 zip -d a.zip fruits \u0026\u0026 unzip -Z1 a.zip",
+  "stdout": "deleting: fruits\nnums\n",
+  "code": 0
+ },
+ {
+  "script": "zip -q n2 fruits \u0026\u0026 ls n2*",
+  "stdout": "n2.zip\n",
+  "code": 0
+ },
+ {
+  "script": "zip -q n.zip missing; echo $?",
+  "stdout": "\nzip error: Nothing to do! (n.zip)\n12\n",
+  "code": 0
+ },
+ {
+  "script": "zip -q a.zip fruits \u0026\u0026 unzip -p a.zip fruits",
+  "stdout": "banana\napple\ncherry\napple\n",
+  "code": 0
+ },
+ {
+  "script": "zip -q a.zip fruits nums \u0026\u0026 unzip -t a.zip",
+  "stdout": "Archive:  a.zip\n    testing: fruits                   OK\n    testing: nums                     OK\nNo errors detected in compressed data of a.zip.\n",
+  "code": 0
+ },
+ {
+  "script": "zip -q a.zip fruits nums \u0026\u0026 unzip -qt a.zip",
+  "stdout": "No errors detected in compressed data of a.zip.\n",
+  "code": 0
+ },
+ {
+  "script": "zip -q a.zip fruits \u0026\u0026 rm fruits \u0026\u0026 unzip -q a.zip \u0026\u0026 cat fruits",
+  "stdout": "banana\napple\ncherry\napple\n",
+  "code": 0
+ },
+ {
+  "script": "zip -q a.zip d/x \u0026\u0026 cd e \u0026\u0026 unzip ../a.zip \u0026\u0026 cat d/x",
+  "stdout": "Archive:  ../a.zip\n extracting: d/x                     \nx\n",
+  "code": 0
+ },
+ {
+  "script": "zip -qr a.zip d \u0026\u0026 cd e \u0026\u0026 unzip -q ../a.zip \u0026\u0026 cat d/x d/sub/y",
+  "stdout": "x\ny\n",
+  "code": 0
+ },
+ {
+  "script": "zip -qr a.zip d \u0026\u0026 unzip -q a.zip -d out \u0026\u0026 cat out/d/x out/d/sub/y",
+  "stdout": "x\ny\n",
+  "code": 0
+ },
+ {
+  "script": "zip -qr a.zip d \u0026\u0026 unzip -q -d out a.zip d/sub/y \u0026\u0026 ls out/d/sub",
+  "stdout": "y\n",
+  "code": 0
+ },
+ {
+  "script": "zip -qr a.zip d/sub \u0026\u0026 cd e \u0026\u0026 unzip -j ../a.zip \u0026\u0026 cat y",
+  "stdout": "Archive:  ../a.zip\n extracting: y                       \ny\n",
+  "code": 0
+ },
+ {
+  "script": "zip -q a.zip d/x \u0026\u0026 unzip a.zip; echo $?",
+  "stdout": "Archive:  a.zip\n1\n",
+  "code": 0
+ },
+ {
+  "script": "zip -q a.zip d/x \u0026\u0026 unzip -o a.zip; echo $?",
+  "stdout": "Archive:  a.zip\n extracting: d/x                     \n0\n",
+  "code": 0
+ },
+ {
+  "script": "zip -q a.zip d/x \u0026\u0026 unzip -n a.zip; echo $?",
+  "stdout": "Archive:  a.zip\n0\n",
+  "code": 0
+ },
+ {
+  "script": "zip -q a.zip d/x \u0026\u0026 unzip a; echo $?",
+  "stdout": "Archive:  a.zip\n1\n",
+  "code": 0
+ },
+ {
+  "script": "zip -q a.zip fruits \u0026\u0026 unzip -l a.zip nope; echo $?",
+  "stdout": "Archive:  a.zip\n  Length      Date    Time    Name\n---------  ---------- -----   ----\n---------                     -------\n        0                     0 files\n11\n",
+  "code": 0
+ },
+ {
+  "script": "zip -q a.zip fruits nums \u0026\u0026 unzip -l a.zip 'n*'",
+  "stdout": "Archive:  a.zip\n  Length      Date    Time    Name\n---------  ---------- -----   ----\n       10  2026-01-02 03:04   nums\n---------                     -------\n       10                     1 file\n",
+  "code": 0
+ },
+ {
+  "script": "zip -q a.zip fruits nums \u0026\u0026 unzip -qq -l a.zip",
+  "stdout": "       26  2026-01-02 03:04   fruits\n       10  2026-01-02 03:04   nums\n",
+  "code": 0
+ },
+ {
+  "script": "zip -q a.zip fruits nums \u0026\u0026 unzip -l a.zip -x nums",
+  "stdout": "Archive:  a.zip\n  Length      Date    Time    Name\n---------  ---------- -----   ----\n       26  2026-01-02 03:04   fruits\n---------                     -------\n       26                     1 file\n",
+  "code": 0
+ },
+ {
+  "script": "unzip missing.zip; echo $?",
+  "stdout": "9\n",
+  "code": 0
+ },
+ {
+  "script": "printf zz \u003e bad.zip; unzip bad.zip; echo $?",
+  "stdout": "Archive:  bad.zip\n9\n",
+  "code": 0
+ },
+ {
+  "script": "file fruits nonl empty d",
+  "stdout": "fruits: ASCII text\nnonl:   ASCII text, with no line terminators\nempty:  empty\nd:      directory\n",
+  "code": 0
+ },
+ {
+  "script": "file -b fruits",
+  "stdout": "ASCII text\n",
+  "code": 0
+ },
+ {
+  "script": "file bin zeros",
+  "stdout": "bin:   data\nzeros: data\n",
+  "code": 0
+ },
+ {
+  "script": "file script.sh tool.py data.json page.html table.csv",
+  "stdout": "script.sh: POSIX shell script, ASCII text executable\ntool.py:   Python script, ASCII text executable\ndata.json: JSON text data\npage.html: HTML document, ASCII text\ntable.csv: CSV ASCII text\n",
+  "code": 0
+ },
+ {
+  "script": "file crlf utf8 latin doc.pdf",
+  "stdout": "crlf:    ASCII text, with CRLF line terminators\nutf8:    Unicode text, UTF-8 text\nlatin:   ISO-8859 text\ndoc.pdf: PDF document, version 1.4\n",
+  "code": 0
+ },
+ {
+  "script": "file --mime-type fruits data.json page.html bin d",
+  "stdout": "fruits:    text/plain\ndata.json: application/json\npage.html: text/html\nbin:       application/octet-stream\nd:         inode/directory\n",
+  "code": 0
+ },
+ {
+  "script": "file -i fruits utf8 latin",
+  "stdout": "fruits: text/plain; charset=us-ascii\nutf8:   text/plain; charset=utf-8\nlatin:  text/plain; charset=iso-8859-1\n",
+  "code": 0
+ },
+ {
+  "script": "file missing; echo $?",
+  "stdout": "missing: cannot open `missing' (No such file or directory)\n0\n",
+  "code": 0
+ },
+ {
+  "script": "printf 'x' | file -",
+  "stdout": "/dev/stdin: very short file (no magic)\n",
+  "code": 0
+ },
+ {
+  "script": "gzip -k fruits \u0026\u0026 file --mime-type fruits.gz",
+  "stdout": "fruits.gz: application/gzip\n",
+  "code": 0
+ },
+ {
+  "script": "tar -cf a.tar fruits \u0026\u0026 file --mime-type a.tar",
+  "stdout": "a.tar: application/x-tar\n",
+  "code": 0
+ },
+ {
+  "script": "zip -q a.zip fruits \u0026\u0026 file -b a.zip | cut -d, -f1",
+  "stdout": "Zip archive data\n",
+  "code": 0
+ }
+]

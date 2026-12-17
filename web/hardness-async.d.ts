@@ -4,7 +4,7 @@ import type { ChangeSet, Config, Entry, ExecResult, OnOutput, Request, Response,
 import type { Remote } from "./remote-commands.js";
 import type { Store } from "./stores.js";
 
-export { HardnessError, HardnessInterrupted } from "./hardness.js";
+export { HardnessError, HardnessInterrupted, hardnessTools, TOOLS } from "./hardness.js";
 export { deleteOPFSFiles, OPFSBusyError } from "./opfs.js";
 
 export interface WorkerCallOptions {

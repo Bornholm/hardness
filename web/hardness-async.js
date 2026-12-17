@@ -30,6 +30,7 @@ import { checkOPFSName, OPFSBusyError } from "./opfs.js";
 import { snapshotToChanges } from "./stores.js";
 
 export { HardnessError, HardnessInterrupted };
+export { hardnessTools, TOOLS } from "./hardness.js";
 export { deleteOPFSFiles, OPFSBusyError } from "./opfs.js";
 
 // The worker resolves URLs against its own script: make this one absolute.
@@ -102,7 +103,9 @@ export class HardnessWorker {
   //                to start. Not with store or snapshot. See opfs.js.
   //   modules      WebAssembly modules added as commands, as in Hardness.load.
   //                A source given as a Response is not accepted here: give
-  //                its URL, its bytes or a WebAssembly.Module.
+  //                its URL, its bytes or a WebAssembly.Module. A lazy module
+  //                is fetched by the worker before the first exec whose
+  //                script names it, or while the script runs if it does not.
   //   base         tar archives of files below those of the session, as in
   //                Hardness.load, each source a URL, bytes or a Blob.
   //
@@ -156,10 +159,10 @@ export class HardnessWorker {
       opfs,
       remoteCommands: resolveRemote(remoteCommands),
       modules: Object.fromEntries(
-        Object.entries(modules).map(([name, { description, source }]) => {
+        Object.entries(modules).map(([name, { description, source, lazy = false }]) => {
           if (source instanceof Response) throw new HardnessError(`module ${name}: give the URL of the module, not a Response`);
           const sendable = source instanceof URL || typeof source === "string" ? new URL(source, globalThis.location?.href).href : source;
-          return [name, { description, source: sendable }];
+          return [name, { description, source: sendable, lazy }];
         }),
       ),
       base: (Array.isArray(base) ? base : fail("base: give an array of { path, source }")).map(({ path, source }) => {
@@ -225,6 +228,11 @@ export class HardnessWorker {
             break;
           case "result":
             try {
+              // The next worker starts with these compiled.
+              for (const [name, module] of Object.entries(data.modules ?? {})) {
+                const known = this.#options.modules[name];
+                if (known) this.#options.modules[name] = { ...known, source: module };
+              }
               if (data.changes) this.#applyChanges(data.changes);
               if (data.storeError) {
                 // The call succeeded whatever the callback does.

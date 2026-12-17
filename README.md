@@ -47,7 +47,7 @@ res := sh.Run(ctx, `echo hello | tr a-z A-Z`)
 | [docs/browser.md](docs/browser.md) | `HardnessWorker` and `Hardness`, interrupting a script, keeping the files in a store or in OPFS |
 | [docs/mcp.md](docs/mcp.md) | The MCP server: running it, the policy file, HTTP and its token |
 | [docs/commands.md](docs/commands.md) | Built-in commands and what they cover, host commands, commands served over HTTP |
-| [docs/wasi-modules.md](docs/wasi-modules.md) | WebAssembly modules as commands, the read-only base for their files, CPython, SQLite and jq, built with each release |
+| [docs/wasi-modules.md](docs/wasi-modules.md) | WebAssembly modules as commands, loaded at start or on first use, the read-only base for their files, the tools module, CPython, SQLite and jq |
 | [docs/limits.md](docs/limits.md) | What the shell enforces, and the known limits |
 | [docs/embedding.md](docs/embedding.md) | Go and JavaScript packages, protocol version, how file contents travel |
 | [docs/threat-model.md](docs/threat-model.md) | What the sandbox promises and what it leaves to the operator |
@@ -88,6 +88,7 @@ with `HOSTS=my-tunnel.example make demo`.
 | `vfs/` | The `FileSystem` interface, `Memory`, its in-memory implementation with a byte quota, and `Layered`, a read-only base below it |
 | `shell/` | Shell session: runs scripts, routes commands, records what ran |
 | `commands/` | The built-in commands, written in Go on top of `vfs` |
+| `tools/`, `cmd/hardness-tools/` | `unzip`, `zip`, `tar`, `gzip`, `file`, `od`, `xxd`, `base64`, as `hardness-tools.wasm`, a module loaded on first use |
 | `wasi/` | WASI preview 1 over the files of the shell, for WebAssembly modules |
 | `api/` | JSON requests and responses around a session |
 | `cmd/hardness-wasm/` | The WebAssembly module, a `wasip1` reactor capped at 512 MiB |

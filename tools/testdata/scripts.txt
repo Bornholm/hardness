@@ -1,0 +1,137 @@
+# One script per line, run after setup.sh in an empty directory, both by the
+# commands of this package, in hardness, and by those of the system. Their
+# standard output and exit code must match. Lines starting with # are
+# comments. A line "A ## B" runs A here and B on the system. Every file and
+# directory of setup.sh dates from 2026-01-02 03:04:05 UTC.
+# After a change, run: go test ./tools -update
+base64 fruits
+base64 -w 20 fruits
+base64 -w 0 fruits; echo
+base64 fruits | base64 -d
+base64 < fruits
+base64 bin | base64 --decode | od -c
+printf 'YQ==' | base64 -d
+printf 'YWJj\nZGVm' | base64 -d
+printf 'Y Q==' | base64 -d
+printf 'Y Q==' | base64 -di
+base64 empty
+base64 missing
+base64 fruits nums
+xxd fruits
+xxd -g1 fruits
+xxd -c8 -g4 fruits
+xxd -g3 fruits
+xxd -p fruits
+xxd -u -s 2 -l 5 fruits
+xxd fruits | xxd -r
+xxd -p fruits | xxd -r -p
+xxd -i fruits
+xxd < fruits
+xxd empty
+xxd missing
+xxd zeros
+xxd -a zeros
+xxd bin
+xxd fruits out && cat out
+od fruits
+od -c fruits
+od -c bin
+od -An -tx1 fruits
+od -t x1 -c fruits
+od -A x -t x2 fruits
+od -A d -t d1 nums
+od -t u4 fruits
+od -t d2 bin
+od -t x8 fruits
+od -t o4 bin
+od -b fruits
+od -x fruits
+od -d fruits
+od -t a bin
+od -c zeros
+od -v -An -tx1 zeros
+od -j 2 -N 3 -c fruits
+od -t x1z fruits
+od empty
+od -t o1 -t x2 fruits
+od -t x1 -t u2 -t c fruits
+od -w8 -tx1 fruits
+od -An -c fruits nums
+od missing
+gzip fruits && ls fruits*; gunzip fruits.gz && cat fruits && ls fruits*
+gzip -c fruits | gunzip
+gzip -c fruits | zcat
+gzip -9 < nums | gzip -d
+gzip -k nums && ls nums*
+gzip -k nums; gzip -k nums; echo $?
+gzip -d missing; echo $?
+printf zz > bad.gz; gunzip bad.gz; echo $?
+gunzip nonl; echo $?
+gzip d; echo $?
+gzip -k fruits && gzip -t fruits.gz && echo ok
+gzip -k fruits && mv fruits.gz f.gz && zcat f.gz
+gzip -k fruits && gunzip -c fruits
+gzip -k fruits && gunzip fruits; echo $?
+gzip -kf fruits && gzip -kf fruits && echo $? && ls fruits*
+gzip fruits.gz 2>/dev/null; echo $?
+printf '' | gzip -d | wc -c
+tar -cf a.tar d && tar -tf a.tar | sort
+tar -czf a.tgz d fruits && tar -tzf a.tgz | sort
+tar -czf a.tgz fruits && tar -tf a.tgz
+tar -czf a.tgz d fruits && mkdir o && tar -xf a.tgz -C o && cat o/d/x o/d/sub/y o/fruits
+tar czf a.tgz fruits nums && tar xzf a.tgz -C e && cat e/nums e/fruits
+tar -cf a.tar fruits nums && tar -xOf a.tar nums
+tar -cf a.tar d && tar -xf a.tar --strip-components=1 -C e && cat e/x e/sub/y
+tar --create --file=a.tar fruits && tar --list --file a.tar
+tar -cf a.tar --exclude=sub d && tar -tf a.tar | sort
+tar -cvf a.tar fruits nums
+tar -cf a.tar fruits && rm fruits && tar -xvf a.tar && cat fruits
+tar -cf - fruits | tar -tf -
+tar -cf - nums | tar -xf - -C e && cat e/nums
+tar -tf missing.tar; echo $?
+tar -cf a.tar fruits && tar -xf a.tar nope; echo $?
+tar; echo $?
+tar -cf c.tar; echo $?
+tar -cf a.tar missing fruits; echo $?; tar -tf a.tar
+tar -czf a.tgz fruits && tar -tzf a.tgz fruits nope; echo $?
+zip -q a.zip fruits nums && unzip -l a.zip
+zip -q a.zip d/x && unzip -Z1 a.zip
+zip -qr a.zip d && unzip -Z1 a.zip | sort
+zip -qr a.zip d -x 'd/sub/*' && unzip -Z1 a.zip | sort
+zip a.zip d/x
+zip a.zip d
+zip -q a.zip d/x && zip a.zip d/x
+zip -q a.zip fruits nums && zip -d a.zip fruits && unzip -Z1 a.zip
+zip -q n2 fruits && ls n2*
+zip -q n.zip missing; echo $?
+zip -q a.zip fruits && unzip -p a.zip fruits
+zip -q a.zip fruits nums && unzip -t a.zip
+zip -q a.zip fruits nums && unzip -qt a.zip
+zip -q a.zip fruits && rm fruits && unzip -q a.zip && cat fruits
+zip -q a.zip d/x && cd e && unzip ../a.zip && cat d/x
+zip -qr a.zip d && cd e && unzip -q ../a.zip && cat d/x d/sub/y
+zip -qr a.zip d && unzip -q a.zip -d out && cat out/d/x out/d/sub/y
+zip -qr a.zip d && unzip -q -d out a.zip d/sub/y && ls out/d/sub
+zip -qr a.zip d/sub && cd e && unzip -j ../a.zip && cat y
+zip -q a.zip d/x && unzip a.zip; echo $?
+zip -q a.zip d/x && unzip -o a.zip; echo $?
+zip -q a.zip d/x && unzip -n a.zip; echo $?
+zip -q a.zip d/x && unzip a; echo $?
+zip -q a.zip fruits && unzip -l a.zip nope; echo $?
+zip -q a.zip fruits nums && unzip -l a.zip 'n*'
+zip -q a.zip fruits nums && unzip -qq -l a.zip
+zip -q a.zip fruits nums && unzip -l a.zip -x nums
+unzip missing.zip; echo $?
+printf zz > bad.zip; unzip bad.zip; echo $?
+file fruits nonl empty d
+file -b fruits
+file bin zeros
+file script.sh tool.py data.json page.html table.csv
+file crlf utf8 latin doc.pdf
+file --mime-type fruits data.json page.html bin d
+file -i fruits utf8 latin
+file missing; echo $?
+printf 'x' | file -
+gzip -k fruits && file --mime-type fruits.gz
+tar -cf a.tar fruits && file --mime-type a.tar
+zip -q a.zip fruits && file -b a.zip | cut -d, -f1

@@ -1,10 +1,10 @@
 // Compiled by `make check-types`, never run: it stops compiling when the
 // declarations no longer match the way the package is meant to be used.
 
-import { Hardness, HardnessError, PROTOCOL_VERSION, type HostCommands } from "@bornholm/hardness";
+import { Hardness, HardnessError, hardnessTools, PROTOCOL_VERSION, TOOLS, type HostCommands } from "@bornholm/hardness";
 import { remoteCommands } from "@bornholm/hardness/remote-commands";
 import { IndexedDBStore, MemoryStore, snapshotToChanges, type Store } from "@bornholm/hardness/stores";
-import { deleteOPFSFiles, HardnessInterrupted, HardnessWorker, OPFSBusyError } from "@bornholm/hardness/worker";
+import { deleteOPFSFiles, HardnessInterrupted, HardnessWorker, OPFSBusyError, hardnessTools as workerTools } from "@bornholm/hardness/worker";
 
 const commands: HostCommands = {
   upper: {
@@ -63,3 +63,14 @@ const withBase = await Hardness.load(new URL("./hardness.wasm", import.meta.url)
 withBase.exec("ls /usr/local/lib");
 const based = await HardnessWorker.start({ base: [{ path: "/opt", source: new Uint8Array(1024) }] });
 based.terminate();
+
+// The commands of hardness-tools.wasm, fetched on first use.
+const withTools = await Hardness.load(new URL("./hardness.wasm", import.meta.url), {
+  modules: { ...hardnessTools(), jq: { source: "./jq.wasm", lazy: true } },
+});
+const prepared: string[] = await withTools.prepare("unzip -l a.zip");
+await withTools.loadModules(["jq"]);
+const loaded: WebAssembly.Module | undefined = withTools.takeLoadedModules().unzip;
+const described: string = TOOLS.unzip + String(withTools.modules.zip?.lazy) + prepared.length + String(loaded);
+const toolsWorker = await HardnessWorker.start({ modules: workerTools(new URL("./hardness-tools.wasm", import.meta.url)) });
+toolsWorker.terminate();
