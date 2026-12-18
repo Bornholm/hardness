@@ -50,6 +50,14 @@ int main(int argc, char **argv) {
     else printf("nest %d, own handle %d\n", nest_value(), h != dlopen("libbase.so", 0));
     return 0;
   }
+  if (strcmp(what, "loads") == 0) {
+    /* A load that fails counts too: the 4097th fails whatever it loads. */
+    int failed = 0;
+    for (int i = 0; i < 4096; i++) failed += dlopen("/usr/local/lib/libundefined.so", 0) == 0;
+    void *h = dlopen("/usr/local/lib/libbase.so", 0);
+    printf("failed %d, then %s\n", failed, h ? "loaded" : dlerror());
+    return 0;
+  }
   if (strcmp(what, "cycle") == 0) {
     void *h = open_or_say("/usr/local/lib/libping.so");
     if (!h) return 1;

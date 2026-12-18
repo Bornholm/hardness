@@ -623,6 +623,13 @@ test("ends the module when a constructor fails", async () => {
   assert.equal(hardness.exec("dltest greet").exit_code, 0);
 });
 
+test("bounds the loads of a run, failed or not", async () => {
+  const hardness = await loadDylink();
+  const result = hardness.exec("dltest loads");
+  assert.equal(result.stdout, "failed 4096, then /usr/local/lib/libbase.so: the module has tried to load too many libraries\n", result.stderr);
+  assert.equal(hardness.exec("dltest greet").exit_code, 0);
+});
+
 test("reports the libraries that fail to load", async () => {
   const hardness = await loadDylink();
   for (const [path, message] of [

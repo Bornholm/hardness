@@ -42,8 +42,10 @@ const (
 
 // Bounds on what libraries take outside the memory of the module.
 const (
-	// dlMaxNeeded bounds the number of libraries one library needs.
-	dlMaxNeeded = 4096
+	// dlMaxNeeded bounds the number of libraries one library needs, and
+	// dlMaxNeededBytes their names, as scripts/dylink/dl.c takes them.
+	dlMaxNeeded      = 4096
+	dlMaxNeededBytes = 65536
 	// dlMaxLibraries bounds the libraries of one run.
 	dlMaxLibraries = 1024
 	// dlMaxLoads bounds the loads of one run, failed or not: a failed load
@@ -165,8 +167,13 @@ func readDylink(code []byte) (dylinkInfo, error) {
 			if n > dlMaxNeeded {
 				return info, errors.New("the library needs too many libraries")
 			}
+			size := 0
 			for ; n > 0 && sub.err == nil; n-- {
-				info.needed = append(info.needed, sub.str())
+				name := sub.str()
+				if size += len(name) + 1; size > dlMaxNeededBytes {
+					return info, fmt.Errorf("the names of the libraries it needs take more than %d bytes", dlMaxNeededBytes)
+				}
+				info.needed = append(info.needed, name)
 			}
 		case 4: // import info: module, field, flags (WEAK = 1)
 			for n := sub.uleb(); n > 0 && sub.err == nil; n-- {

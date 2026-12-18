@@ -134,6 +134,18 @@ func TestConstructorsThatFailEndTheModule(t *testing.T) {
 	}
 }
 
+func TestLoadsAreBounded(t *testing.T) {
+	in := newDylinkInstance(t)
+	res := exec(t, in, "dltest loads")
+	if res.Result.Stdout != "failed 4096, then /usr/local/lib/libbase.so: the module has tried to load too many libraries\n" {
+		t.Fatalf("%+v", res.Result)
+	}
+	// The bound is per run.
+	if res := exec(t, in, "dltest greet"); res.Result.ExitCode != 0 {
+		t.Fatalf("after: %+v", res.Result)
+	}
+}
+
 func TestLibrariesThatFailToLoad(t *testing.T) {
 	in := newDylinkInstance(t)
 	for script, want := range map[string]string{

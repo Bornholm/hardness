@@ -431,6 +431,7 @@ const DL_MAX_LIBRARIES = 1024;
 // are bounded, failed or not.
 const DL_MAX_LOADS = 4096;
 const DL_MAX_NEEDED = 4096;
+const DL_MAX_NEEDED_BYTES = 65536;
 const DL_MAX_TABLE = 1 << 20;
 const DL_MAX_MEMORY = 1 << 30;
 
@@ -487,7 +488,19 @@ function readDylink(code) {
     } else if (kind === 2) {
       const n = uleb();
       if (n > DL_MAX_NEEDED) throw new DlError("the library needs too many libraries");
-      for (let i = 0; i < n; i++) info.needed.push(str());
+      let size = 0;
+      for (let i = 0; i < n; i++) {
+        // The bytes of the name and its NUL, as dl.c receives them.
+        const len = uleb();
+        if (p + len > b.length) throw new DlError("the library is truncated");
+        const name = decoder.decode(b.subarray(p, p + len));
+        p += len;
+        size += len + 1;
+        if (size > DL_MAX_NEEDED_BYTES) {
+          throw new DlError(`the names of the libraries it needs take more than ${DL_MAX_NEEDED_BYTES} bytes`);
+        }
+        info.needed.push(name);
+      }
     } else if (kind === 4) {
       // module, field, flags: WEAK is 1
       for (let n = uleb(); n > 0; n--) {
