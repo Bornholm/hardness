@@ -74,3 +74,5 @@ const loaded: WebAssembly.Module | undefined = withTools.takeLoadedModules().unz
 const described: string = TOOLS.unzip + String(withTools.modules.zip?.lazy) + prepared.length + String(loaded);
 const toolsWorker = await HardnessWorker.start({ modules: workerTools(new URL("./hardness-tools.wasm", import.meta.url)) });
 toolsWorker.terminate();
+const lazyWorker = await HardnessWorker.start({ modules: { jq: { source: "./jq.wasm", lazy: true } } });
+lazyWorker.terminate();

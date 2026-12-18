@@ -135,3 +135,14 @@ printf 'x' | file -
 gzip -k fruits && file --mime-type fruits.gz
 tar -cf a.tar fruits && file --mime-type a.tar
 zip -q a.zip fruits && file -b a.zip | cut -d, -f1
+zip -q0 a.zip fruits nums empty && unzip -v a.zip
+zip -0qr a.zip fruits d && unzip -v a.zip fruits
+zip -q -0 a.zip fruits && unzip -qv a.zip
+zip -q a.zip fruits && unzip -v a.zip nope; echo $?
+zip -q0 a.zip fruits nums && unzip -qqv a.zip
+gzip -c fruits > f.gz && gzip -t < f.gz; echo $?
+gzip -c fruits > f.gz && gunzip -t - < f.gz && ls f.gz fruits
+gzip -c fruits > f.gz && gzip -l < f.gz | sed 1p | awk '{ print $2, $4 }'
+printf garbage | gzip -t; echo $?
+mkdir -p t/sub && echo x > t/sub/f && chmod 555 t/sub && tar -cf t.tar t && chmod 755 t/sub && rm -r t && tar -xf t.tar && ls -l t | tail -n 1 | cut -c1-10
+tar -cf t.tar fruits nums && head -c 1540 t.tar > cut.tar && mkdir out && tar -xf cut.tar -C out; echo $?; wc -c out/fruits; test -e out/nums && echo kept

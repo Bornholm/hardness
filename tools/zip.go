@@ -275,6 +275,35 @@ func unzip(ctx context.Context, c *Call) int {
 			fmt.Fprintf(out, "---------                     -------\n%9d                     %d file%s\n", total, count, plural)
 		}
 		return notMatched()
+	case f.has('v'):
+		// The verbose listing of Info-ZIP.
+		if quiet == 0 {
+			fmt.Fprintf(out, "Archive:  %s\n", shown)
+		}
+		if quiet < 2 {
+			fmt.Fprintf(out, " Length   Method    Size  Cmpr    Date    Time   CRC-32   Name\n--------  ------  ------- ---- ---------- ----- --------  ----\n")
+		}
+		var size, packed uint64
+		count := 0
+		for _, file := range r.File {
+			if !wanted(file.Name) {
+				continue
+			}
+			fmt.Fprintf(out, "%8d  %-6s %8d %3d%% %s %08x  %s\n", file.UncompressedSize64, zipMethod(file), file.CompressedSize64,
+				zipRatio(file.UncompressedSize64, file.CompressedSize64), file.Modified.UTC().Format("2006-01-02 15:04"), file.CRC32, file.Name)
+			size += file.UncompressedSize64
+			packed += file.CompressedSize64
+			count++
+		}
+		if quiet < 2 {
+			plural := "s"
+			if count == 1 {
+				plural = ""
+			}
+			fmt.Fprintf(out, "--------          -------  ---                            -------\n%8d          %7d %3d%%                            %d file%s\n",
+				size, packed, zipRatio(size, packed), count, plural)
+		}
+		return notMatched()
 	case f.has('t'):
 		if quiet == 0 {
 			fmt.Fprintf(out, "Archive:  %s\n", shown)
@@ -491,16 +520,7 @@ type zipEntry struct {
 
 func zipCmd(ctx context.Context, c *Call) int {
 	args, excludes := unzipArgs(c.Args[1:])
-	level := flate.DefaultCompression
-	var kept []string
-	for _, arg := range args {
-		if len(arg) == 2 && arg[0] == '-' && arg[1] >= '0' && arg[1] <= '9' {
-			level = int(arg[1] - '0')
-			continue
-		}
-		kept = append(kept, arg)
-	}
-	f, err := parseFlags(kept, "rqjdD", map[string]byte{"recurse-paths": 'r', "quiet": 'q', "junk-paths": 'j', "delete": 'd', "no-dir-entries": 'D'})
+	f, err := parseFlags(args, "rqjdD0123456789", map[string]byte{"recurse-paths": 'r', "quiet": 'q', "junk-paths": 'j', "delete": 'd', "no-dir-entries": 'D'})
 	if err != nil {
 		fmt.Fprintf(c.Stderr, "zip error: Invalid command arguments (%v)\n", err)
 		return 16
@@ -508,6 +528,13 @@ func zipCmd(ctx context.Context, c *Call) int {
 	if len(f.rest) == 0 {
 		fmt.Fprintf(c.Stderr, "zip error: Invalid command arguments (give the name of the archive, then the files to add)\n")
 		return 16
+	}
+	// The level is a digit among the options, -q0 as well as -0: the last wins.
+	level := flate.DefaultCompression
+	for _, o := range f.order {
+		if o >= '0' && o <= '9' {
+			level = int(o - '0')
+		}
 	}
 	archive := f.rest[0]
 	if path.Ext(path.Base(archive)) == "" {
@@ -702,6 +729,30 @@ func zipAdd(c *Call, f *flags, level int, excludes []string, archivePath string,
 		return 12, false
 	}
 	return 0, true
+}
+
+// zipMethod names the method of an entry as unzip -v does.
+func zipMethod(file *zip.File) string {
+	switch file.Method {
+	case zip.Store:
+		return "Stored"
+	case zip.Deflate:
+		return "Defl:" + string("NXFS"[file.Flags>>1&3])
+	default:
+		return fmt.Sprintf("Unk:%03d", file.Method)
+	}
+}
+
+// zipRatio is the space an entry saves, in percent rounded as Info-ZIP does.
+func zipRatio(size, packed uint64) int {
+	if size == 0 {
+		return 0
+	}
+	permille := (int64(size) - int64(packed)) * 1000 / int64(size)
+	if permille < 0 {
+		return int((permille - 5) / 10)
+	}
+	return int((permille + 5) / 10)
 }
 
 // msDosTime packs t as zip stores it, to two seconds.

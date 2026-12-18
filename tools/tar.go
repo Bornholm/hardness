@@ -398,6 +398,7 @@ func tarRead(c *Call, o tarOptions) int {
 	failed := false
 	// Files extracted, by member name, for the hard links that point to them.
 	extracted := map[string]string{}
+	var dirs []extractedDir
 	for {
 		hdr, err := tr.Next()
 		if err == io.EOF {
@@ -458,7 +459,10 @@ func tarRead(c *Call, o tarOptions) int {
 				failed = true
 				continue
 			}
+			// Open while the members go in; its mode and time are set at the
+			// end, as GNU tar does.
 			_ = c.FS.Chmod(target, fs.FileMode(hdr.Mode).Perm()|0o700)
+			dirs = append(dirs, extractedDir{target, hdr})
 		case tar.TypeReg, tar.TypeLink:
 			var src io.Reader = tr
 			if hdr.Typeflag == tar.TypeLink {
@@ -478,7 +482,7 @@ func tarRead(c *Call, o tarOptions) int {
 				src = bytes.NewReader(data)
 			}
 			if err := tarWriteFile(c, o, target, hdr, src); err != nil {
-				fmt.Fprintf(c.Stderr, "tar: %s: Cannot open: %s\n", hdr.Name, errText(err))
+				tarWriteFailed(c, hdr, err)
 				failed = true
 				continue
 			}
@@ -489,10 +493,15 @@ func tarRead(c *Call, o tarOptions) int {
 		default:
 			fmt.Fprintf(c.Stderr, "tar: %s: Unknown file type '%c', extracted as normal file\n", hdr.Name, hdr.Typeflag)
 			if err := tarWriteFile(c, o, target, hdr, tr); err != nil {
-				fmt.Fprintf(c.Stderr, "tar: %s: Cannot open: %s\n", hdr.Name, errText(err))
+				tarWriteFailed(c, hdr, err)
 				failed = true
 			}
 		}
+	}
+	for i := len(dirs) - 1; i >= 0; i-- {
+		d := dirs[i]
+		_ = c.FS.Chmod(d.path, fs.FileMode(d.hdr.Mode).Perm())
+		_ = c.FS.Chtimes(d.path, d.hdr.ModTime)
 	}
 	for i, ok := range found {
 		if !ok {
@@ -521,15 +530,41 @@ func tarWriteFile(c *Call, o tarOptions, target string, hdr *tar.Header, src io.
 		return err
 	}
 	if _, err := io.Copy(file, src); err != nil {
+		// GNU tar keeps what it wrote of a member cut short.
 		_ = file.Close()
-		return err
+		return writeError{err}
 	}
 	if err := file.Close(); err != nil {
-		return err
+		return writeError{err}
 	}
 	_ = c.FS.Chmod(target, fs.FileMode(hdr.Mode).Perm())
 	_ = c.FS.Chtimes(target, hdr.ModTime)
 	return nil
+}
+
+// extractedDir is a directory tar made, to finish once its members are in.
+type extractedDir struct {
+	path string
+	hdr  *tar.Header
+}
+
+// writeError is an error met once the file of a member was open.
+type writeError struct{ err error }
+
+func (e writeError) Error() string { return e.err.Error() }
+func (e writeError) Unwrap() error { return e.err }
+
+// tarWriteFailed reports a member tar could not write, as GNU tar does.
+func tarWriteFailed(c *Call, hdr *tar.Header, err error) {
+	var we writeError
+	switch {
+	case errors.As(err, &we) && errors.Is(we.err, io.ErrUnexpectedEOF):
+		fmt.Fprintf(c.Stderr, "tar: Unexpected EOF in archive\n")
+	case errors.As(err, &we):
+		fmt.Fprintf(c.Stderr, "tar: %s: Cannot write: %s\n", hdr.Name, errText(we.err))
+	default:
+		fmt.Fprintf(c.Stderr, "tar: %s: Cannot open: %s\n", hdr.Name, errText(err))
+	}
 }
 
 // tarMode writes the type and the permissions of a member, as ls -l does.

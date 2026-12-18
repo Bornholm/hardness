@@ -653,5 +653,60 @@
   "script": "zip -q a.zip fruits \u0026\u0026 file -b a.zip | cut -d, -f1",
   "stdout": "Zip archive data\n",
   "code": 0
+ },
+ {
+  "script": "zip -q0 a.zip fruits nums empty \u0026\u0026 unzip -v a.zip",
+  "stdout": "Archive:  a.zip\n Length   Method    Size  Cmpr    Date    Time   CRC-32   Name\n--------  ------  ------- ---- ---------- ----- --------  ----\n      26  Stored       26   0% 2026-01-02 03:04 18286e5c  fruits\n      10  Stored       10   0% 2026-01-02 03:04 1b9955cc  nums\n       0  Stored        0   0% 2026-01-02 03:04 00000000  empty\n--------          -------  ---                            -------\n      36               36   0%                            3 files\n",
+  "code": 0
+ },
+ {
+  "script": "zip -0qr a.zip fruits d \u0026\u0026 unzip -v a.zip fruits",
+  "stdout": "Archive:  a.zip\n Length   Method    Size  Cmpr    Date    Time   CRC-32   Name\n--------  ------  ------- ---- ---------- ----- --------  ----\n      26  Stored       26   0% 2026-01-02 03:04 18286e5c  fruits\n--------          -------  ---                            -------\n      26               26   0%                            1 file\n",
+  "code": 0
+ },
+ {
+  "script": "zip -q -0 a.zip fruits \u0026\u0026 unzip -qv a.zip",
+  "stdout": " Length   Method    Size  Cmpr    Date    Time   CRC-32   Name\n--------  ------  ------- ---- ---------- ----- --------  ----\n      26  Stored       26   0% 2026-01-02 03:04 18286e5c  fruits\n--------          -------  ---                            -------\n      26               26   0%                            1 file\n",
+  "code": 0
+ },
+ {
+  "script": "zip -q a.zip fruits \u0026\u0026 unzip -v a.zip nope; echo $?",
+  "stdout": "Archive:  a.zip\n Length   Method    Size  Cmpr    Date    Time   CRC-32   Name\n--------  ------  ------- ---- ---------- ----- --------  ----\n--------          -------  ---                            -------\n       0                0   0%                            0 files\n11\n",
+  "code": 0
+ },
+ {
+  "script": "zip -q0 a.zip fruits nums \u0026\u0026 unzip -qqv a.zip",
+  "stdout": "      26  Stored       26   0% 2026-01-02 03:04 18286e5c  fruits\n      10  Stored       10   0% 2026-01-02 03:04 1b9955cc  nums\n",
+  "code": 0
+ },
+ {
+  "script": "gzip -c fruits \u003e f.gz \u0026\u0026 gzip -t \u003c f.gz; echo $?",
+  "stdout": "0\n",
+  "code": 0
+ },
+ {
+  "script": "gzip -c fruits \u003e f.gz \u0026\u0026 gunzip -t - \u003c f.gz \u0026\u0026 ls f.gz fruits",
+  "stdout": "f.gz\nfruits\n",
+  "code": 0
+ },
+ {
+  "script": "gzip -c fruits \u003e f.gz \u0026\u0026 gzip -l \u003c f.gz | sed 1p | awk '{ print $2, $4 }'",
+  "stdout": "uncompressed uncompressed_name\nuncompressed uncompressed_name\n26 stdout\n",
+  "code": 0
+ },
+ {
+  "script": "printf garbage | gzip -t; echo $?",
+  "stdout": "1\n",
+  "code": 0
+ },
+ {
+  "script": "mkdir -p t/sub \u0026\u0026 echo x \u003e t/sub/f \u0026\u0026 chmod 555 t/sub \u0026\u0026 tar -cf t.tar t \u0026\u0026 chmod 755 t/sub \u0026\u0026 rm -r t \u0026\u0026 tar -xf t.tar \u0026\u0026 ls -l t | tail -n 1 | cut -c1-10",
+  "stdout": "dr-xr-xr-x\n",
+  "code": 0
+ },
+ {
+  "script": "tar -cf t.tar fruits nums \u0026\u0026 head -c 1540 t.tar \u003e cut.tar \u0026\u0026 mkdir out \u0026\u0026 tar -xf cut.tar -C out; echo $?; wc -c out/fruits; test -e out/nums \u0026\u0026 echo kept",
+  "stdout": "2\n26 out/fruits\nkept\n",
+  "code": 0
  }
 ]

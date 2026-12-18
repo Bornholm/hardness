@@ -42,7 +42,10 @@ export interface WorkerOptions {
    * WebAssembly modules added as commands, see HostModule. A source cannot be
    * a Response here: give its URL.
    */
-  modules?: Record<string, { description?: string; source: string | URL | Uint8Array | ArrayBuffer | WebAssembly.Module }>;
+  modules?: Record<
+    string,
+    { description?: string; source: string | URL | Uint8Array | ArrayBuffer | WebAssembly.Module; lazy?: boolean }
+  >;
   /**
    * Files below those of the session, see BaseArchive. A source cannot be a
    * Response here: give its URL. A restarted worker loads them again.

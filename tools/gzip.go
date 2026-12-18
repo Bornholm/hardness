@@ -1,6 +1,7 @@
 package tools
 
 import (
+	"bytes"
 	"bufio"
 	"compress/gzip"
 	"context"
@@ -95,7 +96,22 @@ func gzipRun(c *Call, decompress, toStdout bool) int {
 	}
 	for _, name := range names {
 		if name == "-" {
-			if err := gzipStream(c, o, c.Stdin, c.Stdout, "", time.Time{}); err != nil {
+			var err error
+			switch {
+			case o.list:
+				// As GNU gzip: the uncompressed name of stdin is "stdout".
+				var data []byte
+				if data, err = io.ReadAll(c.Stdin); err == nil {
+					err = gzipList(c, bytes.NewReader(data), int64(len(data)), "stdout")
+				}
+			case o.test:
+				if err = gzipStream(c, o, c.Stdin, io.Discard, "", time.Time{}); err == nil && o.verbose {
+					fmt.Fprintf(c.Stderr, " OK\n")
+				}
+			default:
+				err = gzipStream(c, o, c.Stdin, c.Stdout, "", time.Time{})
+			}
+			if err != nil {
 				if isClosedPipe(err) {
 					return code
 				}

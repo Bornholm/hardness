@@ -73,7 +73,7 @@ const hardness = await Hardness.load(wasmURL, { modules: hardnessTools() });
 `hardness-tools.wasm` next to `hardness.js`. `hardness-async.js` exports it
 too. Spread its result into `modules` to add other modules.
 
-`tools/testdata/scripts.txt` holds 131 command lines whose output and exit
+`tools/testdata/scripts.txt` holds 142 command lines whose output and exit
 code match Info-ZIP unzip 6.0 and zip 3.0, GNU tar 1.35, gzip, file 5.48 and
 coreutils `od` and `base64`, and xxd. The commands cover the common options.
 `file` knows about 40 formats. `unzip` and `tar` skip the members whose names

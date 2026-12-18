@@ -69,9 +69,10 @@
 // naming tar fetches hardness-tools.wasm too. HardnessWorker calls it before
 // each exec. A module that prepare missed, whose name the script builds or
 // reads from a file for instance, is fetched
-// synchronously: in a worker, or a file: URL under Node. Anywhere else, exec
-// reports that it could not load it. Names given the same source share one
-// compilation.
+// synchronously: with a synchronous request in a page, which blocks the main
+// thread outside a worker, or from disk for a file: URL under Node. Where
+// neither works, exec reports that it could not load it. Names given the same
+// source share one compilation.
 //
 // A module runs on the same thread as the shell, and the deadline of the script
 // stops it only when it calls WASI. A module that computes without calling it
