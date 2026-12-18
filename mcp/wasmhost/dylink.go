@@ -42,10 +42,13 @@ const (
 
 // Bounds on what libraries take outside the memory of the module.
 const (
-	// dlMaxNeeded bounds the names of the libraries one library needs.
+	// dlMaxNeeded bounds the number of libraries one library needs.
 	dlMaxNeeded = 4096
 	// dlMaxLibraries bounds the libraries of one run.
 	dlMaxLibraries = 1024
+	// dlMaxLoads bounds the loads of one run, failed or not: a failed load
+	// keeps what the host made for it until the run ends.
+	dlMaxLoads = 4096
 	// dlMaxTable bounds the table of functions of a module that loads
 	// libraries: numpy and pandas take some 40 000 entries.
 	dlMaxTable = 1 << 20
@@ -398,6 +401,8 @@ type linker struct {
 	malloc    wasm.Function
 	grow      wasm.Function
 	libraries []*library
+	// loads counts the loads of the run, failed or not.
+	loads int
 	indexes   map[funcRef]uint32
 	pending   []*gotEntry
 	tags      map[string]wasm.Module
@@ -420,6 +425,15 @@ func newLinker(ctx context.Context, g *guests, main wasm.Module) (*linker, error
 		return nil, fmt.Errorf("the module cannot load libraries: %w", err)
 	}
 	l.grow = grower.ExportedFunction("grow")
+	// Index 0 of the table is the null function: dlsym returns 0 for a
+	// failure. wasm-ld reserves it; a module that does not gets it reserved.
+	if size, err := l.grow.Call(ctx, 0); err != nil {
+		return nil, err
+	} else if size[0] == 0 {
+		if _, err := l.growTable(ctx, 1); err != nil {
+			return nil, err
+		}
+	}
 	return l, nil
 }
 
@@ -618,6 +632,10 @@ func (l *linker) load(ctx context.Context, path string, code []byte) (int, error
 	if len(l.libraries) >= dlMaxLibraries {
 		return 0, errors.New("the module has loaded too many libraries")
 	}
+	if l.loads >= dlMaxLoads {
+		return 0, errors.New("the module has tried to load too many libraries")
+	}
+	l.loads++
 	compiled, info, release, err := l.g.library(ctx, code)
 	if err != nil {
 		return 0, err
@@ -906,7 +924,7 @@ func dlNeeded(ctx context.Context, m wasm.Module, code, codeLen, buf, capacity u
 		}
 	}
 	if uint32(len(out)) > capacity {
-		run.dlErr = "the library needs too many libraries"
+		run.dlErr = fmt.Sprintf("the names of the libraries it needs take more than %d bytes", capacity)
 		return -1
 	}
 	if !m.Memory().Write(buf, out) {

@@ -55,6 +55,9 @@ struct opening {
 static struct opening *opening;
 static int depth;
 
+/* The room for the names of the libraries a library needs. */
+#define NEEDED_BYTES 65536
+
 /* The most libraries opened one inside another. */
 #define MAX_DEPTH 64
 
@@ -170,8 +173,8 @@ static void *open_path(const char *path) {
   size_t len;
   unsigned char *code = read_file(path, &len);
   if (!code) return fail_errno(path);
-  char *needed = malloc(4096);
-  int n = needed ? hdl_needed(code, (int)len, needed, 4096) : -1;
+  char *needed = malloc(NEEDED_BYTES);
+  int n = needed ? hdl_needed(code, (int)len, needed, NEEDED_BYTES) : -1;
   if (n < 0) {
     free(code);
     if (!needed) return fail_errno(path);

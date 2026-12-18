@@ -178,7 +178,8 @@ clang --target=wasm32-wasip1 -O2 -fPIC -fvisibility=default -shared \
 `dlopen` looks for the libraries a library needs next to it, then in
 `LD_LIBRARY_PATH`, `/usr/local/lib`, `/usr/lib` and `/lib`, and for a library
 named without a directory in the same places but the first. Two libraries
-may need each other. A library stays loaded until the module ends, and
+may need each other, sharing functions, or data through weak symbols: the
+first one linked does not see the data of the other. A library stays loaded until the module ends, and
 `dlclose` does nothing. Each run of the module starts without libraries.
 
 A library that fails to load leaves the libraries loaded before as they
@@ -196,9 +197,10 @@ one tag per name, so a library catches what another throws. The C++ runtime,
 `libc++.so`, `libc++abi.so` and `libunwind.so`, comes with
 `python-data.tar.gz`. An exception that nothing catches ends the module.
 
-The host keeps the 160 libraries it compiled last for the next runs. A run
-loads at most 1024 libraries, a table of a million functions, and 1 GiB of
-data per library.
+The MCP server keeps the 160 libraries it compiled last for the next runs;
+hardness.js compiles a library at each load. A run loads at most 1024
+libraries, tries at most 4096 loads, failed or not, and has a table of a
+million functions and 1 GiB of data per library.
 
 The engine must run wasm exceptions in their exnref format for C++
 libraries. Node 26 does. Under the MCP server, wazero does from the commit

@@ -427,6 +427,9 @@ class ConstructorError extends Error {
 
 // Bounds on the libraries a module loads, as wasmhost has them.
 const DL_MAX_LIBRARIES = 1024;
+// A failed load keeps what it made until the run ends: the loads of a run
+// are bounded, failed or not.
+const DL_MAX_LOADS = 4096;
 const DL_MAX_NEEDED = 4096;
 const DL_MAX_TABLE = 1 << 20;
 const DL_MAX_MEMORY = 1 << 30;
@@ -517,14 +520,27 @@ function makeLinker(wasi) {
   const pending = []; // entries of the GOT waiting for their symbol
   const tags = new Map();
   let lastError = "";
+  let loads = 0;
 
   const exports = () => linker.main.exports;
   const memory = () => new Uint8Array(exports().memory.buffer);
-  const text = (ptr, len) => decoder.decode(memory().slice(ptr, ptr + len));
+  // at returns the bytes of the module from ptr to ptr+len, which wasm gives
+  // as signed numbers.
+  const at = (ptr, len) => {
+    ptr >>>= 0;
+    len >>>= 0;
+    const mem = memory();
+    if (ptr + len > mem.length) throw new DlError("outside the memory");
+    return mem.subarray(ptr, ptr + len);
+  };
+  const text = (ptr, len) => decoder.decode(at(ptr, len));
 
-  // grow adds n slots to the table and returns the first.
+  // grow adds n slots to the table and returns the first. Index 0 is the
+  // null function, as dlsym returns 0 for a failure: wasm-ld reserves it, a
+  // module that does not gets it reserved.
   const grow = (n) => {
     const table = exports().__indirect_function_table;
+    if (table.length === 0) table.grow(1);
     if (table.length + n > DL_MAX_TABLE) throw new DlError("the table of functions cannot grow");
     try {
       return table.grow(n);
@@ -574,6 +590,8 @@ function makeLinker(wasi) {
       if (!Object.hasOwn(exports(), name)) throw new DlError(`the module cannot load libraries: it does not export ${name}`);
     }
     if (libraries.length >= DL_MAX_LIBRARIES) throw new DlError("the module has loaded too many libraries");
+    if (loads >= DL_MAX_LOADS) throw new DlError("the module has tried to load too many libraries");
+    loads++;
     const info = readDylink(code);
     // Synchronous, as the module waits: see instantiate.
     let module;
@@ -689,20 +707,21 @@ function makeLinker(wasi) {
   linker.imports = {
     needed(code, len, buf, cap) {
       try {
-        const info = readDylink(memory().subarray(code, code + len));
+        const info = readDylink(at(code, len));
         const names = [...new Set(info.needed)].filter((n) => n && n !== "libc.so" && n !== "libdl.so" && !n.includes("\0"));
         const bytes = encoder.encode(names.map((n) => `${n}\0`).join(""));
-        if (bytes.length > cap) throw new DlError("the library needs too many libraries");
-        memory().set(bytes, buf);
+        cap >>>= 0;
+        if (bytes.length > cap) throw new DlError(`the names of the libraries it needs take more than ${cap} bytes`);
+        at(buf, bytes.length).set(bytes);
         return bytes.length;
       } catch (err) {
         return fail(err, -1);
       }
     },
     load(code, len, pathPtr, pathLen) {
-      const path = text(pathPtr, pathLen);
       try {
-        return load(path, memory().slice(code, code + len));
+        const path = text(pathPtr, pathLen);
+        return load(path, at(code, len).slice());
       } catch (err) {
         if (err instanceof ConstructorError) throw err.trap;
         return fail(err, 0);
@@ -722,9 +741,12 @@ function makeLinker(wasi) {
       }
     },
     error(buf, cap) {
-      const bytes = encoder.encode(lastError).subarray(0, cap);
-      if (buf + bytes.length > memory().length) return 0;
-      memory().set(bytes, buf);
+      const bytes = encoder.encode(lastError).subarray(0, cap >>> 0);
+      try {
+        at(buf, bytes.length).set(bytes);
+      } catch {
+        return 0;
+      }
       return bytes.length;
     },
   };
