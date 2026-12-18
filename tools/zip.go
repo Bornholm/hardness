@@ -275,8 +275,9 @@ func unzip(ctx context.Context, c *Call) int {
 			fmt.Fprintf(out, "---------                     -------\n%9d                     %d file%s\n", total, count, plural)
 		}
 		return notMatched()
-	case f.has('v'):
-		// The verbose listing of Info-ZIP.
+	case f.has('v') && !f.has('t') && !f.has('p'):
+		// The verbose listing of Info-ZIP. With -t or -p, -v only adds
+		// detail, as there.
 		if quiet == 0 {
 			fmt.Fprintf(out, "Archive:  %s\n", shown)
 		}

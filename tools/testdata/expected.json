@@ -708,5 +708,40 @@
   "script": "tar -cf t.tar fruits nums \u0026\u0026 head -c 1540 t.tar \u003e cut.tar \u0026\u0026 mkdir out \u0026\u0026 tar -xf cut.tar -C out; echo $?; wc -c out/fruits; test -e out/nums \u0026\u0026 echo kept",
   "stdout": "2\n26 out/fruits\nkept\n",
   "code": 0
+ },
+ {
+  "script": "zip -q a.zip fruits nums \u0026\u0026 unzip -tv a.zip",
+  "stdout": "Archive:  a.zip\n    testing: fruits                   OK\n    testing: nums                     OK\nNo errors detected in compressed data of a.zip.\n",
+  "code": 0
+ },
+ {
+  "script": "zip -q a.zip fruits \u0026\u0026 unzip -vp a.zip fruits",
+  "stdout": "banana\napple\ncherry\napple\n",
+  "code": 0
+ },
+ {
+  "script": "zip -q a.zip fruits \u0026\u0026 unzip -tqv a.zip",
+  "stdout": "No errors detected in compressed data of a.zip.\n",
+  "code": 0
+ },
+ {
+  "script": "gzip -k fruits \u0026\u0026 gzip -tv fruits.gz 2\u003e\u00261; echo $?",
+  "stdout": "fruits.gz:\t OK\n0\n",
+  "code": 0
+ },
+ {
+  "script": "gzip -c fruits \u003e f.gz \u0026\u0026 gzip -tv \u003c f.gz 2\u003e\u00261",
+  "stdout": " OK\n",
+  "code": 0
+ },
+ {
+  "script": "gzip -c fruits \u003e f.gz \u0026\u0026 cat f.gz f.gz | gzip -l | sed 1p | awk '{ print $2, $4 }'",
+  "stdout": "uncompressed uncompressed_name\nuncompressed uncompressed_name\n52 stdout\n",
+  "code": 0
+ },
+ {
+  "script": "mkdir -p t/sub \u0026\u0026 printf '%02000d' 0 \u003e t/sub/big \u0026\u0026 chmod 555 t/sub \u0026\u0026 tar -cf t.tar t \u0026\u0026 chmod 755 t/sub \u0026\u0026 head -c 1700 t.tar \u003e cut.tar \u0026\u0026 rm -r t \u0026\u0026 tar -xf cut.tar; echo $?; ls -l t | grep sub | cut -c1-10",
+  "stdout": "2\ndr-xr-xr-x\n",
+  "code": 0
  }
 ]

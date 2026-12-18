@@ -399,6 +399,15 @@ func tarRead(c *Call, o tarOptions) int {
 	// Files extracted, by member name, for the hard links that point to them.
 	extracted := map[string]string{}
 	var dirs []extractedDir
+	// The directories get their mode and time once their members are in,
+	// whatever way tar ends.
+	defer func() {
+		for i := len(dirs) - 1; i >= 0; i-- {
+			d := dirs[i]
+			_ = c.FS.Chmod(d.path, fs.FileMode(d.hdr.Mode).Perm())
+			_ = c.FS.Chtimes(d.path, d.hdr.ModTime)
+		}
+	}()
 	for {
 		hdr, err := tr.Next()
 		if err == io.EOF {
@@ -497,11 +506,6 @@ func tarRead(c *Call, o tarOptions) int {
 				failed = true
 			}
 		}
-	}
-	for i := len(dirs) - 1; i >= 0; i-- {
-		d := dirs[i]
-		_ = c.FS.Chmod(d.path, fs.FileMode(d.hdr.Mode).Perm())
-		_ = c.FS.Chtimes(d.path, d.hdr.ModTime)
 	}
 	for i, ok := range found {
 		if !ok {

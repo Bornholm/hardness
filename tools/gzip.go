@@ -1,7 +1,6 @@
 package tools
 
 import (
-	"bytes"
 	"bufio"
 	"compress/gzip"
 	"context"
@@ -100,10 +99,7 @@ func gzipRun(c *Call, decompress, toStdout bool) int {
 			switch {
 			case o.list:
 				// As GNU gzip: the uncompressed name of stdin is "stdout".
-				var data []byte
-				if data, err = io.ReadAll(c.Stdin); err == nil {
-					err = gzipList(c, bytes.NewReader(data), int64(len(data)), "stdout")
-				}
+				err = gzipList(c, c.Stdin, -1, "stdout")
 			case o.test:
 				if err = gzipStream(c, o, c.Stdin, io.Discard, "", time.Time{}); err == nil && o.verbose {
 					fmt.Fprintf(c.Stderr, " OK\n")
@@ -220,6 +216,9 @@ func gzipRun(c *Call, decompress, toStdout bool) int {
 			fail("%s: %s", name, streamErr)
 			continue
 		}
+		if o.test && o.verbose {
+			fmt.Fprintf(c.Stderr, "%s:\t OK\n", name)
+		}
 		if target != "" {
 			_ = c.FS.Chtimes(target, info.ModTime())
 			if !o.keep {
@@ -233,6 +232,18 @@ func gzipRun(c *Call, decompress, toStdout bool) int {
 		}
 	}
 	return code
+}
+
+// countingReader counts the bytes read through it.
+type countingReader struct {
+	r io.Reader
+	n int64
+}
+
+func (r *countingReader) Read(p []byte) (int, error) {
+	n, err := r.r.Read(p)
+	r.n += int64(n)
+	return n, err
 }
 
 // relativeTo names target the way name names p: by the same directory.
@@ -291,14 +302,22 @@ func gzipStream(c *Call, o gzipOptions, in io.Reader, out io.Writer, name string
 }
 
 // gzipList prints the line of gzip -l for one file.
+// A size below 0 is counted from in, which is read to its end.
 func gzipList(c *Call, in io.Reader, size int64, name string) error {
-	zr, err := gzip.NewReader(bufio.NewReader(in))
+	counted := &countingReader{r: in}
+	zr, err := gzip.NewReader(bufio.NewReader(counted))
 	if err != nil {
 		return errNotGzip
 	}
 	n, err := io.Copy(io.Discard, zr)
 	if err != nil {
 		return fmt.Errorf("invalid compressed data--format violated")
+	}
+	if size < 0 {
+		if _, err := io.Copy(io.Discard, counted); err != nil {
+			return err
+		}
+		size = counted.n
 	}
 	// The ratio leaves out the header and the trailer, as gzip -l does.
 	data := size - 18
