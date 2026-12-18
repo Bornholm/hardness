@@ -199,8 +199,8 @@ one tag per name, so a library catches what another throws. The C++ runtime,
 
 The MCP server keeps the 160 libraries it compiled last for the next runs;
 hardness.js compiles a library at each load. A run loads at most 1024
-libraries, tries at most 4096 loads, failed or not, and has a table of a
-million functions and 1 GiB of data per library. A library needs at most
+libraries, tries at most 4096 loads, failed or not, of 256 MiB of code in
+all, and has a table of a million functions and 1 GiB of data per library. A library needs at most
 4096 others, whose names take at most 64 KiB.
 
 The engine must run wasm exceptions in their exnref format for C++

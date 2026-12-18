@@ -568,6 +568,8 @@ async function loadDylink() {
   const dir = new URL("../testdata/dylink/", import.meta.url);
   const libs = {
     "notlib.so": "not a library\n",
+    // _initialize is a global, not a constructor.
+    "globalinit.so": new Uint8Array([0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00, 0x00, 0x0f, 0x08, ...new TextEncoder().encode("dylink.0"), 0x01, 0x04, 0x00, 0x00, 0x00, 0x00, 0x06, 0x06, 0x01, 0x7f, 0x00, 0x41, 0x00, 0x0b, 0x07, 0x0f, 0x01, 0x0b, ...new TextEncoder().encode("_initialize"), 0x03, 0x00]),
     // A name of the libraries it needs runs past its subsection.
     "badneeded.so": new Uint8Array([0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00, 0x00, 0x13, 0x08, ...new TextEncoder().encode("dylink.0"), 0x02, 0x02, 0x01, 0x05, 0x01, 0x04, 0x00, 0x00, 0x00, 0x00]),
   };
@@ -632,6 +634,12 @@ test("bounds the loads of a run, failed or not", async () => {
   const result = hardness.exec("dltest loads");
   assert.equal(result.stdout, "failed 4096, then /usr/local/lib/libbase.so: the module has tried to load too many libraries\n", result.stderr);
   assert.equal(hardness.exec("dltest greet").exit_code, 0);
+});
+
+test("takes a reserved name that is not a function for no constructor", async () => {
+  const hardness = await loadDylink();
+  const result = hardness.exec('dltest /usr/local/lib/globalinit.so; echo "code $?"');
+  assert.equal(result.stdout, "code 0\n", result.stderr);
 });
 
 test("reports the libraries that fail to load", async () => {

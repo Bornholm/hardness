@@ -430,6 +430,8 @@ const DL_MAX_LIBRARIES = 1024;
 // A failed load keeps what it made until the run ends: the loads of a run
 // are bounded, failed or not.
 const DL_MAX_LOADS = 4096;
+// The code of the libraries of a run, failed or not.
+const DL_MAX_CODE_BYTES = 256 * 2 ** 20;
 const DL_MAX_NEEDED = 4096;
 const DL_MAX_NEEDED_BYTES = 65536;
 const DL_MAX_TABLE = 1 << 20;
@@ -539,6 +541,7 @@ function makeLinker(wasi) {
   const tags = new Map();
   let lastError = "";
   let loads = 0;
+  let codeBytes = 0;
 
   const exports = () => linker.main.exports;
   const memory = () => new Uint8Array(exports().memory.buffer);
@@ -609,7 +612,11 @@ function makeLinker(wasi) {
     }
     if (libraries.length >= DL_MAX_LIBRARIES) throw new DlError("the module has loaded too many libraries");
     if (loads >= DL_MAX_LOADS) throw new DlError("the module has tried to load too many libraries");
+    if (codeBytes + code.length > DL_MAX_CODE_BYTES) {
+      throw new DlError(`the libraries of the module take more than ${DL_MAX_CODE_BYTES / 2 ** 20} MiB of code`);
+    }
     loads++;
+    codeBytes += code.length;
     const info = readDylink(code);
     // Synchronous, as the module waits: see instantiate.
     let module;
@@ -705,8 +712,11 @@ function makeLinker(wasi) {
     // A constructor that fails ends the module, as it would end a process:
     // it may have loaded other libraries that use this one.
     try {
-      instance.exports.__wasm_apply_data_relocs?.();
-      instance.exports._initialize?.();
+      // A name that is not a function is not a constructor, as wasmhost has it.
+      for (const name of ["__wasm_apply_data_relocs", "_initialize"]) {
+        const fn = Object.hasOwn(instance.exports, name) ? instance.exports[name] : undefined;
+        if (typeof fn === "function") fn();
+      }
     } catch (err) {
       throw isTrap(err) ? new ConstructorError(err) : err;
     }

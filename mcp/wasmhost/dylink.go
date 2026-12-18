@@ -51,6 +51,10 @@ const (
 	// dlMaxLoads bounds the loads of one run, failed or not: a failed load
 	// keeps what the host made for it until the run ends.
 	dlMaxLoads = 4096
+	// dlMaxCodeBytes bounds the code of the libraries of one run, failed or
+	// not: the host keeps each compiled until the run ends. numpy, pandas
+	// and their C++ runtime take 29 MB.
+	dlMaxCodeBytes = 256 << 20
 	// dlMaxTable bounds the table of functions of a module that loads
 	// libraries: numpy and pandas take some 40 000 entries.
 	dlMaxTable = 1 << 20
@@ -408,11 +412,13 @@ type linker struct {
 	malloc    wasm.Function
 	grow      wasm.Function
 	libraries []*library
-	// loads counts the loads of the run, failed or not.
-	loads   int
-	indexes map[funcRef]uint32
-	pending []*gotEntry
-	tags    map[string]wasm.Module
+	// loads counts the loads of the run, failed or not, and codeBytes their
+	// code.
+	loads     int
+	codeBytes int
+	indexes   map[funcRef]uint32
+	pending   []*gotEntry
+	tags      map[string]wasm.Module
 	// owned are closed at the end of the run, releases called.
 	owned    []wasm.Module
 	releases []func()
@@ -645,7 +651,11 @@ func (l *linker) load(ctx context.Context, path string, code []byte) (int, error
 	if l.loads >= dlMaxLoads {
 		return 0, errors.New("the module has tried to load too many libraries")
 	}
+	if l.codeBytes+len(code) > dlMaxCodeBytes {
+		return 0, fmt.Errorf("the libraries of the module take more than %d MiB of code", dlMaxCodeBytes>>20)
+	}
 	l.loads++
+	l.codeBytes += len(code)
 	compiled, info, release, err := l.g.library(ctx, code)
 	if err != nil {
 		return 0, err

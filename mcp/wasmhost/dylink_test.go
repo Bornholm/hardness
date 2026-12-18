@@ -68,6 +68,8 @@ func newDylinkEngine() (*wasmhost.Engine, error) {
 		add(filepath.Base(lib), data)
 	}
 	add("notlib.so", []byte("not a library\n"))
+	// _initialize is a global, not a constructor.
+	add("globalinit.so", []byte{0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00, 0x00, 0x0f, 0x08, 'd', 'y', 'l', 'i', 'n', 'k', '.', '0', 0x01, 0x04, 0x00, 0x00, 0x00, 0x00, 0x06, 0x06, 0x01, 0x7f, 0x00, 0x41, 0x00, 0x0b, 0x07, 0x0f, 0x01, 0x0b, '_', 'i', 'n', 'i', 't', 'i', 'a', 'l', 'i', 'z', 'e', 0x03, 0x00})
 	// A name of the libraries it needs runs past its subsection.
 	add("badneeded.so", []byte{0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00, 0x00, 0x13, 0x08, 'd', 'y', 'l', 'i', 'n', 'k', '.', '0', 0x02, 0x02, 0x01, 0x05, 0x01, 0x04, 0x00, 0x00, 0x00, 0x00})
 	_ = tw.Close()
@@ -145,6 +147,14 @@ func TestLoadsAreBounded(t *testing.T) {
 	// The bound is per run.
 	if res := exec(t, in, "dltest greet"); res.Result.ExitCode != 0 {
 		t.Fatalf("after: %+v", res.Result)
+	}
+}
+
+func TestReservedNamesThatAreNotFunctions(t *testing.T) {
+	in := newDylinkInstance(t)
+	res := exec(t, in, `dltest /usr/local/lib/globalinit.so; echo "code $?"`)
+	if res.Result.Stdout != "code 0\n" {
+		t.Fatalf("%+v", res.Result)
 	}
 }
 
