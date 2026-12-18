@@ -22,7 +22,8 @@
       "default": "./web/remote-commands.js"
     },
     "./hardness-worker.js": "./web/hardness-worker.js",
-    "./hardness.wasm": "./web/hardness.wasm"
+    "./hardness.wasm": "./web/hardness.wasm",
+    "./hardness-tools.wasm": "./web/hardness-tools.wasm"
   },
   "files": [
     "web/hardness.js",
@@ -37,6 +38,7 @@
     "web/opfs.js",
     "web/opfs.d.ts",
     "web/hardness.wasm",
+    "web/hardness-tools.wasm",
     "third_party/mvdan-sh/LICENSE"
   ]
 }

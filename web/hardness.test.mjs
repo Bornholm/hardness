@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
 
-import { PROTOCOL_VERSION, Hardness, HardnessError } from "./hardness.js";
+import { PROTOCOL_VERSION, Hardness, HardnessError, hardnessTools, TOOLS } from "./hardness.js";
 
 const wasm = await readFile(new URL("./hardness.wasm", import.meta.url));
 const load = () => Hardness.load(wasm);
@@ -486,4 +486,78 @@ test("refuses a request sent from onOutput", async () => {
   assert.equal(result.stdout, "outer\n");
   assert.ok(inner instanceof HardnessError && /a request is running/.test(inner.message), String(inner));
   assert.equal(hardness.exec("echo after").stdout, "after\n");
+});
+
+const toolsURL = new URL("./hardness-tools.wasm", import.meta.url);
+
+test("loads the tools on demand, once for all their names", async (t) => {
+  // Counts the reads of hardness-tools.wasm: by fetch, for prepare, and by
+  // the file system, for a module the shell waits for.
+  const realFetch = globalThis.fetch;
+  let fetched = 0;
+  globalThis.fetch = async (url, ...rest) => {
+    if (String(url) === toolsURL.href) {
+      fetched++;
+      return new Response(await readFile(toolsURL), { headers: { "content-type": "application/wasm" } });
+    }
+    return realFetch(url, ...rest);
+  };
+  t.after(() => {
+    globalThis.fetch = realFetch;
+  });
+  const hardness = await Hardness.load(wasm, { modules: hardnessTools() });
+  assert.equal(fetched, 0, "load fetched a lazy module");
+  // The shell knows the names before the module is fetched.
+  assert.equal(hardness.exec("command -v unzip").stdout, "unzip\n");
+  assert.equal(fetched, 0);
+  assert.deepEqual(await hardness.prepare("echo hi"), []);
+  assert.equal(fetched, 0);
+
+  assert.deepEqual(await hardness.prepare("printf 'a\\n' > f && zip -q a.zip f && unzip -l a.zip"), ["unzip", "zip"]);
+  assert.equal(fetched, 1, "zip and unzip share one fetch");
+  let result = hardness.exec("printf 'a\\n' > f && zip -q a.zip f && unzip -Z1 a.zip && file a.zip");
+  assert.equal(result.stdout, "f\na.zip: Zip archive data\n");
+  assert.equal(fetched, 1, "file came from the same compilation");
+  // One compilation serves every name of hardness-tools.wasm.
+  assert.deepEqual(Object.keys(hardness.takeLoadedModules()).sort(), Object.keys(hardnessTools()).sort());
+  assert.deepEqual(hardness.takeLoadedModules(), {});
+  assert.equal(hardness.modules.zip.source instanceof WebAssembly.Module, true);
+  assert.equal(hardness.modules.tar.lazy, true);
+
+  // A tool whose name the script builds is loaded while the script runs.
+  result = hardness.exec("t=x; t=${t}xd; printf hi | $t");
+  assert.equal(result.stdout, "00000000: 6869                                     hi\n");
+  assert.equal(fetched, 1);
+});
+
+test("reads a lazy module from a file: URL while the script runs", async () => {
+  const hardness = await Hardness.load(wasm, { modules: hardnessTools(toolsURL) });
+  assert.deepEqual(await hardness.prepare("c=o; c=${c}d; printf abc | $c -c"), []);
+  const result = hardness.exec("c=o; c=${c}d; printf abc | $c -c");
+  assert.equal(result.stdout, "0000000   a   b   c\n0000003\n");
+  assert.equal(result.exit_code, 0);
+});
+
+test("reports a lazy module that cannot be loaded", async () => {
+  const hardness = await Hardness.load(wasm, {
+    modules: { gone: { source: new URL("./no-such-module.wasm", import.meta.url), lazy: true } },
+  });
+  assert.deepEqual(await hardness.prepare("gone"), ["gone"]);
+  const result = hardness.exec("gone; echo $?");
+  assert.match(result.stderr, /gone/);
+  assert.notEqual(result.stdout, "0\n");
+  await assert.rejects(hardness.loadModules(["gone"]), HardnessError);
+});
+
+test("prepare matches whole command names only", async () => {
+  const hardness = await Hardness.load(wasm, { modules: hardnessTools(toolsURL) });
+  assert.deepEqual(await hardness.prepare("echo unzipped tarball.tar zip-file"), []);
+  assert.deepEqual((await hardness.prepare("cat x | gzip -c > y.gz\nfile y.gz")).sort(), ["file", "gzip"]);
+});
+
+test("TOOLS lists the commands of hardness-tools.wasm", async () => {
+  const hardness = await Hardness.load(wasm, { modules: { "hardness-tools": { source: await readFile(toolsURL) } } });
+  const result = hardness.exec("hardness-tools");
+  const listed = result.stderr.replace(/.*one of /s, "").trim().split(", ");
+  assert.deepEqual(listed, Object.keys(TOOLS).sort());
 });

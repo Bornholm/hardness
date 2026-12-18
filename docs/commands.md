@@ -78,13 +78,14 @@ it reads can tell it to send the files elsewhere. Start the demo with
 
 ## What the built-in commands cover
 
-Commands cover common options only. `commands/testdata/scripts.txt` holds 844
+Commands cover common options only. `commands/testdata/scripts.txt` holds 886
 command lines whose output and exit code match GNU coreutils, grep, sed, awk,
 diffutils and findutils.
 
 - Patterns are POSIX ones, basic or extended, without backreferences.
 - `sed` has the commands `s`, `y`, `p`, `d`, `q` and blocks, with line, `$`,
   regular expression and range addresses.
+- `cat` takes `-n`, `-b`, `-s`, `-v`, `-E`, `-T`, `-A`, `-e` and `-t`.
 - `ls` marks directories with a slash, as `ls -p` does. It never lists `.`
   and `..`, so `-a` and `-A` are the same.
 - `which`, `type` and `command -v` find the commands a script can run: the
@@ -98,6 +99,10 @@ diffutils and findutils.
   on everything printed to it.
 - `awk` and `xargs` run their commands through the shell, under its policy.
 - `date` works in UTC only.
+
+Archives, compression and byte dumps, `unzip`, `tar`, `gzip`, `file`, `od` and
+`xxd` among them, come from `hardness-tools.wasm`, which a page loads when a
+script first runs one. See [wasi-modules.md](wasi-modules.md#the-tools-module).
 
 ## Script files
 

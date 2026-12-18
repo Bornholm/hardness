@@ -8,7 +8,7 @@ project_name: hardness
 before:
   hooks:
     # Builds web/hardness.wasm and copies it where hardness-mcp embeds it
-    # from.
+    # from, and web/hardness-tools.wasm.
     - make build
 
 builds:
@@ -70,6 +70,7 @@ dockers_v2:
 release:
   extra_files:
     - glob: web/hardness.wasm
+    - glob: web/hardness-tools.wasm
 
 changelog:
   sort: asc

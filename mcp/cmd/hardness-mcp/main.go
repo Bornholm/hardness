@@ -104,14 +104,21 @@ type PolicyModule struct {
 // readModules reads the modules a policy names.
 func readModules(policyPath string, modules []PolicyModule) ([]wasmhost.Module, error) {
 	out := make([]wasmhost.Module, 0, len(modules))
+	// Several names may run one file, as with hardness-tools.wasm: it is read
+	// once.
+	read := map[string][]byte{}
 	for _, m := range modules {
 		p := m.Path
 		if !filepath.IsAbs(p) {
 			p = filepath.Join(filepath.Dir(policyPath), p)
 		}
-		code, err := os.ReadFile(p)
-		if err != nil {
-			return nil, fmt.Errorf("module %s: %w", m.Name, err)
+		code, ok := read[p]
+		if !ok {
+			var err error
+			if code, err = os.ReadFile(p); err != nil {
+				return nil, fmt.Errorf("module %s: %w", m.Name, err)
+			}
+			read[p] = code
 		}
 		out = append(out, wasmhost.Module{Name: m.Name, Description: m.Description, Code: code})
 	}

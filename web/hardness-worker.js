@@ -5,14 +5,15 @@
 //               { type: "call", id, request, stream }
 // Messages out: { type: "ready", modules, base } | { type: "failed", error, busy }
 //               { type: "output", id, text, stream }
-//               { type: "result", id, response, changes?, storeError? }
+//               { type: "result", id, response, changes?, storeError?, modules? }
 //               { type: "crashed", id, error }
 //
 // ready carries the modules compiled and the archives of the base unpacked
 // from gzip, which the page gives the next worker: a restart does not fetch,
-// compile or gunzip them again.
+// compile or gunzip them again. A result carries the modules loaded on demand
+// during its call, for the same reason.
 
-import { compileModule, Hardness, HardnessError, readArchive } from "./hardness.js";
+import { Hardness, HardnessError, readArchive } from "./hardness.js";
 import { OPFSBusyError, openOPFS } from "./opfs.js";
 import { remoteCommands } from "./remote-commands.js";
 
@@ -77,16 +78,7 @@ async function init(data) {
     reportChanges = data.reportChanges ?? data.trackChanges;
     const commands = data.remoteCommands ? await remoteCommands(data.remoteCommands) : {};
     if (data.opfs) opfs = await openOPFS(data.opfs);
-    const [modules, base] = await Promise.all([
-      Promise.all(
-        Object.entries(data.modules ?? {}).map(async ([name, { description, source }]) => {
-          try {
-            return [name, { description, source: await compileModule(source) }];
-          } catch (err) {
-            throw new HardnessError(`module ${name}: ${err.message}`);
-          }
-        }),
-      ).then(Object.fromEntries),
+    const [base] = await Promise.all([
       Promise.all(
         (data.base ?? []).map(async ({ path, source }) => {
           try {
@@ -97,7 +89,7 @@ async function init(data) {
         }),
       ),
     ]);
-    hardness = await Hardness.load(data.wasmURL, { commands, modules, base, config: data.config });
+    hardness = await Hardness.load(data.wasmURL, { commands, modules: data.modules ?? {}, base, config: data.config });
     // The files of OPFS come first: the page holds none of them.
     const snapshot = opfs ? await opfs.load() : data.snapshot;
     if (snapshot) {
@@ -106,7 +98,7 @@ async function init(data) {
       syncedGeneration = restored.generation;
       syncedDir = restored.cwd;
     }
-    self.postMessage({ type: "ready", modules, base });
+    self.postMessage({ type: "ready", modules: hardness.modules, base });
   } catch (err) {
     opfs?.close();
     opfs = null;
@@ -115,21 +107,32 @@ async function init(data) {
 }
 
 async function handleCall(data) {
-  let response, changes, storeError;
+  let response, changes, storeError, modules;
   try {
+    // The modules loaded on demand that the script names, fetched before the
+    // shell waits for them.
+    if (data.request.op === "exec") await hardness.prepare(data.request.script);
     const onOutput = data.stream ? (text, stream) => self.postMessage({ type: "output", id: data.id, text, stream }) : null;
     response = hardness.callRaw(data.request, { onOutput });
     // The changes travel with the result: once a call has resolved, the page
     // knows the files that call left behind.
     changes = changesSince(response);
     storeError = await saveChanges(changes);
+    modules = hardness.takeLoadedModules();
   } catch (err) {
     // A trap inside the module leaves it unusable: the page starts a new worker.
     const error = err instanceof HardnessError ? err.message : `the hardness module crashed: ${err.message}`;
     self.postMessage({ type: "crashed", id: data.id, error });
     return;
   }
-  self.postMessage({ type: "result", id: data.id, response, changes: reportChanges ? changes : undefined, storeError });
+  self.postMessage({
+    type: "result",
+    id: data.id,
+    response,
+    changes: reportChanges ? changes : undefined,
+    storeError,
+    modules: Object.keys(modules).length > 0 ? modules : undefined,
+  });
 }
 
 // Messages are handled one after the other: the changes of a call reach OPFS

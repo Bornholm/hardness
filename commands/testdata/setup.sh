@@ -8,3 +8,4 @@ printf 'no newline' > nonl
 printf 'x\n' > d/x
 printf 'y\n' > d/sub/y
 printf 'Hello World\nhello world\nHELLO\n' > hello
+printf 'a\n\n\n\nb\tc\n\n\001\177\n' > blanks

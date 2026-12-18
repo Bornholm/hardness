@@ -15,6 +15,91 @@
   "code": 0
  },
  {
+  "script": "cat -n nonl",
+  "stdout": "     1\tno newline",
+  "code": 0
+ },
+ {
+  "script": "cat -n nonl fruits",
+  "stdout": "     1\tno newlinebanana\n     2\tapple\n     3\tcherry\n     4\tapple\n",
+  "code": 0
+ },
+ {
+  "script": "cat -A words",
+  "stdout": "one two  three$\n^Ifour$\n",
+  "code": 0
+ },
+ {
+  "script": "cat -A nonl",
+  "stdout": "no newline",
+  "code": 0
+ },
+ {
+  "script": "cat -E fruits",
+  "stdout": "banana$\napple$\ncherry$\napple$\n",
+  "code": 0
+ },
+ {
+  "script": "cat -T words",
+  "stdout": "one two  three\n^Ifour\n",
+  "code": 0
+ },
+ {
+  "script": "cat -v blanks",
+  "stdout": "a\n\n\n\nb\tc\n\n^A^?\n",
+  "code": 0
+ },
+ {
+  "script": "cat -b blanks",
+  "stdout": "     1\ta\n\n\n\n     2\tb\tc\n\n     3\t\u0001\n",
+  "code": 0
+ },
+ {
+  "script": "cat -s blanks",
+  "stdout": "a\n\nb\tc\n\n\u0001\n",
+  "code": 0
+ },
+ {
+  "script": "cat -sn blanks",
+  "stdout": "     1\ta\n     2\t\n     3\tb\tc\n     4\t\n     5\t\u0001\n",
+  "code": 0
+ },
+ {
+  "script": "cat -bs blanks",
+  "stdout": "     1\ta\n\n     2\tb\tc\n\n     3\t\u0001\n",
+  "code": 0
+ },
+ {
+  "script": "cat -e blanks",
+  "stdout": "a$\n$\n$\n$\nb\tc$\n$\n^A^?$\n",
+  "code": 0
+ },
+ {
+  "script": "cat -t blanks",
+  "stdout": "a\n\n\n\nb^Ic\n\n^A^?\n",
+  "code": 0
+ },
+ {
+  "script": "cat -vET blanks words",
+  "stdout": "a$\n$\n$\n$\nb^Ic$\n$\n^A^?$\none two  three$\n^Ifour$\n",
+  "code": 0
+ },
+ {
+  "script": "printf 'x\\200\\351\\377y\\n' | cat -v",
+  "stdout": "xM-^@M-iM-^?y\n",
+  "code": 0
+ },
+ {
+  "script": "printf 'x\\200\\351\\377y\\n' | cat -A",
+  "stdout": "xM-^@M-iM-^?y$\n",
+  "code": 0
+ },
+ {
+  "script": "cat -u fruits",
+  "stdout": "banana\napple\ncherry\napple\n",
+  "code": 0
+ },
+ {
   "script": "cat missing",
   "stdout": "",
   "code": 1
@@ -701,7 +786,7 @@
  },
  {
   "script": "ls",
-  "stdout": "colon\nd/\ne/\nempty\nfruits\nhello\nnonl\nnums\nwords\n",
+  "stdout": "blanks\ncolon\nd/\ne/\nempty\nfruits\nhello\nnonl\nnums\nwords\n",
   "code": 0
  },
  {
@@ -717,6 +802,26 @@
  {
   "script": "ls fruits",
   "stdout": "fruits\n",
+  "code": 0
+ },
+ {
+  "script": "ls nums fruits",
+  "stdout": "fruits\nnums\n",
+  "code": 0
+ },
+ {
+  "script": "ls d fruits",
+  "stdout": "fruits\n\nd:\nsub/\nx\n",
+  "code": 0
+ },
+ {
+  "script": "ls e fruits d",
+  "stdout": "fruits\n\nd:\nsub/\nx\n\ne:\n",
+  "code": 0
+ },
+ {
+  "script": "ls missing fruits; echo $?",
+  "stdout": "fruits\n2\n",
   "code": 0
  },
  {
@@ -761,7 +866,7 @@
  },
  {
   "script": "mkdir a b; ls",
-  "stdout": "a/\nb/\ncolon\nd/\ne/\nempty\nfruits\nhello\nnonl\nnums\nwords\n",
+  "stdout": "a/\nb/\nblanks\ncolon\nd/\ne/\nempty\nfruits\nhello\nnonl\nnums\nwords\n",
   "code": 0
  },
  {
@@ -776,12 +881,12 @@
  },
  {
   "script": "mkdir -p a/b/c; rmdir a; echo $?; ls",
-  "stdout": "1\na/\ncolon\nd/\ne/\nempty\nfruits\nhello\nnonl\nnums\nwords\n",
+  "stdout": "1\na/\nblanks\ncolon\nd/\ne/\nempty\nfruits\nhello\nnonl\nnums\nwords\n",
   "code": 0
  },
  {
   "script": "mkdir -p a/b/c; rmdir -p a/b/c; echo $?; ls",
-  "stdout": "0\ncolon\nd/\ne/\nempty\nfruits\nhello\nnonl\nnums\nwords\n",
+  "stdout": "0\nblanks\ncolon\nd/\ne/\nempty\nfruits\nhello\nnonl\nnums\nwords\n",
   "code": 0
  },
  {
@@ -791,7 +896,7 @@
  },
  {
   "script": "mkdir a b; rmdir a missing b; echo $?; ls",
-  "stdout": "1\ncolon\nd/\ne/\nempty\nfruits\nhello\nnonl\nnums\nwords\n",
+  "stdout": "1\nblanks\ncolon\nd/\ne/\nempty\nfruits\nhello\nnonl\nnums\nwords\n",
   "code": 0
  },
  {
@@ -821,7 +926,7 @@
  },
  {
   "script": "rm fruits; ls",
-  "stdout": "colon\nd/\ne/\nempty\nhello\nnonl\nnums\nwords\n",
+  "stdout": "blanks\ncolon\nd/\ne/\nempty\nhello\nnonl\nnums\nwords\n",
   "code": 0
  },
  {
@@ -841,22 +946,22 @@
  },
  {
   "script": "rm -r d; ls",
-  "stdout": "colon\ne/\nempty\nfruits\nhello\nnonl\nnums\nwords\n",
+  "stdout": "blanks\ncolon\ne/\nempty\nfruits\nhello\nnonl\nnums\nwords\n",
   "code": 0
  },
  {
   "script": "rm -rf d e missing; ls",
-  "stdout": "colon\nempty\nfruits\nhello\nnonl\nnums\nwords\n",
+  "stdout": "blanks\ncolon\nempty\nfruits\nhello\nnonl\nnums\nwords\n",
   "code": 0
  },
  {
   "script": "rm fruits nums; ls",
-  "stdout": "colon\nd/\ne/\nempty\nhello\nnonl\nwords\n",
+  "stdout": "blanks\ncolon\nd/\ne/\nempty\nhello\nnonl\nwords\n",
   "code": 0
  },
  {
   "script": "touch new; ls",
-  "stdout": "colon\nd/\ne/\nempty\nfruits\nhello\nnew\nnonl\nnums\nwords\n",
+  "stdout": "blanks\ncolon\nd/\ne/\nempty\nfruits\nhello\nnew\nnonl\nnums\nwords\n",
   "code": 0
  },
  {
@@ -961,7 +1066,7 @@
  },
  {
   "script": "mv fruits moved; ls",
-  "stdout": "colon\nd/\ne/\nempty\nhello\nmoved\nnonl\nnums\nwords\n",
+  "stdout": "blanks\ncolon\nd/\ne/\nempty\nhello\nmoved\nnonl\nnums\nwords\n",
   "code": 0
  },
  {
@@ -981,7 +1086,7 @@
  },
  {
   "script": "mv fruits nums; cat nums; ls",
-  "stdout": "banana\napple\ncherry\napple\ncolon\nd/\ne/\nempty\nhello\nnonl\nnums\nwords\n",
+  "stdout": "banana\napple\ncherry\napple\nblanks\ncolon\nd/\ne/\nempty\nhello\nnonl\nnums\nwords\n",
   "code": 0
  },
  {
@@ -996,7 +1101,7 @@
  },
  {
   "script": "find . | sort",
-  "stdout": ".\n./colon\n./d\n./d/sub\n./d/sub/y\n./d/x\n./e\n./empty\n./fruits\n./hello\n./nonl\n./nums\n./words\n",
+  "stdout": ".\n./blanks\n./colon\n./d\n./d/sub\n./d/sub/y\n./d/x\n./e\n./empty\n./fruits\n./hello\n./nonl\n./nums\n./words\n",
   "code": 0
  },
  {
@@ -1011,12 +1116,12 @@
  },
  {
   "script": "find . -name '*s' | sort",
-  "stdout": "./fruits\n./nums\n./words\n",
+  "stdout": "./blanks\n./fruits\n./nums\n./words\n",
   "code": 0
  },
  {
   "script": "find . -type f | sort",
-  "stdout": "./colon\n./d/sub/y\n./d/x\n./empty\n./fruits\n./hello\n./nonl\n./nums\n./words\n",
+  "stdout": "./blanks\n./colon\n./d/sub/y\n./d/x\n./empty\n./fruits\n./hello\n./nonl\n./nums\n./words\n",
   "code": 0
  },
  {
@@ -1031,7 +1136,7 @@
  },
  {
   "script": "find . -maxdepth 1 | sort",
-  "stdout": ".\n./colon\n./d\n./e\n./empty\n./fruits\n./hello\n./nonl\n./nums\n./words\n",
+  "stdout": ".\n./blanks\n./colon\n./d\n./e\n./empty\n./fruits\n./hello\n./nonl\n./nums\n./words\n",
   "code": 0
  },
  {
@@ -1101,7 +1206,7 @@
  },
  {
   "script": "find . -type f | sort | head -n 3",
-  "stdout": "./colon\n./d/sub/y\n./d/x\n",
+  "stdout": "./blanks\n./colon\n./d/sub/y\n",
   "code": 0
  },
  {
@@ -1786,7 +1891,7 @@
  },
  {
   "script": "grep -rc a . | sort",
-  "stdout": "./colon:1\n./d/sub/y:0\n./d/x:0\n./empty:0\n./fruits:3\n./hello:0\n./nonl:0\n./nums:0\n./words:0\n",
+  "stdout": "./blanks:1\n./colon:1\n./d/sub/y:0\n./d/x:0\n./empty:0\n./fruits:3\n./hello:0\n./nonl:0\n./nums:0\n./words:0\n",
   "code": 0
  },
  {

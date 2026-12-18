@@ -1,6 +1,7 @@
 package commands
 
 import (
+	"bufio"
 	"context"
 	"errors"
 	"fmt"
@@ -8,6 +9,7 @@ import (
 	"io/fs"
 	"os"
 	"path"
+	"sort"
 	"strconv"
 	"strings"
 
@@ -83,23 +85,126 @@ func withInput(c *shell.Call, name string, fn func(r io.Reader) error) error {
 }
 
 func cat(ctx context.Context, c *shell.Call) int {
-	f, err := parseFlags(c.Args[1:], "n")
+	f, err := parseFlags(c.Args[1:], "nbsvETAetu")
 	if err != nil {
 		c.Errorf("%v", err)
 		return 2
 	}
-	line := 0
+	o := catOptions{
+		number:      f.has('n'),
+		nonBlank:    f.has('b'),
+		squeeze:     f.has('s'),
+		nonPrinting: f.has('v') || f.has('A') || f.has('e') || f.has('t'),
+		ends:        f.has('E') || f.has('A') || f.has('e'),
+		tabs:        f.has('T') || f.has('A') || f.has('t'),
+	}
+	plain := o == catOptions{}
+	// The state carries from one file to the next, as with GNU cat: a file
+	// that ends without a newline continues its last line into the next.
+	st := catState{atStart: true}
 	return eachInput(c, f.rest, func(name string, r io.Reader) error {
-		if !f.has('n') {
+		if plain {
 			_, err := io.Copy(c.Stdout, r)
 			return err
 		}
-		return eachLine(r, func(text string) error {
-			line++
-			_, err := fmt.Fprintf(c.Stdout, "%6d\t%s\n", line, text)
-			return err
-		})
+		w := bufio.NewWriter(c.Stdout)
+		err := catLines(r, w, o, &st)
+		if flushErr := w.Flush(); err == nil {
+			err = flushErr
+		}
+		return err
 	})
+}
+
+type catOptions struct {
+	number, nonBlank, squeeze, nonPrinting, ends, tabs bool
+}
+
+type catState struct {
+	line    int
+	atStart bool
+	// blanks counts the blank lines in a row just written.
+	blanks int
+}
+
+// catLines writes r to w with the options of cat that look at the lines.
+func catLines(r io.Reader, w *bufio.Writer, o catOptions, st *catState) error {
+	br := bufio.NewReader(r)
+	for {
+		chunk, err := br.ReadSlice('\n')
+		if len(chunk) > 0 {
+			ended := chunk[len(chunk)-1] == '\n'
+			body := chunk
+			if ended {
+				body = chunk[:len(chunk)-1]
+			}
+			blank := st.atStart && len(body) == 0 && ended
+			if blank {
+				st.blanks++
+			} else if st.atStart {
+				st.blanks = 0
+			}
+			squeezed := o.squeeze && blank && st.blanks > 1
+			if !squeezed {
+				if st.atStart && (o.nonBlank && !blank || o.number && !o.nonBlank) {
+					st.line++
+					fmt.Fprintf(w, "%6d\t", st.line)
+				}
+				catBytes(w, body, o)
+				if ended {
+					if o.ends {
+						w.WriteByte('$')
+					}
+					w.WriteByte('\n')
+				}
+			}
+			st.atStart = ended
+		}
+		switch {
+		case err == bufio.ErrBufferFull:
+			// A long line goes out in pieces: only its first gets a number.
+		case err == io.EOF:
+			return nil
+		case err != nil:
+			return err
+		}
+	}
+}
+
+// catBytes writes b, with -v showing the bytes that do not print and -T the
+// tabs.
+func catBytes(w *bufio.Writer, b []byte, o catOptions) {
+	if !o.nonPrinting && !o.tabs {
+		w.Write(b)
+		return
+	}
+	for _, c := range b {
+		if c == '\t' {
+			if o.tabs {
+				w.WriteString("^I")
+			} else {
+				w.WriteByte(c)
+			}
+			continue
+		}
+		if !o.nonPrinting {
+			w.WriteByte(c)
+			continue
+		}
+		if c >= 0x80 {
+			w.WriteString("M-")
+			c -= 0x80
+		}
+		switch {
+		case c < 0x20:
+			w.WriteByte('^')
+			w.WriteByte(c + 0x40)
+		case c == 0x7f:
+			w.WriteString("^?")
+		default:
+			w.WriteByte(c)
+		}
+	}
 }
 
 func tee(ctx context.Context, c *shell.Call) int {
@@ -193,11 +298,33 @@ func ls(ctx context.Context, c *shell.Call) int {
 			}
 		}
 	}
-	for i, target := range targets {
-		if i > 0 {
+	// As GNU ls: the missing operands are reported first, then the files are
+	// listed together, then each directory under its name.
+	var files, dirs []string
+	infos := map[string]fs.FileInfo{}
+	for _, target := range targets {
+		info, err := c.FS.Stat(c.Path(target))
+		switch {
+		case err != nil:
+			c.Errorf("cannot access '%s': %s", target, errText(err))
+			code = 2
+		case info.IsDir():
+			dirs = append(dirs, target)
+		default:
+			files = append(files, target)
+			infos[target] = info
+		}
+	}
+	sort.Strings(files)
+	sort.Strings(dirs)
+	for _, file := range files {
+		print(infos[file], file)
+	}
+	for i, dir := range dirs {
+		if i > 0 || len(files) > 0 {
 			fmt.Fprintln(c.Stdout)
 		}
-		list(target, len(targets) > 1 || f.has('R'))
+		list(dir, len(targets) > 1 || f.has('R'))
 	}
 	return code
 }

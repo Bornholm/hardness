@@ -54,6 +54,26 @@
 // Writing to a file of the base copies it into the session first. Removing
 // one fails. See vfs.Layered in the Go sources.
 //
+// A module marked lazy is fetched and compiled when a script first runs it,
+// not by Hardness.load: the shell knows its name from the start, and which,
+// type and help show it. hardnessTools() lists the commands of
+// hardness-tools.wasm that way: unzip, zip, tar, gzip, file, od, xxd...
+//
+//   const hardness = await Hardness.load(source, { modules: hardnessTools() });
+//   await hardness.prepare(script); // fetches the modules the script names
+//   hardness.exec(script);
+//
+// The shell waits for a module it runs, so exec cannot fetch one with fetch:
+// prepare(script) does, before exec, for the modules whose names the script
+// holds as words of their own, wherever they are: "file=a" or a comment
+// naming tar fetches hardness-tools.wasm too. HardnessWorker calls it before
+// each exec. A module that prepare missed, whose name the script builds or
+// reads from a file for instance, is fetched
+// synchronously: with a synchronous request in a page, which blocks the main
+// thread outside a worker, or from disk for a file: URL under Node. Where
+// neither works, exec reports that it could not load it. Names given the same
+// source share one compilation.
+//
 // A module runs on the same thread as the shell, and the deadline of the script
 // stops it only when it calls WASI. A module that computes without calling it
 // blocks the thread: HardnessWorker restarts its worker when a call outlasts the
@@ -117,6 +137,172 @@ export async function compileModule(source) {
 }
 
 export class HardnessError extends Error {}
+
+// TOOLS lists the commands of hardness-tools.wasm, with their help lines. A
+// test checks it against the list the module prints.
+export const TOOLS = {
+  base64: "encode or decode base64",
+  file: "tell the kind of a file",
+  gunzip: "decompress gzip files",
+  gzip: "compress or decompress gzip files",
+  od: "dump bytes in octal, hexadecimal or as characters",
+  tar: "create, list or extract tar archives",
+  unzip: "list, test or extract zip archives",
+  xxd: "dump bytes in hexadecimal, or turn a dump back into bytes",
+  zcat: "write gzip files decompressed",
+  zip: "create or update zip archives",
+};
+
+// hardnessTools returns the commands of hardness-tools.wasm as modules
+// loaded on demand, for the modules option: hardness-tools.wasm is fetched
+// once, when a script first runs one of them.
+export function hardnessTools(source = new URL("./hardness-tools.wasm", import.meta.url)) {
+  return Object.fromEntries(Object.entries(TOOLS).map(([name, description]) => [name, { description, source, lazy: true }]));
+}
+
+// sourceKey identifies the source of a module, so that names given the same
+// one share its compilation.
+function sourceKey(source) {
+  if (typeof source === "string" || source instanceof URL) return new URL(source, globalThis.location?.href).href;
+  return source;
+}
+
+// compileModuleSync is compileModule for a module the shell is waiting for.
+function compileModuleSync(source) {
+  if (source instanceof WebAssembly.Module) return source;
+  if (source instanceof Uint8Array || source instanceof ArrayBuffer) return new WebAssembly.Module(source);
+  if (typeof Response !== "undefined" && source instanceof Response) {
+    throw new Error("a Response cannot be read while a script runs: call prepare(script) before exec");
+  }
+  const url = new URL(source, globalThis.location?.href);
+  if (url.protocol === "file:") {
+    const fs = globalThis.process?.getBuiltinModule?.("node:fs");
+    if (!fs) throw new Error(`${url.href} cannot be read while a script runs: call prepare(script) before exec`);
+    return new WebAssembly.Module(fs.readFileSync(url));
+  }
+  if (typeof XMLHttpRequest === "undefined") {
+    throw new Error(`${url.href} cannot be fetched while a script runs here: call prepare(script) before exec`);
+  }
+  const xhr = new XMLHttpRequest();
+  xhr.open("GET", url.href, false);
+  try {
+    // Allowed in a worker only.
+    xhr.responseType = "arraybuffer";
+  } catch {
+    // On the main thread, the bytes come as text in a charset that keeps them.
+    xhr.overrideMimeType("text/plain; charset=x-user-defined");
+  }
+  xhr.send();
+  if (xhr.status < 200 || xhr.status >= 300) throw new Error(`could not fetch ${url.href}: ${xhr.status}`);
+  const bytes =
+    xhr.response instanceof ArrayBuffer
+      ? new Uint8Array(xhr.response)
+      : Uint8Array.from(xhr.responseText, (c) => c.charCodeAt(0) & 0xff);
+  return new WebAssembly.Module(bytes);
+}
+
+// ModuleSet holds the modules of the host: compiled, or waiting to be.
+class ModuleSet {
+  // name -> { description, source, lazy, module }
+  #modules = new Map();
+  // sourceKey -> WebAssembly.Module, or the promise of one
+  #byKey = new Map();
+  // Names compiled on demand since the last call of takeLoaded.
+  #loaded = new Set();
+
+  constructor(modules) {
+    for (const [name, { description, source, lazy = false }] of Object.entries(modules)) {
+      this.#modules.set(name, { description, source, lazy, module: source instanceof WebAssembly.Module ? source : null });
+    }
+  }
+
+  // compile compiles the module of name, sharing the compilation of its source.
+  async compile(name) {
+    const entry = this.#modules.get(name);
+    if (entry.module) return entry.module;
+    const key = sourceKey(entry.source);
+    let pending = this.#byKey.get(key);
+    if (!pending) {
+      pending = compileModule(entry.source);
+      this.#byKey.set(key, pending);
+      // A failed fetch may be tried again.
+      pending.catch(() => this.#byKey.delete(key));
+    }
+    const module = await pending;
+    this.#settle(key, module);
+    return module;
+  }
+
+  // settle gives module to every name whose source is key.
+  #settle(key, module) {
+    this.#byKey.set(key, module);
+    for (const [name, entry] of this.#modules) {
+      if (entry.module || sourceKey(entry.source) !== key) continue;
+      entry.module = module;
+      if (entry.lazy) this.#loaded.add(name);
+    }
+  }
+
+  // compileEager compiles the modules that are not lazy.
+  async compileEager() {
+    const eager = [...this.#modules].filter(([, entry]) => !entry.lazy).map(([name]) => name);
+    await Promise.all(
+      eager.map((name) =>
+        this.compile(name).catch((err) => {
+          throw new HardnessError(`module ${name}: ${err.message}`);
+        }),
+      ),
+    );
+  }
+
+  // get returns the module of name, compiling it now if it is lazy.
+  get(name) {
+    const entry = this.#modules.get(name);
+    if (!entry) throw new HardnessError(`the host has no module ${name}`);
+    if (entry.module) return entry.module;
+    let module;
+    try {
+      module = compileModuleSync(entry.source);
+    } catch (err) {
+      throw new HardnessError(`module ${name} is loaded on demand and could not be: ${err.message}`);
+    }
+    this.#settle(sourceKey(entry.source), module);
+    return module;
+  }
+
+  // waiting returns the names of the lazy modules not compiled yet.
+  waiting() {
+    return [...this.#modules].filter(([, e]) => !e.module).map(([name]) => name);
+  }
+
+  infos() {
+    return [...this.#modules].map(([name, { description }]) => ({ name, description }));
+  }
+
+  // takeLoaded returns the modules compiled on demand since its last call.
+  takeLoaded() {
+    const out = {};
+    for (const name of this.#loaded) out[name] = this.#modules.get(name).module;
+    this.#loaded.clear();
+    return out;
+  }
+
+  // options returns the modules as the modules option takes them, compiled
+  // where they are.
+  options() {
+    const out = {};
+    for (const [name, { description, source, lazy, module }] of this.#modules) {
+      out[name] = { description, source: module ?? source, lazy };
+    }
+    return out;
+  }
+}
+
+// mentions tells whether script holds name as a word of its own.
+function mentions(script, name) {
+  const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  return new RegExp(`(^|[^\\w.-])${escaped}($|[^\\w.-])`).test(script);
+}
 
 // OUTPUT_EVERY_MS is how often, at most, what a running script prints goes to
 // onOutput: often enough to follow it, seldom enough that a script printing
@@ -230,7 +416,7 @@ function runHostCommand(commands, call) {
 // module_run instantiates one and runs it, and every WASI call of the module
 // goes to hardness_wasi, with the number of the run. exports returns those of
 // hardness.wasm, bytes a view of its memory.
-function makeGuests(compiled, exports, bytes, output) {
+function makeGuests(modules, exports, bytes, output) {
   const decoder = new TextDecoder();
   const encoder = new TextEncoder();
   const files = new Map();
@@ -265,11 +451,7 @@ function makeGuests(compiled, exports, bytes, output) {
   };
 
   const instantiate = (request, code) => {
-    if (request.name) {
-      const module = compiled.get(request.name);
-      if (!module) throw new HardnessError(`the host has no module ${request.name}`);
-      return module;
-    }
+    if (request.name) return modules.get(request.name);
     let module = files.get(request.hash);
     if (!module) {
       // Synchronous: the shell waits. Browsers allow it in a worker for any
@@ -357,11 +539,46 @@ export class Hardness {
   // Set while a request runs: onOutput and the commands of the host run in
   // the middle of it, and the module cannot take another one then.
   #calling = false;
+  #modules;
 
-  constructor(exports, runtime, output) {
+  constructor(exports, runtime, output, modules) {
     this.#exports = exports;
     this.#runtime = runtime;
     this.#output = output;
+    this.#modules = modules;
+  }
+
+  // prepare fetches and compiles the lazy modules whose names script holds,
+  // so that exec finds them ready. It returns their names. A module that
+  // fails to load is left for exec to report.
+  async prepare(script) {
+    const names = this.#modules.waiting().filter((name) => mentions(String(script ?? ""), name));
+    await Promise.all(names.map((name) => this.#modules.compile(name).catch(() => {})));
+    return names;
+  }
+
+  // loadModules fetches and compiles lazy modules, all of them when names is
+  // left out. It throws when one fails to load.
+  async loadModules(names = this.#modules.waiting()) {
+    for (const name of names) {
+      try {
+        await this.#modules.compile(name);
+      } catch (err) {
+        throw new HardnessError(`module ${name}: ${err.message}`);
+      }
+    }
+  }
+
+  // takeLoadedModules returns the lazy modules compiled since its last call,
+  // by name. HardnessWorker hands them to the worker that replaces this one.
+  takeLoadedModules() {
+    return this.#modules.takeLoaded();
+  }
+
+  // modules returns the modules, as the modules option takes them, with the
+  // ones compiled as WebAssembly.Module.
+  get modules() {
+    return this.#modules.options();
   }
 
   // source is a URL, a Response, or the bytes of hardness.wasm. commands maps
@@ -489,15 +706,9 @@ export class Hardness {
         bytes(ptr, hostResult.length).set(hostResult);
       },
     };
-    const compiled = new Map();
-    for (const [name, { source }] of Object.entries(modules)) {
-      try {
-        compiled.set(name, await compileModule(source));
-      } catch (err) {
-        throw new HardnessError(`module ${name}: ${err.message}`);
-      }
-    }
-    const guests = makeGuests(compiled, () => instance.exports, bytes, output);
+    const moduleSet = new ModuleSet(modules);
+    await moduleSet.compileEager();
+    const guests = makeGuests(moduleSet, () => instance.exports, bytes, output);
     // Anything else the runtime imports is reported as unsupported.
     const imports = {
       hardness: { ...host, ...guests.imports },
@@ -521,12 +732,12 @@ export class Hardness {
         `hardness.wasm speaks version ${version} of the protocol and hardness.js version ${PROTOCOL_VERSION}: take both from the same release`,
       );
     }
-    const hardness = new Hardness(instance.exports, runtime, output);
+    const hardness = new Hardness(instance.exports, runtime, output, moduleSet);
     // The module takes its configuration with its first request only.
     if (config) hardness.call({ op: "configure", config });
     const infos = Object.entries(commands).map(([name, { description, stdin }]) => ({ name, description, stdin }));
     if (infos.length > 0) hardness.call({ op: "register_commands", commands: infos });
-    const moduleInfos = Object.entries(modules).map(([name, { description }]) => ({ name, description }));
+    const moduleInfos = moduleSet.infos();
     if (moduleInfos.length > 0) hardness.call({ op: "register_modules", modules: moduleInfos });
     for (const { path, bytes } of await archives) {
       const response = hardness.callRaw({ op: "add_base", path, payload: bytes });

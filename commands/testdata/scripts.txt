@@ -8,6 +8,23 @@
 cat fruits
 cat fruits nums
 cat -n fruits
+cat -n nonl
+cat -n nonl fruits
+cat -A words
+cat -A nonl
+cat -E fruits
+cat -T words
+cat -v blanks
+cat -b blanks
+cat -s blanks
+cat -sn blanks
+cat -bs blanks
+cat -e blanks
+cat -t blanks
+cat -vET blanks words
+printf 'x\200\351\377y\n' | cat -v
+printf 'x\200\351\377y\n' | cat -A
+cat -u fruits
 cat missing
 cat fruits missing nums
 cat < fruits
@@ -149,6 +166,10 @@ ls ## ls -p
 ls d ## ls -p d
 ls d e ## ls -p d e
 ls fruits
+ls nums fruits
+ls d fruits ## ls -p d fruits
+ls e fruits d ## ls -p e fruits d
+ls missing fruits; echo $?
 ls missing
 ls -a d ## ls -Ap d
 ls e ## ls -p e

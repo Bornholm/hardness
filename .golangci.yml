@@ -9,6 +9,12 @@ linters:
         - fmt.Fprint
         - fmt.Fprintf
         - fmt.Fprintln
+        # A bufio.Writer keeps its first error and Flush returns it: the
+        # commands check Flush.
+        - (*bufio.Writer).Write
+        - (*bufio.Writer).WriteByte
+        - (*bufio.Writer).WriteRune
+        - (*bufio.Writer).WriteString
   exclusions:
     paths:
       # A copy of mvdan.cc/sh, kept close to upstream.

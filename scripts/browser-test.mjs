@@ -48,6 +48,8 @@ const types = { ".js": "text/javascript", ".wasm": "application/wasm", ".html": 
 const base64 = (text) => Buffer.from(text).toString("base64");
 let slowCallsAborted = 0;
 let archiveFetches = 0;
+// How often hardness-tools.wasm was fetched.
+let toolsFetches = 0;
 async function remoteCommand(req, res, name) {
   res.setHeader("Content-Type", "application/json");
   if (req.method === "GET" && name === "") {
@@ -95,6 +97,11 @@ const server = http.createServer(async (req, res) => {
     res.end(tarOf({ "lib/a.txt": "from the base\n" }));
     return;
   }
+  if (path === "/tools-fetches") {
+    res.end(String(toolsFetches));
+    return;
+  }
+  if (path === "/hardness-tools.wasm") toolsFetches++;
   if (path === "/archive-fetches") {
     res.end(String(archiveFetches));
     return;
@@ -637,6 +644,37 @@ try {
      hardness.terminate();
      return [sent, empty, after];`,
     equal([true, true, "after\n"]),
+  );
+
+  await test(
+    "fetches the tools when a script first runs one, and once whatever the restarts",
+    `const { hardnessTools } = await import("${origin}/hardness-async.js");
+     const fetches = async () => Number(await (await fetch("/tools-fetches")).text());
+     const before = await fetches();
+     const hardness = await HardnessWorker.start({ modules: hardnessTools() });
+     const atStart = (await fetches()) - before;
+     const listed = (await hardness.exec("command -v tar")).stdout;
+     const out = (await hardness.exec("printf 'hi\\n' > f && tar -czf a.tgz f && tar -tzf a.tgz && zcat a.tgz | head -c 0 && file a.tgz")).stdout;
+     const afterFirst = (await fetches()) - before;
+     await hardness.interrupt();
+     const again = (await hardness.exec("printf hi | xxd -p")).stdout;
+     hardness.terminate();
+     return [atStart, listed, out, afterFirst, again, (await fetches()) - before];`,
+    equal([0, "tar\n", "f\na.tgz: gzip compressed data\n", 1, "6869\n", 1]),
+  );
+
+  await test(
+    "fetches a tool synchronously when the script hides its name from prepare",
+    `const { hardnessTools } = await import("${origin}/hardness-async.js");
+     const fetches = async () => Number(await (await fetch("/tools-fetches")).text());
+     const hardness = await HardnessWorker.start({ modules: hardnessTools() });
+     const before = await fetches();
+     // prepare cannot see base64 in this script: the worker fetches it
+     // while the script runs.
+     const result = await hardness.exec("t=bas; t=\${t}e64; printf hi | $t");
+     hardness.terminate();
+     return [result.stdout, result.exit_code, (await fetches()) - before];`,
+    equal(["aGk=\n", 0, 1]),
   );
 
   await test(

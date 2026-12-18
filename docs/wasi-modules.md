@@ -23,6 +23,73 @@ const hardness = await Hardness.load(wasmURL, {
 `source` is a URL, the bytes of the module or a `WebAssembly.Module`.
 `HardnessWorker.start` takes the same option.
 
+## Loading a module on first use
+
+`Hardness.load` fetches and compiles every module before the shell starts. A
+module marked `lazy: true` waits until a script runs it. The shell knows its
+name from the start, so `command -v`, `which` and `help` list it.
+
+```js
+const hardness = await Hardness.load(wasmURL, {
+  modules: { jq: { source: new URL("./jq.wasm", import.meta.url), lazy: true } },
+});
+await hardness.prepare(script);
+hardness.exec(script);
+```
+
+The shell waits for a command it runs, and `fetch` cannot finish while it
+waits. `prepare(script)` fetches and compiles the lazy modules whose names
+appear in the script as words of their own, wherever they are. A variable
+named `file` or a comment that mentions `tar` also fetches
+`hardness-tools.wasm`. `HardnessWorker` calls it before
+each `exec`, and keeps the modules it compiled for the workers that replace
+it.
+
+A script can still run a module `prepare` missed, one whose name it builds
+for example: `t=j; t=${t}q; $t`. In a worker, `exec` then fetches it with a synchronous request.
+Under Node it reads a `file:` URL from disk. On the main thread of a page it
+also fetches it synchronously, which blocks the page. Where it cannot load the
+module, the command fails with a message that names it.
+
+Names given the same source share one fetch and one compilation.
+`loadModules(names)` loads lazy modules ahead of time, all of them without
+`names`.
+
+## The tools module
+
+`hardness-tools.wasm` ships next to `hardness.wasm`, in each release and in
+the npm package. It runs `unzip`, `zip`, `tar`, `gzip`, `gunzip`, `zcat`,
+`file`, `od`, `xxd` and `base64`, and picks the command from the name it is
+run by. It weighs 4.7 MB, 1.3 MB gzipped, so `hardnessTools()` lists its
+commands as lazy modules:
+
+```js
+import { Hardness, hardnessTools } from "./hardness.js";
+
+const hardness = await Hardness.load(wasmURL, { modules: hardnessTools() });
+```
+
+`hardnessTools(source)` takes the URL of the module, by default
+`hardness-tools.wasm` next to `hardness.js`. `hardness-async.js` exports it
+too. Spread its result into `modules` to add other modules.
+
+`tools/testdata/scripts.txt` holds 149 command lines whose output and exit
+code match Info-ZIP unzip 6.0 and zip 3.0, GNU tar 1.35, gzip, file 5.48 and
+coreutils `od` and `base64`, and xxd. The commands cover the common options.
+`file` knows about 40 formats. `unzip` and `tar` skip the members whose names
+leave the target directory, and refuse symbolic links.
+
+The MCP server lists the same file under each name in its policy, and compiles
+it once:
+
+```json
+"modules": [
+  { "name": "unzip", "path": "hardness-tools.wasm" },
+  { "name": "tar", "path": "hardness-tools.wasm" },
+  { "name": "file", "path": "hardness-tools.wasm" }
+]
+```
+
 The MCP server reads its modules from the policy file, with paths relative to
 that file. See [mcp.md](mcp.md). In Go, list them in
 `wasmhost.EngineOptions.Modules`.
@@ -125,6 +192,7 @@ Each release carries modules built for hardness, next to `hardness.wasm`:
 
 | File | What | Size |
 |---|---|---|
+| `hardness-tools.wasm` | `unzip`, `zip`, `tar`, `gzip`, `file`, `od`, `xxd`... see above | 4.7 MB |
 | `python.wasm` | CPython 3.15, with its `sqlite3` module | 9.3 MB |
 | `python-lib.tar.gz` | its standard library, a base for `/usr/local/lib` | 2.9 MB |
 | `python-lib-compiled.tar.gz` | the same, each module compiled | 7.6 MB |

@@ -96,13 +96,22 @@ func newGuests(ctx context.Context, modules []Module, memoryBytes int64) (*guest
 	if _, err := builder.Instantiate(ctx); err != nil {
 		return fail(fmt.Errorf("wasmhost: WASI for modules: %w", err))
 	}
+	// Names given the same code share one compilation, as the commands of
+	// hardness-tools.wasm do.
+	byCode := map[[32]byte]wazero.CompiledModule{}
 	for _, m := range modules {
 		if _, dup := g.named[m.Name]; dup {
 			return fail(fmt.Errorf("wasmhost: module %s is given twice", m.Name))
 		}
-		compiled, err := runtime.CompileModule(ctx, m.Code)
-		if err != nil {
-			return fail(fmt.Errorf("wasmhost: module %s: %w", m.Name, err))
+		hash := sha256.Sum256(m.Code)
+		compiled, ok := byCode[hash]
+		if !ok {
+			var err error
+			compiled, err = runtime.CompileModule(ctx, m.Code)
+			if err != nil {
+				return fail(fmt.Errorf("wasmhost: module %s: %w", m.Name, err))
+			}
+			byCode[hash] = compiled
 		}
 		g.named[m.Name] = compiled
 		g.infos = append(g.infos, api.ModuleInfo{Name: m.Name, Description: m.Description})

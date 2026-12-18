@@ -1,4 +1,6 @@
 WASM := web/hardness.wasm
+# unzip, tar, file, od, xxd... as one WASI module, loaded on first use.
+TOOLS_WASM := web/hardness-tools.wasm
 # The MCP server embeds the module: go:embed only reaches its own directory.
 MCP_WASM := mcp/cmd/hardness-mcp/hardness.wasm
 ADDR ?= 127.0.0.1:8787
@@ -15,6 +17,7 @@ build:
 	GOOS=wasip1 GOARCH=wasm go build -buildmode=c-shared -trimpath -ldflags="-s -w" -o $(WASM) ./cmd/hardness-wasm
 	go run ./scripts/wasm-max-memory -max 512MiB $(WASM)
 	cp -f $(WASM) $(MCP_WASM)
+	GOOS=wasip1 GOARCH=wasm go build -trimpath -ldflags="-s -w" -o $(TOOLS_WASM) ./cmd/hardness-tools
 
 # Build the MCP server → ./hardness-mcp, with the module inside.
 build-mcp: build
@@ -77,4 +80,4 @@ demo: build
 	cd demo && go run . -addr $(ADDR) -hosts "$(HOSTS)" -web ../web -env-file ../.env
 
 clean:
-	rm -f $(WASM) $(MCP_WASM) hardness-mcp
+	rm -f $(WASM) $(TOOLS_WASM) $(MCP_WASM) hardness-mcp
