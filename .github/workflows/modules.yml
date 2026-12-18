@@ -19,6 +19,7 @@ on:
       - scripts/wasi-modules.sh
       - scripts/wasi-modules-test.mjs
       - scripts/wasm-max-memory/**
+      - scripts/dylink/**
       - .github/workflows/modules.yml
       - web/**
       - "**.go"
@@ -31,6 +32,7 @@ on:
       - scripts/wasi-modules.sh
       - scripts/wasi-modules-test.mjs
       - scripts/wasm-max-memory/**
+      - scripts/dylink/**
       - .github/workflows/modules.yml
       - web/**
       - "**.go"
@@ -54,6 +56,9 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version: 26
+      # numpy, pandas and the C++ runtime build with meson, cmake and ninja.
+      - name: Install ninja
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ninja-build cmake
       - name: Build
         run: WORK="$RUNNER_TEMP/modules" scripts/wasi-modules.sh dist/modules
       - name: Test in hardness

@@ -412,6 +412,325 @@ function runHostCommand(commands, call) {
   }
 }
 
+// DlError is a failure of dlopen or dlsym, which the module reads with
+// dlerror.
+class DlError extends Error {}
+
+// ConstructorError carries the trap of a constructor of a library, which
+// ends the module: it may have loaded other libraries that use this one.
+class ConstructorError extends Error {
+  constructor(trap) {
+    super(trap.message);
+    this.trap = trap;
+  }
+}
+
+// Bounds on the libraries a module loads, as wasmhost has them.
+const DL_MAX_LIBRARIES = 1024;
+const DL_MAX_NEEDED = 4096;
+const DL_MAX_TABLE = 1 << 20;
+const DL_MAX_MEMORY = 1 << 30;
+
+// isTrap tells whether err ends a module without breaking hardness.wasm: a
+// trap, the call stack running out, or an exception the module did not catch.
+function isTrap(err) {
+  return (
+    err instanceof WebAssembly.RuntimeError ||
+    err instanceof RangeError ||
+    (typeof WebAssembly.Exception === "function" && err instanceof WebAssembly.Exception)
+  );
+}
+
+// readDylink reads the dylink.0 section of a library, a side module of the
+// WebAssembly dynamic linking convention, which comes first in it:
+// https://github.com/WebAssembly/tool-conventions/blob/main/DynamicLinking.md
+function readDylink(code) {
+  const magic = [0, 0x61, 0x73, 0x6d, 1, 0, 0, 0];
+  if (code.length < 8 || magic.some((b, i) => code[i] !== b)) throw new DlError("not a WebAssembly module");
+  const decoder = new TextDecoder();
+  let b = code;
+  let p = 8;
+  const uleb = () => {
+    let n = 0;
+    for (let shift = 0; shift < 35; shift += 7) {
+      if (p >= b.length) throw new DlError("the library is truncated");
+      const c = b[p++];
+      n += (c & 0x7f) * 2 ** shift;
+      if (!(c & 0x80)) return n;
+    }
+    throw new DlError("the library holds a number that is not valid");
+  };
+  const str = () => {
+    const n = uleb();
+    if (p + n > b.length) throw new DlError("the library is truncated");
+    p += n;
+    return decoder.decode(b.subarray(p - n, p));
+  };
+  if (code[p++] !== 0) throw new DlError("not a library: it has no dylink.0 section");
+  const size = uleb();
+  const end = p + size;
+  if (end > code.length) throw new DlError("the library is truncated");
+  b = code.subarray(0, end);
+  if (str() !== "dylink.0") throw new DlError("not a library: it has no dylink.0 section");
+  const info = { memSize: 0, memAlign: 0, tableSize: 0, needed: [], weak: new Set() };
+  while (p < b.length) {
+    const kind = b[p++];
+    const size = uleb();
+    const end = p + size;
+    if (kind === 1) {
+      info.memSize = uleb();
+      info.memAlign = uleb();
+      info.tableSize = uleb();
+    } else if (kind === 2) {
+      const n = uleb();
+      if (n > DL_MAX_NEEDED) throw new DlError("the library needs too many libraries");
+      for (let i = 0; i < n; i++) info.needed.push(str());
+    } else if (kind === 4) {
+      // module, field, flags: WEAK is 1
+      for (let n = uleb(); n > 0; n--) {
+        str();
+        const field = str();
+        if (uleb() & 1) info.weak.add(field);
+      }
+    }
+    p = end;
+  }
+  if (info.memAlign > 16) throw new DlError("the library asks for an alignment that is not valid");
+  if (info.memSize > DL_MAX_MEMORY || info.tableSize > DL_MAX_TABLE) {
+    throw new DlError("the library asks for more memory than a module may have");
+  }
+  return info;
+}
+
+// makeLinker returns the imports through which a module loads libraries with
+// dlopen, as scripts/dylink/dl.c declares them. The module reads a library
+// from the files of the shell; the linker instantiates it in the memory and
+// the table of the module, and resolves its symbols against the module and
+// the libraries loaded before. Set main to the instance of the module before
+// it runs.
+function makeLinker(wasi) {
+  const decoder = new TextDecoder();
+  const encoder = new TextEncoder();
+  const linker = { main: null };
+  const libraries = []; // { instance, memoryBase }
+  const indexes = new Map(); // function -> index in the table
+  const pending = []; // entries of the GOT waiting for their symbol
+  const tags = new Map();
+  let lastError = "";
+
+  const exports = () => linker.main.exports;
+  const memory = () => new Uint8Array(exports().memory.buffer);
+  const text = (ptr, len) => decoder.decode(memory().slice(ptr, ptr + len));
+
+  // grow adds n slots to the table and returns the first.
+  const grow = (n) => {
+    const table = exports().__indirect_function_table;
+    if (table.length + n > DL_MAX_TABLE) throw new DlError("the table of functions cannot grow");
+    try {
+      return table.grow(n);
+    } catch {
+      throw new DlError("the table of functions cannot grow");
+    }
+  };
+
+  // funcIndex returns the index of fn in the table, placing it there first.
+  const funcIndex = (fn) => {
+    let i = indexes.get(fn);
+    if (i === undefined) {
+      const table = exports().__indirect_function_table;
+      i = grow(1);
+      table.set(i, fn);
+      indexes.set(fn, i);
+    }
+    return i;
+  };
+
+  // lookup finds a symbol in the module, then in the libraries in the order
+  // they were loaded: { fn } for a function, { addr } for data.
+  const lookup = (name) => {
+    for (const { instance, memoryBase } of [{ instance: linker.main, memoryBase: 0 }, ...libraries]) {
+      const e = Object.hasOwn(instance.exports, name) ? instance.exports[name] : undefined;
+      if (typeof e === "function") return { fn: e };
+      if (e instanceof WebAssembly.Global) return { addr: (e.value + memoryBase) >>> 0 };
+    }
+    return null;
+  };
+
+  // resolve fills the entries of the GOT whose symbols are defined, and
+  // returns the others. When the table cannot grow, it throws, and the
+  // entries it did not fill stay as they were.
+  const resolve = (entries) => {
+    const unresolved = [];
+    for (const entry of entries) {
+      const s = lookup(entry.name);
+      if (!s) unresolved.push(entry);
+      else entry.global.value = s.fn ? funcIndex(s.fn) : s.addr;
+    }
+    return unresolved;
+  };
+
+  const load = (path, code) => {
+    for (const name of ["memory", "__indirect_function_table", "__stack_pointer", "malloc"]) {
+      if (!Object.hasOwn(exports(), name)) throw new DlError(`the module cannot load libraries: it does not export ${name}`);
+    }
+    if (libraries.length >= DL_MAX_LIBRARIES) throw new DlError("the module has loaded too many libraries");
+    const info = readDylink(code);
+    // Synchronous, as the module waits: see instantiate.
+    let module;
+    try {
+      module = new WebAssembly.Module(code);
+    } catch (err) {
+      throw new DlError(err.message);
+    }
+    const align = Math.max(2 ** info.memAlign, 16);
+    let memoryBase = 0;
+    if (info.memSize) {
+      const raw = exports().malloc(info.memSize + align) >>> 0;
+      if (!raw || raw + info.memSize + align > memory().length) throw new DlError("out of memory");
+      memoryBase = Math.ceil(raw / align) * align;
+      memory().fill(0, memoryBase, memoryBase + info.memSize);
+    }
+    const table = exports().__indirect_function_table;
+    const tableBase = grow(info.tableSize);
+
+    const env = {
+      memory: exports().memory,
+      __indirect_function_table: table,
+      __stack_pointer: exports().__stack_pointer,
+      __memory_base: new WebAssembly.Global({ value: "i32", mutable: false }, memoryBase),
+      __table_base: new WebAssembly.Global({ value: "i32", mutable: false }, tableBase),
+    };
+    const got = { "GOT.mem": {}, "GOT.func": {} };
+    const entries = [];
+    for (const imp of WebAssembly.Module.imports(module)) {
+      const { module: from, name, kind } = imp;
+      if (from === "wasi_snapshot_preview1") continue;
+      if (from === "env" && Object.hasOwn(env, name)) continue;
+      if (from === "env" && kind === "function") {
+        const s = lookup(name);
+        if (s?.fn) {
+          env[name] = s.fn;
+          continue;
+        }
+        // Resolved at the first call: two libraries may need each other.
+        let fn = null;
+        env[name] = (...args) => {
+          fn ??= lookup(name)?.fn;
+          if (!fn) throw new WebAssembly.RuntimeError(`${path}: undefined function ${name}`);
+          return fn(...args);
+        };
+      } else if ((from === "GOT.mem" || from === "GOT.func") && kind === "global") {
+        const global = new WebAssembly.Global({ value: "i32", mutable: true }, 0);
+        got[from][name] = global;
+        entries.push({ name, global, weak: info.weak.has(name) });
+      } else if (from === "env" && kind === "tag") {
+        if (typeof WebAssembly.Tag !== "function") throw new DlError("this engine has no WebAssembly exceptions");
+        // One tag for all the libraries, so that an exception thrown in one
+        // is caught in another. A C++ exception is a pointer.
+        if (!tags.has(name)) tags.set(name, new WebAssembly.Tag({ parameters: ["i32"] }));
+        env[name] = tags.get(name);
+      } else {
+        throw new DlError(`the library imports ${from}.${name}, which the host does not provide`);
+      }
+    }
+    let instance;
+    try {
+      instance = new WebAssembly.Instance(module, { env, ...got, wasi_snapshot_preview1: wasi });
+    } catch (err) {
+      throw new DlError(err.message);
+    }
+    const library = { instance, memoryBase };
+    // The handle is fixed now: a constructor may load other libraries.
+    const handle = libraries.push(library);
+    // The GOT of the library is filled now, or after a later load for the
+    // weak symbols no library defines yet. Nothing of the libraries loaded
+    // before changes until the library is linked: a library that fails to
+    // load leaves them as they were.
+    let unresolved;
+    try {
+      unresolved = resolve(entries);
+      const undefined_ = unresolved.find((e) => !e.weak);
+      if (undefined_) throw new DlError(`undefined symbol ${undefined_.name}`);
+    } catch (err) {
+      libraries.pop();
+      throw err;
+    }
+    // The libraries loaded before may wait for symbols it defines, which its
+    // constructors may need through them. When the table cannot take them,
+    // they wait still: the library itself is linked.
+    try {
+      const still = resolve(pending);
+      pending.length = 0;
+      pending.push(...still);
+    } catch (err) {
+      if (!(err instanceof DlError)) throw err;
+    }
+    pending.push(...unresolved);
+    // A constructor that fails ends the module, as it would end a process:
+    // it may have loaded other libraries that use this one.
+    try {
+      instance.exports.__wasm_apply_data_relocs?.();
+      instance.exports._initialize?.();
+    } catch (err) {
+      throw isTrap(err) ? new ConstructorError(err) : err;
+    }
+    return handle;
+  };
+
+  // fail keeps the error of a failed call for dlerror, and returns what the
+  // module takes for a failure. GuestStop and the failures of hardness.wasm
+  // go up.
+  const fail = (err, result) => {
+    if (!(err instanceof DlError || isTrap(err))) throw err;
+    lastError = err.message;
+    return result;
+  };
+
+  linker.imports = {
+    needed(code, len, buf, cap) {
+      try {
+        const info = readDylink(memory().subarray(code, code + len));
+        const names = [...new Set(info.needed)].filter((n) => n && n !== "libc.so" && n !== "libdl.so" && !n.includes("\0"));
+        const bytes = encoder.encode(names.map((n) => `${n}\0`).join(""));
+        if (bytes.length > cap) throw new DlError("the library needs too many libraries");
+        memory().set(bytes, buf);
+        return bytes.length;
+      } catch (err) {
+        return fail(err, -1);
+      }
+    },
+    load(code, len, pathPtr, pathLen) {
+      const path = text(pathPtr, pathLen);
+      try {
+        return load(path, memory().slice(code, code + len));
+      } catch (err) {
+        if (err instanceof ConstructorError) throw err.trap;
+        return fail(err, 0);
+      }
+    },
+    sym(handle, ptr, len) {
+      try {
+        const name = text(ptr, len);
+        const library = libraries[handle - 1];
+        if (!library) throw new DlError("not a handle of a library");
+        const e = Object.hasOwn(library.instance.exports, name) ? library.instance.exports[name] : undefined;
+        if (typeof e === "function") return funcIndex(e);
+        if (e instanceof WebAssembly.Global) return (e.value + library.memoryBase) >>> 0;
+        throw new DlError(`undefined symbol ${name}`);
+      } catch (err) {
+        return fail(err, 0);
+      }
+    },
+    error(buf, cap) {
+      const bytes = encoder.encode(lastError).subarray(0, cap);
+      if (buf + bytes.length > memory().length) return 0;
+      memory().set(bytes, buf);
+      return bytes.length;
+    },
+  };
+  return linker;
+}
+
 // makeGuests returns the imports through which hardness.wasm runs modules:
 // module_run instantiates one and runs it, and every WASI call of the module
 // goes to hardness_wasi, with the number of the run. exports returns those of
@@ -482,7 +801,10 @@ function makeGuests(modules, exports, bytes, output) {
         const module = instantiate(request, bytes(codePtr, codeLen).slice());
         const entry = { memory: null };
         runs.set(run, entry);
-        instance = new WebAssembly.Instance(module, { wasi_snapshot_preview1: wasiImports(run) });
+        const wasi = wasiImports(run);
+        const linker = makeLinker(wasi);
+        instance = new WebAssembly.Instance(module, { wasi_snapshot_preview1: wasi, hardness_dl: linker.imports });
+        linker.main = instance;
         entry.memory = instance.exports.memory instanceof WebAssembly.Memory ? instance.exports.memory : null;
         if (typeof instance.exports._start !== "function") {
           runs.delete(run);
@@ -498,8 +820,10 @@ function makeGuests(modules, exports, bytes, output) {
         return report(msgPtr, msgCap, RUN_ENDED, "");
       } catch (err) {
         if (err instanceof GuestStop) return report(msgPtr, msgCap, RUN_STOPPED, "");
-        if (err instanceof WebAssembly.RuntimeError || err instanceof RangeError) {
-          const text = err instanceof RangeError ? "the call stack of the engine ran out" : err.message;
+        if (isTrap(err)) {
+          let text = err.message;
+          if (err instanceof RangeError) text = "the call stack of the engine ran out";
+          else if (!(err instanceof WebAssembly.RuntimeError)) text = "the module threw an exception it did not catch";
           return report(msgPtr, msgCap, RUN_TRAPPED, text);
         }
         // hardness.wasm itself failed during a call of the module.

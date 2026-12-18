@@ -5,7 +5,7 @@ go 1.25.0
 require (
 	github.com/bornholm/hardness v0.0.0
 	github.com/modelcontextprotocol/go-sdk v1.9.1
-	github.com/tetratelabs/wazero v1.12.0
+	github.com/tetratelabs/wazero v1.12.1-0.20261207235831-403749ff39e0
 )
 
 require (

@@ -375,13 +375,13 @@ test("runs WebAssembly modules over the files of the shell", async (t) => {
   assert.equal(result.stdout, "HI\nHI\n", result.stderr);
 });
 
-// tarOf builds a tar archive of files, { name: text }.
+// tarOf builds a tar archive of files, { name: text or bytes }.
 function tarOf(files) {
   const encoder = new TextEncoder();
   const blocks = [];
   const field = (header, offset, length, text) => header.set(encoder.encode(text).subarray(0, length), offset);
   for (const [name, text] of Object.entries(files)) {
-    const data = encoder.encode(text);
+    const data = typeof text === "string" ? encoder.encode(text) : text;
     const header = new Uint8Array(512);
     field(header, 0, 100, name);
     field(header, 100, 8, "0000644\0");
@@ -560,4 +560,79 @@ test("TOOLS lists the commands of hardness-tools.wasm", async () => {
   const result = hardness.exec("hardness-tools");
   const listed = result.stderr.replace(/.*one of /s, "").trim().split(", ");
   assert.deepEqual(listed, Object.keys(TOOLS).sort());
+});
+
+// loadDylink loads hardness with the module of the tests of dynamic linking,
+// scripts/dylink/test, as "dltest", and its libraries in /usr/local/lib.
+async function loadDylink() {
+  const dir = new URL("../testdata/dylink/", import.meta.url);
+  const libs = { "notlib.so": "not a library\n" };
+  for (const name of ["libbase.so", "libgreet.so", "libundefined.so", "libthrow.so", "libcatch.so", "libping.so", "libpong.so", "libnest.so", "libctorfail.so"]) {
+    libs[name] = new Uint8Array(await readFile(new URL(name, dir)));
+  }
+  return Hardness.load(wasm, {
+    modules: { dltest: { source: await readFile(new URL("main.wasm", dir)) } },
+    base: [{ path: "/usr/local/lib", source: tarOf(libs) }],
+  });
+}
+
+test("runs modules that load libraries", async () => {
+  const hardness = await loadDylink();
+  for (let i = 0; i < 2; i++) {
+    const result = hardness.exec("dltest greet");
+    assert.equal(
+      result.stdout,
+      "hello hardness, counter 1, hook 10, started 1\n" +
+        "hello again, counter 2, hook 20, started 1\n" +
+        "greeting hello, same handle 1\n" +
+        "dlsym: absent: undefined symbol absent\n",
+      result.stderr,
+    );
+    assert.equal(result.exit_code, 0);
+  }
+});
+
+test("catches in a library the exceptions of another", async () => {
+  const hardness = await loadDylink();
+  const result = hardness.exec("dltest throw");
+  assert.equal(result.stdout, "caught -1, not thrown 0\n", result.stderr);
+  // An exception that nothing catches ends the module, not the shell.
+  const uncaught = hardness.exec('dltest uncaught; echo "code $?"');
+  assert.doesNotMatch(uncaught.stdout, /not reached|code 0/);
+  assert.match(uncaught.stdout, /code \d+/);
+  assert.match(uncaught.stderr, /did not catch/);
+});
+
+test("loads libraries that need each other", async () => {
+  const hardness = await loadDylink();
+  const result = hardness.exec("dltest cycle");
+  assert.equal(result.stdout, "ping 22, pong loaded 1\n", result.stderr);
+});
+
+test("keeps the handle of a library whose constructor loads another", async () => {
+  const hardness = await loadDylink();
+  const result = hardness.exec("dltest nest");
+  assert.equal(result.stdout, "nest 42, own handle 1\n", result.stderr);
+});
+
+test("ends the module when a constructor fails", async () => {
+  const hardness = await loadDylink();
+  const result = hardness.exec('dltest /usr/local/lib/libctorfail.so; echo "code $?"');
+  assert.doesNotMatch(result.stdout, /dlopen:|code 0/);
+  assert.match(result.stdout, /code \d+/);
+  assert.equal(hardness.exec("dltest greet").exit_code, 0);
+});
+
+test("reports the libraries that fail to load", async () => {
+  const hardness = await loadDylink();
+  for (const [path, message] of [
+    ["/usr/local/lib/libundefined.so", "undefined symbol nowhere"],
+    ["/usr/local/lib/notlib.so", "not a WebAssembly module"],
+    ["/nowhere.so", "No such file or directory"],
+  ]) {
+    const result = hardness.exec(`dltest ${path}`);
+    assert.equal(result.exit_code, 1);
+    assert.ok(result.stdout.startsWith(`dlopen: ${path}: `) && result.stdout.includes(message), result.stdout);
+  }
+  assert.equal(hardness.exec("dltest greet").exit_code, 0);
 });
