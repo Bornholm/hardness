@@ -409,10 +409,10 @@ type linker struct {
 	grow      wasm.Function
 	libraries []*library
 	// loads counts the loads of the run, failed or not.
-	loads int
-	indexes   map[funcRef]uint32
-	pending   []*gotEntry
-	tags      map[string]wasm.Module
+	loads   int
+	indexes map[funcRef]uint32
+	pending []*gotEntry
+	tags    map[string]wasm.Module
 	// owned are closed at the end of the run, releases called.
 	owned    []wasm.Module
 	releases []func()
@@ -592,6 +592,9 @@ func (l *linker) tableIndexes(ctx context.Context, functions []funcRef) ([]uint3
 		)
 		m, err := l.instantiateCode(ctx, placer, resolve)
 		if err != nil {
+			// The table grew for the start section of the placer and cannot
+			// shrink: its slots stay empty, within dlMaxTable. Only an error
+			// of the engine gets here.
 			for _, i := range todo {
 				delete(l.indexes, functions[i])
 			}
@@ -766,7 +769,9 @@ func (l *linker) load(ctx context.Context, path string, code []byte) (int, error
 	}
 	// The libraries loaded before may wait for symbols it defines, which its
 	// constructors may need through them. When the table cannot take them,
-	// they wait still: the library itself is linked.
+	// they wait still, to be retried at the next load, and the error is not
+	// this load's: the library itself is linked. An entry that never resolves
+	// stays 0, the null function or address, as for a weak symbol.
 	if pending, err := l.resolve(ctx, l.pending); err == nil {
 		l.pending = pending
 	}

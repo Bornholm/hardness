@@ -566,7 +566,11 @@ test("TOOLS lists the commands of hardness-tools.wasm", async () => {
 // scripts/dylink/test, as "dltest", and its libraries in /usr/local/lib.
 async function loadDylink() {
   const dir = new URL("../testdata/dylink/", import.meta.url);
-  const libs = { "notlib.so": "not a library\n" };
+  const libs = {
+    "notlib.so": "not a library\n",
+    // A name of the libraries it needs runs past its subsection.
+    "badneeded.so": new Uint8Array([0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00, 0x00, 0x13, 0x08, ...new TextEncoder().encode("dylink.0"), 0x02, 0x02, 0x01, 0x05, 0x01, 0x04, 0x00, 0x00, 0x00, 0x00]),
+  };
   for (const name of ["libbase.so", "libgreet.so", "libundefined.so", "libthrow.so", "libcatch.so", "libping.so", "libpong.so", "libnest.so", "libctorfail.so"]) {
     libs[name] = new Uint8Array(await readFile(new URL(name, dir)));
   }
@@ -635,6 +639,7 @@ test("reports the libraries that fail to load", async () => {
   for (const [path, message] of [
     ["/usr/local/lib/libundefined.so", "undefined symbol nowhere"],
     ["/usr/local/lib/notlib.so", "not a WebAssembly module"],
+    ["/usr/local/lib/badneeded.so", "the library is truncated"],
     ["/nowhere.so", "No such file or directory"],
   ]) {
     const result = hardness.exec(`dltest ${path}`);

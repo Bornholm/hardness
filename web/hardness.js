@@ -474,13 +474,18 @@ function readDylink(code) {
   const size = uleb();
   const end = p + size;
   if (end > code.length) throw new DlError("the library is truncated");
-  b = code.subarray(0, end);
+  const section = code.subarray(0, end);
+  b = section;
   if (str() !== "dylink.0") throw new DlError("not a library: it has no dylink.0 section");
   const info = { memSize: 0, memAlign: 0, tableSize: 0, needed: [], weak: new Set() };
-  while (p < b.length) {
+  while (p < section.length) {
+    b = section;
     const kind = b[p++];
     const size = uleb();
     const end = p + size;
+    if (end > section.length) throw new DlError("the library is truncated");
+    // Each subsection is read within its own bytes, as wasmhost reads it.
+    b = section.subarray(0, end);
     if (kind === 1) {
       info.memSize = uleb();
       info.memAlign = uleb();

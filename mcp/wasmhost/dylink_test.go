@@ -68,6 +68,8 @@ func newDylinkEngine() (*wasmhost.Engine, error) {
 		add(filepath.Base(lib), data)
 	}
 	add("notlib.so", []byte("not a library\n"))
+	// A name of the libraries it needs runs past its subsection.
+	add("badneeded.so", []byte{0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00, 0x00, 0x13, 0x08, 'd', 'y', 'l', 'i', 'n', 'k', '.', '0', 0x02, 0x02, 0x01, 0x05, 0x01, 0x04, 0x00, 0x00, 0x00, 0x00})
 	_ = tw.Close()
 	return wasmhost.NewEngine(context.Background(), module, wasmhost.EngineOptions{
 		MemoryBytes:       64 << 20,
@@ -151,6 +153,7 @@ func TestLibrariesThatFailToLoad(t *testing.T) {
 	for script, want := range map[string]string{
 		"dltest /usr/local/lib/libundefined.so": "dlopen: /usr/local/lib/libundefined.so: undefined symbol nowhere\n",
 		"dltest /usr/local/lib/notlib.so":       "dlopen: /usr/local/lib/notlib.so: not a WebAssembly module\n",
+		"dltest /usr/local/lib/badneeded.so":    "dlopen: /usr/local/lib/badneeded.so: the library is truncated\n",
 		"dltest /nowhere.so":                    "dlopen: /nowhere.so: No such file or directory\n",
 	} {
 		res := exec(t, in, script)
