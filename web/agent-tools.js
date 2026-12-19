@@ -61,7 +61,8 @@ export function clip(text, max = MAX_TOOL_OUTPUT) {
 // stdout and stderr are clipped each on its own budget, so that a long
 // stdout leaves stderr in; the status after them is never clipped.
 export function formatExec(result) {
-  const stderrBudget = MAX_TOOL_OUTPUT / 4;
+  // stderr has a quarter of the budget when there is one.
+  const stderrBudget = result.stderr ? MAX_TOOL_OUTPUT / 4 : 0;
   const parts = [];
   if (result.stdout) parts.push(clip(result.stdout.trimEnd(), MAX_TOOL_OUTPUT - stderrBudget));
   if (result.stderr) parts.push("[stderr]\n" + clip(result.stderr.trimEnd(), stderrBudget));
