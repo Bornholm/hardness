@@ -170,7 +170,10 @@ function loadPython() {
   return pythonReady;
 }
 
-const mentionsPython = (script) => pythonAvailable && /(^|[^\w.-])python3?($|[^\w.-])/.test(script);
+// pythonNamed lists the names of Python that script holds, as prepare()
+// finds the modules a script names: from its text, comments included.
+const pythonNamed = (script) =>
+  pythonAvailable ? ["python", "python3"].filter((name) => new RegExp(`(^|[^\\w.-])${name}($|[^\\w.-])`).test(script)) : [];
 
 // run runs script for origin ("terminal" or "agent") and records it in the
 // journal. It resolves to the result, or to null when the user refused it.
@@ -192,7 +195,7 @@ async function run(origin, script, { tool = origin, onOutput = null } = {}) {
     try {
       // Python is fetched for a script that may run it: not one refused,
       // nor one whose origin may not run it. A failed fetch is journaled.
-      if (mentionsPython(script) && !["python", "python3"].every((name) => enforced.deny.includes(name))) await loadPython();
+      if (pythonNamed(script).some((name) => !enforced.deny.includes(name))) await loadPython();
       setStatus(origin === "agent" ? "an agent is running a script…" : "running…", "busy");
       const result = await hardness.exec(script, { onOutput });
       record({ origin, tool, input: script, result, policy: enforced });

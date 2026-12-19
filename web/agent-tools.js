@@ -52,22 +52,23 @@ export const AGENT_TOOLS = [
 ];
 
 // clip keeps a tool result within what an agent should read at once.
-export function clip(text) {
-  if (text.length <= MAX_TOOL_OUTPUT) return text;
-  return text.slice(0, MAX_TOOL_OUTPUT) + `\n[output cut: ${text.length - MAX_TOOL_OUTPUT} more characters]`;
+export function clip(text, max = MAX_TOOL_OUTPUT) {
+  if (text.length <= max) return text;
+  return text.slice(0, max) + `\n[output cut: ${text.length - max} more characters]`;
 }
 
 // formatExec renders a shell result the way an agent reads it.
-// The output is clipped, never the status after it.
+// stdout and stderr are clipped each on its own budget, so that a long
+// stdout leaves stderr in; the status after them is never clipped.
 export function formatExec(result) {
+  const stderrBudget = MAX_TOOL_OUTPUT / 4;
   const parts = [];
-  if (result.stdout) parts.push(result.stdout.trimEnd());
-  if (result.stderr) parts.push("[stderr]\n" + result.stderr.trimEnd());
-  const status = [];
-  if (result.truncated) status.push("[output truncated]");
-  if (result.timed_out) status.push("[timed out]");
-  status.push(`[exit code ${result.exit_code}]`);
-  return [...(parts.length > 0 ? [clip(parts.join("\n"))] : []), ...status].join("\n");
+  if (result.stdout) parts.push(clip(result.stdout.trimEnd(), MAX_TOOL_OUTPUT - stderrBudget));
+  if (result.stderr) parts.push("[stderr]\n" + clip(result.stderr.trimEnd(), stderrBudget));
+  if (result.truncated) parts.push("[output truncated]");
+  if (result.timed_out) parts.push("[timed out]");
+  parts.push(`[exit code ${result.exit_code}]`);
+  return parts.join("\n");
 }
 
 // stringArgument returns args[name], or throws when it is not a string.
