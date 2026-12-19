@@ -552,3 +552,26 @@ func TestRunWithOutput(t *testing.T) {
 		t.Errorf("result %+v", res)
 	}
 }
+
+// A command sees each exported variable once, with the value the script
+// gave it last, and none it unset: a subshell or a function sees its
+// variables over those of the script.
+func TestCommandsSeeTheLastValueOfAVariable(t *testing.T) {
+	s := newShell(t, shell.Options{})
+	var seen []string
+	s.Register("env", func(ctx context.Context, c *shell.Call) int {
+		var keep []string
+		for _, kv := range c.Environ() {
+			if strings.HasPrefix(kv, "A=") || strings.HasPrefix(kv, "B=") {
+				keep = append(keep, kv)
+			}
+		}
+		seen = append(seen, strings.Join(keep, " "))
+		return 0
+	})
+	s.Run(context.Background(), `export A=old B=kept; ( A=new; env ); ( unset B; env ); f() { local A=local; env; }; f; env`)
+	want := []string{"A=new B=kept", "A=old", "A=local B=kept", "A=old B=kept"}
+	if strings.Join(seen, "|") != strings.Join(want, "|") {
+		t.Errorf("seen %q, want %q", seen, want)
+	}
+}

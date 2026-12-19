@@ -576,16 +576,32 @@ type callEnv struct {
 	environ func() []string
 }
 
-// exported returns the exported variables of env, as NAME=value.
+// exported returns the exported variables of env, as NAME=value, each once.
+// The environment of a subshell or a function gives its variables after
+// those of its parent, which they hide or unset: the last of a name holds.
 func exported(env expand.Environ) []string {
 	var out []string
+	at := map[string]int{}
 	env.Each(func(name string, vr expand.Variable) bool {
+		kv := ""
 		if vr.Exported && vr.IsSet() && vr.Kind == expand.String {
-			out = append(out, name+"="+vr.Str)
+			kv = name + "=" + vr.Str
+		}
+		if i, ok := at[name]; ok {
+			out[i] = kv
+		} else if kv != "" {
+			at[name] = len(out)
+			out = append(out, kv)
 		}
 		return true
 	})
-	return out
+	kept := out[:0]
+	for _, kv := range out {
+		if kv != "" {
+			kept = append(kept, kv)
+		}
+	}
+	return kept
 }
 
 // programBuiltins are the builtins of the interpreter that are also programs
