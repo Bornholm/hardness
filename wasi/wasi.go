@@ -90,9 +90,15 @@ func Run(ctx context.Context, host Host, m Module, c *shell.Call) int {
 		c.Errorf("the input is larger than %d bytes, the limit of a module", MaxStdin)
 		return 1
 	}
+	// PWD says the working directory, which the exported PWD of the shell
+	// may not: the Go runtime keeps the first of two, wasi-libc the last.
 	var env []string
 	if c.Environ != nil {
-		env = c.Environ()
+		for _, kv := range c.Environ() {
+			if !strings.HasPrefix(kv, "PWD=") {
+				env = append(env, kv)
+			}
+		}
 	}
 	env = append(env, "PWD="+c.Dir)
 	p := NewProcess(ctx, ProcessOptions{

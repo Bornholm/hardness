@@ -481,6 +481,21 @@ func TestRun(t *testing.T) {
 		t.Errorf("exit %d, %q, %q", code, stdout.String(), stderr.String())
 	}
 
+	// The module sees one PWD, the directory of the call, whatever the shell
+	// exported.
+	c.Stdin = strings.NewReader("")
+	c.Environ = func() []string { return []string{"PWD=/home/user", "A=1"} }
+	var env []string
+	look := fakeHost{t: t, run: func(g *guest) error {
+		env = g.p.opts.Env
+		return nil
+	}}
+	Run(context.Background(), look, Module{Name: "tool"}, c)
+	if strings.Join(env, " ") != "A=1 PWD=/w" {
+		t.Errorf("environment %q", env)
+	}
+	c.Environ = func() []string { return []string{"A=1"} }
+
 	stderr.Reset()
 	trap := fakeHost{t: t, run: func(g *guest) error {
 		g.p.Call(g, index(t, "sched_yield"), nil)
