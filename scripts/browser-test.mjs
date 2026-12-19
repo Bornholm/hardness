@@ -1,22 +1,26 @@
-// Tests HardnessWorker in a real browser: node scripts/browser-test.mjs
+// Tests HardnessWorker in a real browser: node scripts/browser-test.mjs [modules]
 //
 // Node has no Web Worker, so this serves web/, starts a headless Chromium and
 // runs the checks inside a page through the DevTools protocol. Set CHROMIUM to
 // the browser binary if it is not called "chromium".
+//
+// It also loads the libraries of testdata/dylink. Given the directory that
+// scripts/wasi-modules.sh fills, it runs numpy and pandas too.
 import { spawn } from "node:child_process";
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdtemp, readdir, readFile, rm } from "node:fs/promises";
 import http from "node:http";
 import { tmpdir } from "node:os";
 import { extname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
-// tarOf builds a tar archive of files, { name: text }, in the page.
+// tarOf builds a tar archive of files, { name: text or bytes }, in the page
+// or in Node.
 function tarOf(files) {
   const encoder = new TextEncoder();
   const blocks = [];
   const field = (header, offset, length, text) => header.set(encoder.encode(text).subarray(0, length), offset);
   for (const [name, text] of Object.entries(files)) {
-    const data = encoder.encode(text);
+    const data = typeof text === "string" ? encoder.encode(text) : new Uint8Array(text);
     const header = new Uint8Array(512);
     field(header, 0, 100, name);
     field(header, 100, 8, "0000644\0");
@@ -42,6 +46,8 @@ function tarOf(files) {
 }
 
 const webDir = fileURLToPath(new URL("../web/", import.meta.url));
+const dylinkDir = fileURLToPath(new URL("../testdata/dylink/", import.meta.url));
+const modulesDir = process.argv[2];
 const types = { ".js": "text/javascript", ".wasm": "application/wasm", ".html": "text/html" };
 
 // A server of remote commands, speaking the protocol of package remote.
@@ -106,8 +112,21 @@ const server = http.createServer(async (req, res) => {
     res.end(String(archiveFetches));
     return;
   }
+  if (path === "/dylink.tar") {
+    // The libraries of testdata/dylink, for a base.
+    const files = {};
+    for (const name of (await readdir(dylinkDir)).filter((n) => n.endsWith(".so"))) {
+      files[name] = await readFile(join(dylinkDir, name));
+    }
+    res.end(tarOf(files));
+    return;
+  }
+  let file = join(webDir, path);
+  if (path.startsWith("/dylink/")) file = join(dylinkDir, path.slice("/dylink/".length));
+  if (path.startsWith("/modules/") && modulesDir) file = join(modulesDir, path.slice("/modules/".length));
+  if (path.includes("..")) file = "";
   try {
-    const data = await readFile(join(webDir, path));
+    const data = await readFile(file);
     res.setHeader("Content-Type", types[extname(path)] ?? "application/octet-stream");
     res.end(data);
   } catch {
@@ -765,6 +784,40 @@ try {
      return [denied, afterRestart, allowed];`,
     equal(["hardness: cat: blocked by policy\n", "hardness: cat: blocked by policy\n", "a\n"]),
   );
+
+  await test(
+    "loads libraries with dlopen, and catches in one the C++ exceptions of another",
+    `const hardness = await HardnessWorker.start({
+       modules: { dltest: { source: "/dylink/main.wasm" } },
+       base: [{ path: "/usr/local/lib", source: "/dylink.tar" }],
+     });
+     const outs = [];
+     for (const script of ["dltest greet", "dltest throw", 'dltest uncaught; echo "code $?"', "dltest cycle", "dltest nest"]) {
+       outs.push((await hardness.exec(script)).stdout);
+     }
+     hardness.terminate();
+     return [outs[0].split("\\n")[0], outs[1], /code [1-9]/.test(outs[2]) && !outs[2].includes("not reached"), outs[3], outs[4]];`,
+    equal(["hello hardness, counter 1, hook 10, started 1", "caught -1, not thrown 0\n", true, "ping 22, pong loaded 1\n", "nest 42, own handle 1\n"]),
+  );
+
+  if (modulesDir) {
+    await test(
+      "runs numpy and pandas from python-data.tar.gz",
+      `const hardness = await HardnessWorker.start({
+         modules: { python3: { source: "/modules/python.wasm" } },
+         base: [
+           { path: "/usr/local/lib", source: "/modules/python-lib-compiled.tar.gz" },
+           { path: "/usr/local/lib", source: "/modules/python-data.tar.gz" },
+         ],
+         config: { timeout_ms: 120000 },
+       });
+       const numpy = await hardness.exec("python3 -c 'import numpy as np; print(np.fft.fft(np.arange(8.0))[1].round(3))'");
+       const pandas = await hardness.exec("python3 -c 'import pandas as pd; print(pd.DataFrame({\\"a\\": [1, 2, 3]}).a.rolling(2).sum().tolist())'");
+       hardness.terminate();
+       return [numpy.stdout, pandas.stdout, pandas.stderr.slice(-300)];`,
+      equal(["(-4+9.657j)\n", "[nan, 3.0, 5.0]\n", ""]),
+    );
+  }
 
   ws.close();
 } finally {
