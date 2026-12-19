@@ -204,7 +204,9 @@ all, and has a table of a million functions and 1 GiB of data per library. A lib
 4096 others, whose names take at most 64 KiB.
 
 The engine must run wasm exceptions in their exnref format for C++
-libraries. Node 26 does. Under the MCP server, wazero does from the commit
+libraries. Node 26 does, and so do Chromium 161, Firefox 162 and WebKit
+27.2, the engine of Safari 27, where numpy and pandas run as under Node.
+`scripts/browser-test.mjs` checks it in Chromium. Under the MCP server, wazero does from the commit
 of hardness's `mcp/go.mod` on: version 1.12.0 corrupts the locals of a
 function that catches an exception.
 
