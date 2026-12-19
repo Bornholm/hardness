@@ -47,7 +47,7 @@ res := sh.Run(ctx, `echo hello | tr a-z A-Z`)
 | [docs/browser.md](docs/browser.md) | `HardnessWorker` and `Hardness`, interrupting a script, keeping the files in a store or in OPFS |
 | [docs/mcp.md](docs/mcp.md) | The MCP server: running it, the policy file, HTTP and its token |
 | [docs/commands.md](docs/commands.md) | Built-in commands and what they cover, host commands, commands served over HTTP |
-| [docs/wasi-modules.md](docs/wasi-modules.md) | WebAssembly modules as commands, loaded at start or on first use, the read-only base for their files, the tools module, CPython, SQLite and jq |
+| [docs/wasi-modules.md](docs/wasi-modules.md) | WebAssembly modules as commands, loaded at start or on first use, the read-only base for their files, the libraries they load with dlopen, the tools module, CPython with numpy and pandas, SQLite and jq |
 | [docs/limits.md](docs/limits.md) | What the shell enforces, and the known limits |
 | [docs/embedding.md](docs/embedding.md) | Go and JavaScript packages, protocol version, how file contents travel |
 | [docs/threat-model.md](docs/threat-model.md) | What the sandbox promises and what it leaves to the operator |

@@ -14,6 +14,7 @@ import (
 	"github.com/bornholm/hardness/wasi"
 	"github.com/tetratelabs/wazero"
 	wasm "github.com/tetratelabs/wazero/api"
+	"github.com/tetratelabs/wazero/experimental"
 	"github.com/tetratelabs/wazero/sys"
 )
 
@@ -34,6 +35,10 @@ const DefaultModuleMemoryBytes = 128 << 20
 // kept for their next run.
 const compiledFiles = 16
 
+// compiledLibraries bounds the libraries that modules loaded with dlopen,
+// compiled and kept for their next load: numpy and pandas are some sixty.
+const compiledLibraries = 160
+
 // The status of a run, as module_run returns it to hardness.wasm.
 const (
 	runEnded   = 0
@@ -51,27 +56,46 @@ type guests struct {
 	runtime wazero.Runtime
 	named   map[string]wazero.CompiledModule
 	infos   []api.ModuleInfo
+	// grower grows the table of a module that loads libraries.
+	grower wazero.CompiledModule
 
-	mu    sync.Mutex
-	files map[[32]byte]*compiledFile
-	order [][32]byte // least recently used first
+	files     compiledCache
+	libraries compiledCache
+}
+
+// compiledCache keeps modules compiled, the least recently used going first.
+type compiledCache struct {
+	limit   int
+	mu      sync.Mutex
+	entries map[[32]byte]*compiledFile
+	order   [][32]byte // least recently used first
 }
 
 type compiledFile struct {
 	module  wazero.CompiledModule
+	library *libInfo
 	users   int
 	evicted bool
 }
 
+// newGuests makes the runtime of the modules. It keeps no compilation cache on
+// disk: a script can write as many modules and libraries as it likes, and
+// their machine code would fill the disk.
 func newGuests(ctx context.Context, modules []Module, memoryBytes int64) (*guests, error) {
 	if memoryBytes <= 0 {
 		memoryBytes = DefaultModuleMemoryBytes
 	}
 	pages := min((memoryBytes+pageSize-1)/pageSize, 65536)
-	runtime := wazero.NewRuntimeWithConfig(ctx, wazero.NewRuntimeConfig().
+	config := wazero.NewRuntimeConfig().
 		WithMemoryLimitPages(uint32(pages)).
-		WithCloseOnContextDone(true))
-	g := &guests{runtime: runtime, named: map[string]wazero.CompiledModule{}, files: map[[32]byte]*compiledFile{}}
+		WithCloseOnContextDone(true).
+		// The libraries are position independent: their data segments start
+		// at __memory_base plus an offset. C++ throws wasm exceptions.
+		WithCoreFeatures(wasm.CoreFeaturesV2 | experimental.CoreFeaturesExtendedConst | experimental.CoreFeaturesExceptionHandling)
+	runtime := wazero.NewRuntimeWithConfig(ctx, config)
+	g := &guests{runtime: runtime, named: map[string]wazero.CompiledModule{},
+		files:     compiledCache{limit: compiledFiles, entries: map[[32]byte]*compiledFile{}},
+		libraries: compiledCache{limit: compiledLibraries, entries: map[[32]byte]*compiledFile{}}}
 	fail := func(err error) (*guests, error) {
 		_ = runtime.Close(ctx)
 		return nil, err
@@ -95,6 +119,18 @@ func newGuests(ctx context.Context, modules []Module, memoryBytes int64) (*guest
 	}
 	if _, err := builder.Instantiate(ctx); err != nil {
 		return fail(fmt.Errorf("wasmhost: WASI for modules: %w", err))
+	}
+	_, err := runtime.NewHostModuleBuilder(dlModule).
+		NewFunctionBuilder().WithFunc(dlNeeded).Export("needed").
+		NewFunctionBuilder().WithFunc(dlLoad).Export("load").
+		NewFunctionBuilder().WithFunc(dlSym).Export("sym").
+		NewFunctionBuilder().WithFunc(dlError).Export("error").
+		Instantiate(ctx)
+	if err != nil {
+		return fail(fmt.Errorf("wasmhost: dlopen for modules: %w", err))
+	}
+	if g.grower, err = runtime.CompileModule(ctx, growerCode); err != nil {
+		return fail(fmt.Errorf("wasmhost: dlopen for modules: %w", err))
 	}
 	// Names given the same code share one compilation, as the commands of
 	// hardness-tools.wasm do.
@@ -124,57 +160,89 @@ func (g *guests) close(ctx context.Context) error { return g.runtime.Close(ctx) 
 // file returns the compiled module of code, compiling it if it is not kept,
 // and the function to call once its run is over.
 func (g *guests) file(ctx context.Context, code []byte) (wazero.CompiledModule, func(), error) {
-	hash := sha256.Sum256(code)
-	g.mu.Lock()
-	f := g.files[hash]
-	if f != nil {
-		g.touch(hash)
-		f.users++
-		g.mu.Unlock()
-		return f.module, func() { g.release(ctx, f) }, nil
-	}
-	g.mu.Unlock()
-	compiled, err := g.runtime.CompileModule(ctx, code)
+	f, release, err := g.files.get(ctx, sha256.Sum256(code), func() (*compiledFile, error) {
+		compiled, err := g.runtime.CompileModule(ctx, code)
+		return &compiledFile{module: compiled}, err
+	})
 	if err != nil {
 		return nil, nil, err
 	}
-	g.mu.Lock()
-	defer g.mu.Unlock()
-	if kept := g.files[hash]; kept != nil {
-		// Compiled meanwhile by another instance.
-		_ = compiled.Close(ctx)
-		g.touch(hash)
-		kept.users++
-		return kept.module, func() { g.release(ctx, kept) }, nil
+	return f.module, release, nil
+}
+
+// library returns the compiled library of code, its imports renamed, and the
+// function to call once the run that loads it is over.
+func (g *guests) library(ctx context.Context, code []byte) (wazero.CompiledModule, *libInfo, func(), error) {
+	f, release, err := g.libraries.get(ctx, sha256.Sum256(code), func() (*compiledFile, error) {
+		info, renamed, err := readLibrary(code)
+		if err != nil {
+			return nil, err
+		}
+		compiled, err := g.runtime.CompileModule(ctx, renamed)
+		if err != nil {
+			return nil, firstLineError(err)
+		}
+		return &compiledFile{module: compiled, library: info}, nil
+	})
+	if err != nil {
+		return nil, nil, nil, err
 	}
-	f = &compiledFile{module: compiled, users: 1}
-	g.files[hash] = f
-	g.order = append(g.order, hash)
-	for len(g.order) > compiledFiles {
-		oldest := g.order[0]
-		g.order = g.order[1:]
-		old := g.files[oldest]
-		delete(g.files, oldest)
+	return f.module, f.library, release, nil
+}
+
+// get returns the entry of hash, made by compile if it is not kept, and the
+// function to call once it is no longer used.
+func (c *compiledCache) get(ctx context.Context, hash [32]byte, compile func() (*compiledFile, error)) (*compiledFile, func(), error) {
+	c.mu.Lock()
+	f := c.entries[hash]
+	if f != nil {
+		c.touch(hash)
+		f.users++
+		c.mu.Unlock()
+		return f, func() { c.release(ctx, f) }, nil
+	}
+	c.mu.Unlock()
+	f, err := compile()
+	if err != nil {
+		return nil, nil, err
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if kept := c.entries[hash]; kept != nil {
+		// Compiled meanwhile by another instance.
+		_ = f.module.Close(ctx)
+		c.touch(hash)
+		kept.users++
+		return kept, func() { c.release(ctx, kept) }, nil
+	}
+	f.users = 1
+	c.entries[hash] = f
+	c.order = append(c.order, hash)
+	for len(c.order) > c.limit {
+		oldest := c.order[0]
+		c.order = c.order[1:]
+		old := c.entries[oldest]
+		delete(c.entries, oldest)
 		old.evicted = true
 		if old.users == 0 {
 			_ = old.module.Close(ctx)
 		}
 	}
-	return f.module, func() { g.release(ctx, f) }, nil
+	return f, func() { c.release(ctx, f) }, nil
 }
 
-func (g *guests) touch(hash [32]byte) {
-	for i, h := range g.order {
+func (c *compiledCache) touch(hash [32]byte) {
+	for i, h := range c.order {
 		if h == hash {
-			g.order = append(append(g.order[:i:i], g.order[i+1:]...), hash)
+			c.order = append(append(c.order[:i:i], c.order[i+1:]...), hash)
 			return
 		}
 	}
 }
 
-func (g *guests) release(ctx context.Context, f *compiledFile) {
-	g.mu.Lock()
-	defer g.mu.Unlock()
+func (c *compiledCache) release(ctx context.Context, f *compiledFile) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
 	f.users--
 	if f.evicted && f.users == 0 {
 		_ = f.module.Close(context.WithoutCancel(ctx))
@@ -194,6 +262,10 @@ type guestRun struct {
 	// failure is the error of hardness.wasm itself during a call of the
 	// module: it is broken, and the run goes up as its crash.
 	failure error
+	// linker links the libraries the module loads, from its first dlopen.
+	linker *linker
+	// dlErr is the last error of dlopen or dlsym.
+	dlErr string
 }
 
 type guestKey struct{}
@@ -288,7 +360,12 @@ func moduleRun(ctx context.Context, m wasm.Module, run, reqPtr, reqLen, codePtr,
 	if err != nil {
 		return report(runRefused, "the module could not start: "+firstLine(err.Error()))
 	}
-	defer func() { _ = mod.Close(context.WithoutCancel(ctx)) }()
+	defer func() {
+		_ = mod.Close(context.WithoutCancel(ctx))
+		if state.linker != nil {
+			state.linker.close(context.WithoutCancel(ctx))
+		}
+	}()
 	state.memory = mod.Memory()
 	in.runs[run] = state
 	defer delete(in.runs, run)

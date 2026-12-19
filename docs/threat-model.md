@@ -33,9 +33,15 @@ A script therefore has:
 - the commands the host added, which do whatever their code does;
 - WebAssembly modules, those of the host and those a script writes as files.
   The host runs them in a sandbox of their own, and every function they
-  import is a WASI call served by the shell from the files of the session.
-  They import nothing else: a module that asks for another import does not
+  import is a WASI call served by the shell from the files of the session,
+  or one of the four functions of `hardness_dl`, which load libraries. They
+  import nothing else: a module that asks for another import does not
   start. The policy name of a module file is `wasm`.
+- libraries a module loads, from the files it can read. A library runs
+  inside the module that loads it, with its memory and its limits, and
+  imports what the module exports or WASI. A library that asks for another
+  import does not load. A library is a module file too: the policy names
+  only the module that runs, not the libraries it loads.
 
 It has no process to start, no file of the machine to open and no network,
 unless a host command gives it one.
@@ -54,6 +60,7 @@ unless a host command gives it one.
 | Nesting of a script | 256 levels of commands, words and expressions, a syntax error past them; one level per command of a `\|` or `&&` chain, per 8 operators of a flat arithmetic chain, two per parenthesis or array index; the values of variables evaluated in an expression included | `syntax.MaxNesting`, `syntax.ArithmChainWeight`, build |
 | Arithmetic work of one command | 256 KiB of operands and values of variables read, then the script stops | `expand.MaxArithmWork`, build |
 | Index of an array | below `max_words` for an indexed array, checked before the array grows, in arithmetic as in `a[i]=x` and `a=([i]=x)`; past it the script stops. The keys of an associative array count in `max_value_bytes` | `Config` |
+| Libraries of a module | 1024 per run, 4096 loads per run failed or not, 256 MiB of code per run failed or not, which the MCP server keeps compiled until the run ends, a table of 2^20 functions, 1 GiB of data each, all within the memory of the module; under the MCP server, 160 compiled libraries kept between runs | `wasmhost`, `hardness.js` |
 | A WebAssembly module | its input: 16 MiB, read before it starts; its time: the deadline of the script, at each WASI call, and under the MCP server also within its code; its memory: `module_memory_bytes` under the MCP server, the engine's limit in a page; 1024 open files, 1 MiB per read or write | `wasi`, policy file |
 | Sessions, scripts per minute | `max_sessions`, `exec_per_minute`, `session_timeout` | policy file |
 

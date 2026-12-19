@@ -67,4 +67,40 @@ cat out.txt`,
   );
 }
 
+console.log("# with python-data.tar.gz");
+{
+  const h = await Hardness.load(wasm, {
+    modules,
+    base: [
+      { path: "/usr/local/lib", source: await read("python-lib-compiled.tar.gz") },
+      { path: "/usr/local/lib", source: await read("python-data.tar.gz") },
+    ],
+    config: { timeout_ms: 120000 },
+  });
+  check(h, "python3 -c 'import zlib; print(len(zlib.compress(b\"a\" * 1000)) < 20)'", "True\n");
+  check(
+    h,
+    `PYTHONDONTWRITEBYTECODE=1 python3 - <<'PY'
+import numpy as np
+x = np.arange(8.0)
+print(x.reshape(2, 4).sum(axis=0).tolist(), round(float(np.linalg.inv([[2.0, 0], [0, 4]])[1][1]), 2))
+print(np.round(np.fft.fft(x)[:2], 3).tolist(), np.allclose(np.fft.ifft(np.fft.fft(x)).real, x))
+print(np.random.default_rng(42).integers(0, 100, 3).tolist())
+PY`,
+    "[4.0, 6.0, 8.0, 10.0] 0.25\n[(28+0j), (-4+9.657j)] True\n[8, 77, 65]\n",
+  );
+  check(
+    h,
+    `printf 'city,month,sales\\nParis,2026-01-01,120\\nLyon,2026-01-01,80\\nParis,2026-02-01,150\\n' > sales.csv
+PYTHONDONTWRITEBYTECODE=1 python3 - <<'PY'
+import pandas as pd
+df = pd.read_csv("sales.csv", parse_dates=["month"])
+print(df.groupby("city")["sales"].sum().to_dict())
+print(df.sort_values("month", kind="stable")["sales"].rolling(2).mean().tolist())
+print(df.pivot_table(index="city", columns=df["month"].dt.month, values="sales").fillna(0).to_dict("list"))
+PY`,
+    "{'Lyon': 80, 'Paris': 270}\n[nan, 100.0, 115.0]\n{1: [80.0, 120.0], 2: [0.0, 150.0]}\n",
+  );
+}
+
 process.exit(failed ? 1 : 0);

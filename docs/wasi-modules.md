@@ -142,6 +142,72 @@ The base works as copy on write:
 
 The base takes memory in the module, capped at 512 MiB with the rest.
 
+## Libraries a module loads
+
+A module can load libraries with `dlopen` while it runs, as CPython loads the
+C extensions of numpy and pandas. A library is a side module of the
+[WebAssembly dynamic linking convention](https://github.com/WebAssembly/tool-conventions/blob/main/DynamicLinking.md),
+what `clang -shared -fPIC` builds for `wasm32-wasip1`, usually named `.so`.
+
+The module reads the library and the libraries it needs from the files of
+the shell, so they live in a base or in the session like any file. The host
+then links the library into the running module: same memory, same table of
+functions. Its symbols resolve against the module, then against the
+libraries loaded before, in that order. A function that no library defines
+yet resolves at its first call, so two libraries may call each other.
+
+`scripts/dylink/dl.c` provides `dlopen`, `dlsym`, `dlerror` and `dlclose`
+through the imports `hardness_dl`. Link it into the module with:
+
+```sh
+clang --target=wasm32-wasip1 -fvisibility=default -o main.wasm main.c dl.c \
+  -Wl,--export-dynamic -Wl,--export-table -Wl,--growable-table \
+  -Wl,--export=__stack_pointer -Wl,--export=malloc
+```
+
+The functions of libc that the libraries call must be exported too: wasi-libc
+hides them. `scripts/wasi-modules.sh` exports all those of `libc.so` from
+`python.wasm`, `scripts/dylink/test/build.sh` only the few its tests need.
+Build each library with:
+
+```sh
+clang --target=wasm32-wasip1 -O2 -fPIC -fvisibility=default -shared \
+  -Wl,--allow-undefined -o libfoo.so foo.c
+```
+
+`dlopen` looks for the libraries a library needs next to it, then in
+`LD_LIBRARY_PATH`, `/usr/local/lib`, `/usr/lib` and `/lib`, and for a library
+named without a directory in the same places but the first. Two libraries
+may need each other, sharing functions, or data through weak symbols: the
+first one linked does not see the data of the other. A library stays loaded until the module ends, and
+`dlclose` does nothing. Each run of the module starts without libraries.
+
+A library that fails to load leaves the libraries loaded before as they
+were. A symbol they wait for, weak or called later, resolves to a library
+once it is linked, before its constructors run. A constructor that traps,
+or lets an exception out, ends the module, as it would end a process.
+
+Under the MCP server, an exception does not cross a call between libraries
+that the host resolved at its first call, as when two libraries need each
+other: the module ends there.
+
+C++ libraries throw wasm exceptions in their exnref format:
+`-fwasm-exceptions -mllvm -wasm-use-legacy-eh=false`. The libraries share
+one tag per name, so a library catches what another throws. The C++ runtime,
+`libc++.so`, `libc++abi.so` and `libunwind.so`, comes with
+`python-data.tar.gz`. An exception that nothing catches ends the module.
+
+The MCP server keeps the 160 libraries it compiled last for the next runs;
+hardness.js compiles a library at each load. A run loads at most 1024
+libraries, tries at most 4096 loads, failed or not, of 256 MiB of code in
+all, and has a table of a million functions and 1 GiB of data per library. A library needs at most
+4096 others, whose names take at most 64 KiB.
+
+The engine must run wasm exceptions in their exnref format for C++
+libraries. Node 26 does. Under the MCP server, wazero does from the commit
+of hardness's `mcp/go.mod` on: version 1.12.0 corrupts the locals of a
+function that catches an exception.
+
 ## How a module runs
 
 The host runs the module at native speed. In a page that is the engine of the
@@ -193,9 +259,10 @@ Each release carries modules built for hardness, next to `hardness.wasm`:
 | File | What | Size |
 |---|---|---|
 | `hardness-tools.wasm` | `unzip`, `zip`, `tar`, `gzip`, `file`, `od`, `xxd`... see above | 4.7 MB |
-| `python.wasm` | CPython 3.15, with its `sqlite3` module | 9.3 MB |
+| `python.wasm` | CPython 3.15, with its `sqlite3` and `zlib` modules, loading libraries | 10.3 MB |
 | `python-lib.tar.gz` | its standard library, a base for `/usr/local/lib` | 2.9 MB |
 | `python-lib-compiled.tar.gz` | the same, each module compiled | 7.6 MB |
+| `python-data.tar.gz` | numpy and pandas, a second base for `/usr/local/lib` | 14.9 MB |
 | `sqlite3.wasm` | the `sqlite3` shell, SQLite 3.55 | 1.7 MB |
 | `jq.wasm` | jq 1.8 | 1.3 MB |
 | `modules-licenses.txt` | their licenses | |
@@ -242,9 +309,47 @@ export PYTHONDONTWRITEBYTECODE=1
 python3 -c 'import sys; print(sys.version)'
 ```
 
-Files, pipes, environment variables, exit codes, `json`, `csv`, `hashlib` and
-`sqlite3` work. Sockets don't. Set
+Files, pipes, environment variables, exit codes, `json`, `csv`, `hashlib`,
+`zlib`, `gzip` and `sqlite3` work. Sockets don't. Set
 `PYTHONUNBUFFERED=1` for `onOutput` to get the output of `print` as it comes.
+
+### numpy and pandas
+
+`python-data.tar.gz` is a second base for `/usr/local/lib`, next to the
+standard library. It holds numpy 2.5 and pandas 3.1, built as libraries that
+CPython loads with `dlopen`, their C++ runtime, and python-dateutil and tzdata
+for pandas. Each module comes compiled, as in `python-lib-compiled.tar.gz`.
+
+```js
+const hardness = await Hardness.load(here("hardness.wasm"), {
+  modules: { python3: { source: here("python.wasm") } },
+  base: [
+    { path: "/usr/local/lib", source: here("python-lib-compiled.tar.gz") },
+    { path: "/usr/local/lib", source: here("python-data.tar.gz") },
+  ],
+});
+```
+
+```sh
+python3 - <<'PY'
+import pandas as pd
+df = pd.read_csv("sales.csv", parse_dates=["month"])
+print(df.groupby("city")["sales"].sum())
+PY
+```
+
+The build leaves out what WASI cannot run:
+
+- numpy has no BLAS and no threads: `numpy.linalg` uses its own routines,
+  slower on large matrices;
+- numpy has no SIMD;
+- pandas cannot map files, so `memory_map=True` fails;
+- nothing that needs `ctypes` works, as CPython for WASI has none.
+
+The base takes 60 MB of the memory of the shell, as any base does. Under
+Node, `import numpy` takes half a second and `import pandas` one and a half.
+The MCP server takes some twenty seconds for the first `import pandas` after
+a start, as it compiles the libraries, then five.
 
 ### SQLite
 

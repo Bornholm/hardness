@@ -57,6 +57,26 @@ can't change, outside the quotas of the session. Both take paths relative to
 the policy file. The base counts in `memory_bytes`. See
 [wasi-modules.md](wasi-modules.md).
 
+numpy and pandas come as a second base, next to the standard library of
+CPython. Python loads them into its own memory, so `module_memory_bytes`
+needs room for them on top of the data:
+
+```json
+{
+  "memory_bytes": 536870912,
+  "modules": [{ "name": "python3", "path": "python.wasm" }],
+  "module_memory_bytes": 536870912,
+  "base": [
+    { "path": "/usr/local/lib", "archive": "python-lib-compiled.tar.gz" },
+    { "path": "/usr/local/lib", "archive": "python-data.tar.gz" }
+  ]
+}
+```
+
+The server compiles a library at its first load and keeps the 160 it compiled
+last in memory, not in `-cache-dir`. The first `import pandas` after a start
+takes some twenty seconds more.
+
 ## Over HTTP
 
 The server refuses to listen on an address other machines reach unless
