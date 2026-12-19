@@ -189,11 +189,11 @@ async function run(origin, script, { tool = origin, onOutput = null } = {}) {
     }
     const enforced = shellPolicy(origin, approved);
     await applyPolicy(enforced);
-    // Python is fetched for a script that may run it: not one refused, nor
-    // one whose origin may not run it.
-    if (mentionsPython(script) && !["python", "python3"].every((name) => enforced.deny.includes(name))) await loadPython();
-    setStatus(origin === "agent" ? "an agent is running a script…" : "running…", "busy");
     try {
+      // Python is fetched for a script that may run it: not one refused,
+      // nor one whose origin may not run it. A failed fetch is journaled.
+      if (mentionsPython(script) && !["python", "python3"].every((name) => enforced.deny.includes(name))) await loadPython();
+      setStatus(origin === "agent" ? "an agent is running a script…" : "running…", "busy");
       const result = await hardness.exec(script, { onOutput });
       record({ origin, tool, input: script, result, policy: enforced });
       // The terminal and the agents share the working directory.
