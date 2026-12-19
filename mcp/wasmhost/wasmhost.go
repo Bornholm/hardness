@@ -462,7 +462,9 @@ func (in *Instance) Do(ctx context.Context, req api.Request) (api.Response, erro
 	if in.closed {
 		return api.Response{}, errors.New("wasmhost: the instance is closed")
 	}
-	if req.Op == "configure" || req.Op == "register_commands" || req.Op == "register_modules" || req.Op == "add_base" {
+	// set_policy too: the policy is the operator's, and the restart that
+	// follows a crash would bring back the one of the options.
+	if req.Op == "configure" || req.Op == "set_policy" || req.Op == "register_commands" || req.Op == "register_modules" || req.Op == "add_base" {
 		return api.Response{}, fmt.Errorf("wasmhost: %s is set with the options of the engine and the instance", req.Op)
 	}
 	if in.mod == nil {

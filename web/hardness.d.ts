@@ -110,6 +110,7 @@ export type Request =
   | { op: "register_commands"; commands: CommandInfo[] }
   | { op: "register_modules"; modules: { name: string; description?: string }[] }
   | { op: "configure"; config: Config }
+  | { op: "set_policy"; config: Policy }
   | { op: "add_base"; path: string; payload: Uint8Array };
 
 /**
@@ -154,6 +155,9 @@ export interface Config {
   /** Texts a script must not contain. A filter on the text: use deny to forbid a command. */
   blocked?: string[];
 }
+
+/** The part of Config that setPolicy changes once the session exists. */
+export type Policy = Pick<Config, "allow" | "deny" | "blocked">;
 
 export interface Response {
   v: number;
@@ -280,6 +284,10 @@ export declare class Hardness {
   changes(since?: number): ChangeSet;
   /** Puts the files of a snapshot in place of those of the session. */
   restore(snapshot: Snapshot): Response;
+  /** Unpacks a tar archive, gzipped or not, below path in the base, for the scripts run after it. */
+  addBase(path: string, source: BaseArchive["source"]): Promise<void>;
+  /** Replaces allow, deny and blocked for the scripts run after it; a list left out is emptied. */
+  setPolicy(policy?: Policy): void;
   /**
    * Runs a script. onOutput gets what it prints as it runs; on the main
    * thread, the page repaints only once exec has returned.

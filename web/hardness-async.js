@@ -25,7 +25,7 @@
 //   variables and functions do not.
 // - a store (see stores.js) receives the same changes and persists them.
 
-import { decodeBase64, HardnessError, HardnessInterrupted } from "./hardness.js";
+import { decodeBase64, HardnessError, HardnessInterrupted, readArchive } from "./hardness.js";
 import { checkOPFSName, OPFSBusyError } from "./opfs.js";
 import { snapshotToChanges } from "./stores.js";
 
@@ -476,7 +476,38 @@ export class HardnessWorker {
       this.#pump();
     });
     if (!response.ok) throw new HardnessError(response.error);
+    if (request.op === "set_policy") {
+      // The workers that replace this one start with it.
+      const { allow, deny, blocked } = request.config ?? {};
+      this.#options.config = { ...this.#options.config, allow, deny, blocked };
+    }
     return response;
+  }
+
+  // setPolicy replaces the allow, deny and blocked lists of the session, for
+  // the calls made after it, in this worker and in those that replace it. A
+  // list left out is emptied: setPolicy({}) allows every command again.
+  async setPolicy({ allow, deny, blocked } = {}) {
+    await this.call({ op: "set_policy", config: { allow, deny, blocked } });
+  }
+
+  // addBase unpacks a tar archive, gzipped or not, below path in the base of
+  // the session, for the calls made after it, as the base option of start
+  // does. source is a URL, a Response, a Blob or bytes. The page fetches and
+  // gunzips it, and keeps it for the workers that replace this one.
+  async addBase(path, source) {
+    if (this.#terminated) throw new HardnessError("the hardness worker was terminated");
+    let payload;
+    try {
+      payload = await readArchive(source);
+    } catch (err) {
+      throw new HardnessError(`base ${path}: ${err.message}`);
+    }
+    await this.call({ op: "add_base", path, payload }).catch((err) => {
+      if (err instanceof HardnessInterrupted || !(err instanceof HardnessError)) throw err;
+      throw new HardnessError(`base ${path}: ${err.message}`);
+    });
+    this.#options.base = [...this.#options.base, { path, source: payload }];
   }
 
   // exec runs a shell script. It resolves to

@@ -29,6 +29,12 @@ own, so a host that passes requests from untrusted clients filters `add_base`
 out, as the MCP server does, or gives a `Base` with its own limits. See
 [wasi-modules.md](wasi-modules.md).
 
+The `set_policy` request replaces the `allow`, `deny` and `blocked` lists of
+a session that exists. A host that passes requests from clients filters it
+out unless those clients are the ones who set the policy: the MCP server
+refuses it, so that a model cannot give itself the commands the operator
+denied.
+
 To run sessions in the WebAssembly module under wazero, with a memory cap, see
 [mcp.md](mcp.md).
 
@@ -46,7 +52,8 @@ declarations:
 | `@bornholm/hardness/hardness-worker.js` | the script of the Web Worker |
 | `@bornholm/hardness/hardness.wasm` | the module |
 
-`zip.js`, `tools.js` and `app.js` belong to the demo and aren't exported.
+`app.js`, `terminal.js`, `agent-tools.js`, `zip.js` and `vendor/` belong to
+the demo and aren't exported.
 
 See [browser.md](browser.md) for their use.
 

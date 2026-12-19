@@ -103,61 +103,30 @@ Trois mécanismes rendent l'ensemble utilisable au quotidien :
 
 ## La démo
 
-`make demo` sert une page sur `http://127.0.0.1:8787`. Elle a trois panneaux.
+La démo est une page statique, publiée sur GitHub Pages après chaque release,
+et servie en local par `make demo`. Tout tourne dans le navigateur : le
+shell, ses fichiers et les modules WebAssembly. Elle a quatre panneaux, un à
+la fois sur un téléphone.
 
-- **Chat.** L'utilisateur demande quelque chose au modèle, par exemple
-  « télécharge ce CSV et dis-moi quels sont les cinq produits les plus
-  vendus ». Le modèle répond en appelant des outils, et la page affiche chaque
-  appel avec son résultat.
-- **Fichiers.** L'arborescence de la session, mise à jour à chaque changement.
-  On ouvre un fichier pour le lire, on le télécharge, on récupère tout le
-  répertoire en archive zip, ou on remet la session à zéro.
-- **Shell.** Un terminal sur la même session. L'utilisateur y tape ses propres
-  commandes et voit les mêmes fichiers que le modèle.
+- **Terminal.** Un vrai terminal, dessiné par xterm.js, avec historique,
+  complétion et Ctrl-C. Sur un écran tactile, la ligne se tape dans un champ
+  sous le terminal, avec les touches qui manquent au clavier du téléphone.
+- **Fichiers.** L'arborescence de la session, gardée dans IndexedDB entre
+  deux visites. On lit un fichier, on le télécharge, on récupère un
+  répertoire en archive zip.
+- **Journal.** Chaque script et chaque appel de fichier, venu du terminal ou
+  d'un agent : les commandes lancées, leur code de sortie, ce que la
+  politique a refusé, et la politique en vigueur. Un bouton autorise une
+  commande refusée.
+- **Contrôle.** Ce que le terminal et les agents ont le droit de lancer,
+  modifiable à chaud. Pour un agent, une commande peut être autorisée,
+  interdite, ou soumise à confirmation : la page montre alors le script et
+  attend l'accord de l'utilisateur.
 
-Un bouton Stop interrompt le modèle ou un script en cours.
-
-### Qui fait quoi
-
-La boucle de l'agent tourne dans la page. Le modèle dispose de quatre outils :
-`shell_exec`, `read_file`, `write_file` et `list_dir`. Quand il en appelle un,
-la page l'exécute dans le module et renvoie le résultat au modèle. Les
-fichiers ne quittent pas le navigateur, seul ce que le modèle lit part dans la
-conversation.
-
-Le serveur de la démo est petit. Il fait trois choses :
-
-- il sert les fichiers statiques de la page ;
-- il relaie la conversation vers le fournisseur du modèle, pour que la clé
-  d'API reste côté serveur ;
-- il fournit deux commandes distantes, `sha256` et `fetch`.
-
-### Les commandes distantes
-
-Certaines choses ne peuvent pas se faire dans le module, comme récupérer une
-URL. La page peut ajouter au shell des commandes qui s'exécutent sur un
-serveur. Vue du script, une telle commande est une commande ordinaire :
-
-```sh
-fetch https://exemple.org/donnees.csv > donnees.csv
-cat rapport.pdf | sha256
-```
-
-Elle reçoit ses arguments et son entrée standard, et renvoie ce qu'elle
-affiche. Elle ne voit pas les fichiers de la session. C'est le seul endroit où
-le script sort du bac à sable, et il est choisi par celui qui déploie la
-page : `fetch` est une porte de sortie pour les données, à n'ajouter qu'en le
-sachant.
-
-### Lancer la démo
-
-```sh
-cp .env.dist .env     # renseigner API_URL et API_KEY du fournisseur
-make demo             # nécessite Go
-```
-
-Sans fournisseur configuré, la page fonctionne quand même, sans le chat : le
-terminal et les fichiers suffisent pour essayer le shell.
+Les agents passent par WebMCP, dans les navigateurs qui le proposent : la
+page leur offre `shell_exec`, `read_file`, `write_file` et `list_dir`.
+Python, numpy, pandas, jq et sqlite3 se téléchargent la première fois qu'un
+script les lance. Voir [demo.md](demo.md).
 
 ## Ce que l'approche change
 

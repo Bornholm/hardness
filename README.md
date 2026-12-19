@@ -70,16 +70,20 @@ goreleaser release --snapshot --clean   # what a release builds, in dist/
 
 ## Demo
 
+The demo is a static page: a terminal on a session, its files, a journal of
+every script and file call, and a control panel that sets which commands the
+terminal and the agents may run. Agents reach the shell through WebMCP, in the
+browsers that offer it. Python, numpy, pandas, jq and sqlite3 load the first
+time a script runs them. The page works on phones too.
+
 ```sh
-make demo    # http://127.0.0.1:8787, or ADDR=127.0.0.1:9000 make demo
+make demo    # http://127.0.0.1:8787, with the modules of the last release
 ```
 
-The demo reads the model provider from `.env`. Copy `.env.dist` and fill it.
-Without a provider the page still works, minus the chat.
-
-The API of the demo only answers pages it served itself, on `localhost` or a
-loopback address. Behind a tunnel or a proxy, name the host the browser uses
-with `HOSTS=my-tunnel.example make demo`.
+`ADDR=0.0.0.0:8787 make demo` serves it to the local network, and
+`MODULES=dist/modules make demo` takes the modules built by `make modules`.
+The `pages` workflow publishes it on GitHub Pages after each release. See
+[docs/demo.md](docs/demo.md).
 
 ## Layout
 
@@ -99,8 +103,8 @@ with `HOSTS=my-tunnel.example make demo`.
 | `web/opfs.js` | The files of a `HardnessWorker` kept in OPFS by its worker |
 | `hostcmd/` | Types of the commands the shell hands to its host |
 | `remote/`, `web/remote-commands.js` | Commands served over HTTP, and their browser client |
-| `web/zip.js`, `web/tools.js`, `web/` | The demo page |
-| `demo/` | Demo server: static files and an LLM relay built on `genai` |
+| `web/index.html`, `web/app.js`, `web/terminal.js`, `web/agent-tools.js`, `web/zip.js` | The demo page, with xterm.js in `web/vendor/` |
+| `scripts/pages.sh` | Assembles the demo site, for `make demo` and GitHub Pages |
 | `mcp/` | MCP server, a Go module of its own |
 | `third_party/mvdan-sh/` | Patched copy of `mvdan.cc/sh/v3` v3.13.0 |
 

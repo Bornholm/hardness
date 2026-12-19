@@ -302,6 +302,27 @@ test("takes its limits and its policy from the host", async () => {
   assert.throws(() => hardness.call({ op: "configure", config: {} }), /exists already/);
 });
 
+test("adds a base once loaded", async () => {
+  const hardness = await Hardness.load(await readFile(new URL("./hardness.wasm", import.meta.url)));
+  hardness.exec("echo mine > f");
+  await hardness.addBase("/opt", tarOf({ "lib/a.txt": "from the base\n" }));
+  assert.equal(hardness.exec("cat /opt/lib/a.txt f").stdout, "from the base\nmine\n");
+  await assert.rejects(hardness.addBase("/opt", new Uint8Array([1, 2, 3])), /base \/opt/);
+});
+
+test("changes its policy once loaded, and keeps its limits", async () => {
+  const hardness = await Hardness.load(await readFile(new URL("./hardness.wasm", import.meta.url)), { config: { max_commands: 3 } });
+  hardness.exec("X=kept; echo a > f");
+  hardness.setPolicy({ allow: ["cat", "echo"], deny: ["cat"], blocked: ["secret"] });
+  assert.match(hardness.exec("cat f").stderr, /cat: blocked by policy/);
+  assert.match(hardness.exec("ls").stderr, /ls: blocked by policy/);
+  assert.match(hardness.exec("echo secret").stderr, /contains "secret"/);
+  hardness.setPolicy();
+  assert.equal(hardness.exec('echo "$X"; cat f').stdout, "kept\na\n");
+  assert.match(hardness.exec("seq 1; seq 1; seq 1; seq 1").stderr, /more than 3 commands/);
+  assert.throws(() => hardness.call({ op: "set_policy", config: { timeout_ms: 1 } }), /only allow, deny and blocked/);
+});
+
 test("snapshots and restores files near the quota", async () => {
   // In JSON, 50 MiB of files took more memory than the module may have.
   const hardness = await load();

@@ -737,6 +737,35 @@ try {
     equal(["HardnessInterrupted", "f\n", "HardnessError", "kept\nf\n"]),
   );
 
+  await test(
+    "adds a base to a worker, and to the workers that replace it",
+    `const hardness = await HardnessWorker.start();
+     await hardness.exec("X=1");
+     await hardness.addBase("/opt", "/archive.tar");
+     const read = (await hardness.exec('cat /opt/lib/a.txt; echo "x=$X"')).stdout;
+     await hardness.interrupt();
+     const afterRestart = (await hardness.exec("cat /opt/lib/a.txt")).stdout;
+     const refused = await hardness.addBase("/opt", "/nowhere.tar").then(() => "added", (err) => err.message);
+     hardness.terminate();
+     return [read, afterRestart, /base \\/opt/.test(refused)];`,
+    equal(["from the base\nx=1\n", "from the base\n", true]),
+  );
+
+  await test(
+    "changes the policy of a worker, and of the workers that replace it",
+    `const hardness = await HardnessWorker.start();
+     await hardness.exec("echo a > f");
+     await hardness.setPolicy({ deny: ["cat"] });
+     const denied = (await hardness.exec("cat f")).stderr;
+     await hardness.interrupt();
+     const afterRestart = (await hardness.exec("cat f")).stderr;
+     await hardness.setPolicy({});
+     const allowed = (await hardness.exec("cat f")).stdout;
+     hardness.terminate();
+     return [denied, afterRestart, allowed];`,
+    equal(["hardness: cat: blocked by policy\n", "hardness: cat: blocked by policy\n", "a\n"]),
+  );
+
   ws.close();
 } finally {
   browser.kill();

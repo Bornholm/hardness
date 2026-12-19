@@ -14,6 +14,7 @@ import (
 
 	"github.com/bornholm/hardness/api"
 	"github.com/bornholm/hardness/hostcmd"
+	"github.com/bornholm/hardness/shell"
 	"github.com/bornholm/hardness/vfs"
 )
 
@@ -559,6 +560,46 @@ func TestConfigSetsThePolicyAndTheLimits(t *testing.T) {
 	}
 	if res := s.Handle(context.Background(), api.Request{Op: "configure", Config: &config}); res.OK {
 		t.Errorf("a session was configured after it was created")
+	}
+}
+
+func TestSetPolicyChangesThePolicyOfASession(t *testing.T) {
+	s, err := api.NewSession(api.Config{MaxCommands: 5, Deny: []string{"rm"}}.Options())
+	if err != nil {
+		t.Fatal(err)
+	}
+	exec := func(script string) *shell.Result {
+		t.Helper()
+		return call(t, s, api.Request{Op: "exec", Script: script}).Result
+	}
+	call(t, s, api.Request{Op: "exec", Script: "echo kept > f; X=still"})
+	call(t, s, api.Request{Op: "set_policy", Config: &api.Config{Allow: []string{"cat", "echo", "rm"}, Deny: []string{"cat"}, Blocked: []string{"secret"}}})
+	for script, want := range map[string]string{
+		"rm f":        "",
+		"cat f":       "cat: blocked by policy",
+		"ls":          "ls: blocked by policy",
+		"echo secret": `contains "secret"`,
+		"help | wc":   "help: blocked by policy",
+	} {
+		res := exec(script)
+		if want == "" && res.ExitCode != 0 || !strings.Contains(res.Stderr, want) {
+			t.Errorf("%s: %+v", script, res)
+		}
+	}
+	// The variables of the shell outlive the change, and an empty policy
+	// allows everything again.
+	call(t, s, api.Request{Op: "set_policy", Config: &api.Config{}})
+	if res := exec(`echo "$X"; ls`); res.Stdout != "still\n" || res.ExitCode != 0 {
+		t.Errorf("after the policy was emptied: %+v", res)
+	}
+	// The limits stay those of the session.
+	if res := exec("seq 1; seq 1; seq 1; seq 1; seq 1; seq 1"); !strings.Contains(res.Stderr, "more than 5 commands") {
+		t.Errorf("the limits changed with the policy: %+v", res)
+	}
+	for _, c := range []*api.Config{nil, {TimeoutMs: 1}, {MaxCommands: 100, Allow: []string{"ls"}}} {
+		if res := s.Handle(context.Background(), api.Request{Op: "set_policy", Config: c}); res.OK {
+			t.Errorf("set_policy took %+v", c)
+		}
 	}
 }
 

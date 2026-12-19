@@ -66,3 +66,14 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAG: ${{ inputs.tag || github.ref_name }}
+
+  # Publishes the demo, with the modules of this release.
+  pages:
+    needs: [publish-modules]
+    uses: ./.github/workflows/pages.yml
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    with:
+      tag: ${{ inputs.tag || github.ref_name }}

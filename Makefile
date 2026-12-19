@@ -3,9 +3,8 @@ WASM := web/hardness.wasm
 TOOLS_WASM := web/hardness-tools.wasm
 # The MCP server embeds the module: go:embed only reaches its own directory.
 MCP_WASM := mcp/cmd/hardness-mcp/hardness.wasm
+# Where make demo serves the demo.
 ADDR ?= 127.0.0.1:8787
-# Host names the demo is reached by, besides localhost: HOSTS=my-tunnel.example
-HOSTS ?=
 
 .PHONY: build build-mcp modules test test-browser check-types check-size check-fork lint fuzz demo clean
 
@@ -32,7 +31,6 @@ modules: build
 # Go tests run natively, then the built module is tested under Node.
 test: build
 	go test -race ./...
-	cd demo && go test ./...
 	cd mcp && go test -race ./...
 	node --test web/
 
@@ -58,7 +56,6 @@ check-fork:
 lint: build
 	go vet ./...
 	golangci-lint run ./...
-	cd demo && go vet ./... && golangci-lint run ./...
 	cd mcp && go vet ./... && golangci-lint run ./...
 
 # Runs each fuzzer for FUZZTIME. What one finds lands in the testdata/fuzz
@@ -74,10 +71,12 @@ fuzz:
 	go test -run '^$$' -fuzz '^FuzzHandleJSON$$' -fuzztime $(FUZZTIME) ./api
 	go test -run '^$$' -fuzz '^FuzzRun$$' -fuzztime $(FUZZTIME) ./shell
 
-# Serve the demo. Needs a .env file, see .env.dist. Change the port with
-# ADDR=host:port. Behind a tunnel or a proxy, name its host with HOSTS=.
+# Serve the demo as GitHub Pages does, with the modules of RELEASE, or of
+# MODULES when it names a directory that holds them. Needs gh and python3.
+RELEASE ?= $(shell git describe --tags --abbrev=0)
 demo: build
-	cd demo && go run . -addr $(ADDR) -hosts "$(HOSTS)" -web ../web -env-file ../.env
+	TAG=$(RELEASE) scripts/pages.sh dist/site
+	python3 -m http.server --bind $(subst :, ,$(ADDR)) --directory dist/site
 
 clean:
 	rm -f $(WASM) $(TOOLS_WASM) $(MCP_WASM) hardness-mcp

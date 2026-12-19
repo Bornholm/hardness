@@ -1,7 +1,6 @@
 .env
 web/hardness.wasm
 web/hardness-tools.wasm
-demo/demo
 mcp/cmd/hardness-mcp/hardness.wasm
 /hardness-mcp
 /dist/
