@@ -89,6 +89,14 @@ export class LineEditor {
     return this.#running;
   }
 
+  // setCwd changes the directory the prompt shows, and draws the prompt
+  // again when it waits for a line.
+  setCwd(cwd) {
+    if (cwd === this.cwd) return;
+    this.cwd = cwd;
+    if (!this.#running && !this.#atLineStart) this.#redraw();
+  }
+
   // write prints what a script prints. stream is "stdout" or "stderr".
   write(text, stream = "stdout") {
     if (!text) return;

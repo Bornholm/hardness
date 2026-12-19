@@ -58,14 +58,16 @@ export function clip(text) {
 }
 
 // formatExec renders a shell result the way an agent reads it.
+// The output is clipped, never the status after it.
 export function formatExec(result) {
   const parts = [];
   if (result.stdout) parts.push(result.stdout.trimEnd());
   if (result.stderr) parts.push("[stderr]\n" + result.stderr.trimEnd());
-  if (result.truncated) parts.push("[output truncated]");
-  if (result.timed_out) parts.push("[timed out]");
-  parts.push(`[exit code ${result.exit_code}]`);
-  return clip(parts.join("\n"));
+  const status = [];
+  if (result.truncated) status.push("[output truncated]");
+  if (result.timed_out) status.push("[timed out]");
+  status.push(`[exit code ${result.exit_code}]`);
+  return [...(parts.length > 0 ? [clip(parts.join("\n"))] : []), ...status].join("\n");
 }
 
 // stringArgument returns args[name], or throws when it is not a string.

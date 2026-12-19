@@ -175,7 +175,6 @@ const mentionsPython = (script) => pythonAvailable && /(^|[^\w.-])python3?($|[^\
 // run runs script for origin ("terminal" or "agent") and records it in the
 // journal. It resolves to the result, or to null when the user refused it.
 async function run(origin, script, { tool = origin, onOutput = null } = {}) {
-  if (mentionsPython(script)) await loadPython();
   return serially(async () => {
     let approved = [];
     if (origin === "agent") {
@@ -190,10 +189,15 @@ async function run(origin, script, { tool = origin, onOutput = null } = {}) {
     }
     const enforced = shellPolicy(origin, approved);
     await applyPolicy(enforced);
+    // Python is fetched for a script that may run it: not one refused, nor
+    // one whose origin may not run it.
+    if (mentionsPython(script) && !["python", "python3"].every((name) => enforced.deny.includes(name))) await loadPython();
     setStatus(origin === "agent" ? "an agent is running a script…" : "running…", "busy");
     try {
       const result = await hardness.exec(script, { onOutput });
       record({ origin, tool, input: script, result, policy: enforced });
+      // The terminal and the agents share the working directory.
+      editor.setCwd(shortPath(result.cwd));
       if (!pythonReady && pythonAvailable && result.commands.some((c) => /^python3?$/.test(c.args[0]))) {
         // Python ran from a file, without its library: fetch it for the next run.
         loadPython().catch(() => {});
@@ -226,7 +230,6 @@ function askUser(script, names) {
 async function runFromTerminal(line) {
   try {
     const result = await run("terminal", line, { onOutput: (text, stream) => editor.write(text, stream) });
-    editor.cwd = shortPath(result.cwd);
     if (result.timed_out) editor.notice(`timed out after ${CONFIG.timeout_ms / 1000} s`);
   } catch (err) {
     if (err instanceof HardnessInterrupted) editor.notice("interrupted: the files are back as the last command left them");
@@ -460,7 +463,7 @@ function renderPolicy() {
       const label = el("th", "", name);
       label.scope = "row";
       if (name === "wasm") label.title = "A WebAssembly module file run by its path";
-      if (name === "sh") label.title = "sh, bash, and the script files run by their path";
+      if (name === "sh") label.title = "sh, and the script files run by their path. bash has its own row.";
       row.append(label);
       for (const origin of ["terminal", "agent"]) {
         const cell = el("td");
@@ -565,7 +568,7 @@ const registrations = new Map();
 
 async function syncTools() {
   const context = modelContext();
-  if (!context) return;
+  if (!context) return renderWebMCPStatus();
   for (const tool of AGENT_TOOLS) {
     const wanted = policy.tools[tool.name];
     if (wanted && !registrations.has(tool.name)) {
@@ -835,6 +838,8 @@ async function start() {
   renderTools();
   await syncTools();
   renderJournal();
+  // The panel shown beside the terminal was drawn before the files came back.
+  refreshFiles();
   setStatus("ready");
   welcome();
   editor.prompt();
