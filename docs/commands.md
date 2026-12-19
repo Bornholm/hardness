@@ -70,11 +70,10 @@ applies once the server has answered.
 Whoever drives the shell picks the arguments and the input of these commands.
 With a model driving, the server must treat them as untrusted.
 
-The demo server has two commands. `sha256sum` hashes its input. `fetch URL`
-downloads a public URL and refuses the addresses of the server's machine and
-private network. `fetch` gives a model a way out of the sandbox, since a page
-it reads can tell it to send the files elsewhere. Start the demo with
-`-fetch=false` to leave it out.
+A command such as `fetch URL`, which downloads a URL, gives a model a way out
+of the sandbox: a page it reads can tell it to send the files elsewhere. Such a
+command must refuse the addresses of the server's machine and of its private
+network, and is worth offering only knowingly.
 
 ## What the built-in commands cover
 

@@ -1,0 +1,61 @@
+name: pages
+
+# Publishes the demo on GitHub Pages: the page, the module built from the
+# same commit, and the WebAssembly modules of a release, which the page
+# fetches the first time a script runs them. The release workflow calls it
+# once a release is out. Pages must have "GitHub Actions" as its source.
+on:
+  workflow_call:
+    inputs:
+      tag:
+        description: "the release to publish"
+        type: string
+        required: true
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "the release to publish, such as v0.13.0"
+        required: true
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.tag }}
+      - uses: actions/setup-go@v7
+        with:
+          go-version: "1.27"
+      - name: Build the module
+        run: make build
+      - name: Assemble the site
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+          # An origin trial token for the origin of the site, to offer WebMCP
+          # to Chrome without its flag. Optional.
+          WEBMCP_ORIGIN_TRIAL: ${{ vars.WEBMCP_ORIGIN_TRIAL }}
+        run: scripts/pages.sh _site
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: _site
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v5

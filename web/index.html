@@ -3,68 +3,147 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content" />
-    <title>hardness demo</title>
+    <meta name="color-scheme" content="dark" />
+    <meta name="theme-color" content="#14161a" />
+    <!-- webmcp-origin-trial -->
+    <title>hardness</title>
+    <link rel="stylesheet" href="vendor/xterm/xterm.css" />
     <link rel="stylesheet" href="style.css" />
   </head>
   <body>
-    <header>
+    <header class="top">
       <h1>hardness</h1>
-      <p>A shell and a filesystem that run in this tab, handed to a model as tools.</p>
-      <button id="stop" class="stop" type="button" hidden>Stop</button>
-      <span id="status" class="status">loading…</span>
+      <p class="tagline">A POSIX shell and its files, running in this tab. Nothing leaves your browser.</p>
+      <span id="status" class="status" role="status">starting…</span>
     </header>
 
-    <!-- Shown on narrow screens only, where one panel is visible at a time. -->
-    <nav id="tabs" class="tabs" aria-label="Panels">
-      <button type="button" data-tab="chat" aria-pressed="true">Chat</button>
-      <button type="button" data-tab="files" aria-pressed="false">Files</button>
-      <button type="button" data-tab="shell" aria-pressed="false">Shell</button>
-    </nav>
-
-    <main id="main" data-tab="chat">
-      <section class="chat" aria-label="Conversation">
-        <div id="messages" class="messages" aria-live="polite"></div>
-        <form id="chat-form" class="composer">
-          <textarea id="chat-input" rows="2" placeholder="Ask the model to do something with files…" required></textarea>
-          <button id="chat-send" type="submit">Send</button>
+    <main id="main" data-tab="terminal">
+      <section class="pane terminal-pane" data-pane="terminal" aria-label="Terminal">
+        <div id="terminal" class="terminal"></div>
+        <!-- On touch screens, typing goes through a plain input: the virtual
+             keyboards send text to a terminal in ways it misreads. -->
+        <form id="touch-input" class="touch-input" autocomplete="off" hidden>
+          <div class="keys" role="toolbar" aria-label="Keys">
+            <button type="button" data-key="tab">Tab</button>
+            <button type="button" data-key="up" aria-label="Previous command">↑</button>
+            <button type="button" data-key="down" aria-label="Next command">↓</button>
+            <button type="button" data-key="ctrl-c" class="danger">Ctrl-C</button>
+            <button type="button" data-insert="|">|</button>
+            <button type="button" data-insert="&gt;">&gt;</button>
+            <button type="button" data-insert="~">~</button>
+            <button type="button" data-insert="/">/</button>
+            <button type="button" data-insert="-">-</button>
+            <button type="button" data-insert="$">$</button>
+          </div>
+          <div class="line">
+            <input id="touch-line" type="text" enterkeyhint="send" autocapitalize="off" autocorrect="off" spellcheck="false" aria-label="Command" placeholder="Type a command" />
+            <button type="submit">Run</button>
+          </div>
         </form>
       </section>
 
-      <section class="sandbox" aria-label="Sandbox">
-        <div class="panel files">
-          <h2>
-            Files
+      <section class="pane side" aria-label="Sandbox">
+        <nav class="side-tabs" aria-label="Panels">
+          <button type="button" data-tab="terminal" class="only-narrow">Terminal</button>
+          <button type="button" data-tab="files">Files</button>
+          <button type="button" data-tab="journal">Journal <span id="journal-badge" class="badge" hidden></span></button>
+          <button type="button" data-tab="control">Control</button>
+        </nav>
+
+        <div class="panel files-panel" data-pane="files">
+          <div class="bar">
+            <span class="title">/home/user</span>
             <span class="actions">
-              <select id="store" class="mini" title="Where the files are saved in this browser" aria-label="Storage">
-                <option value="indexeddb">IndexedDB</option>
-                <option value="localstorage">localStorage</option>
-                <option value="none">not saved</option>
-              </select>
-              <button id="download-all" class="mini" type="button" title="Download /home/user as a zip archive">zip</button>
-              <button id="reset" class="mini" type="button" title="Delete every file and start again">reset</button>
+              <button id="download-all" type="button" title="Download /home/user as a zip archive">zip</button>
+              <button id="reset" type="button" class="danger" title="Delete every file and start again">reset</button>
             </span>
-          </h2>
+          </div>
           <ul id="tree" class="tree"></ul>
+          <div class="viewer">
+            <div class="bar">
+              <span id="viewer-title" class="title">No file selected</span>
+              <span class="actions"><button id="download-file" type="button" hidden>download</button></span>
+            </div>
+            <pre id="viewer"></pre>
+          </div>
         </div>
-        <div class="panel viewer">
-          <h2>
-            <span id="viewer-title">No file selected</span>
+
+        <div class="panel journal-panel" data-pane="journal">
+          <div class="bar">
+            <label>From
+              <select id="journal-origin">
+                <option value="">everyone</option>
+                <option value="terminal">terminal</option>
+                <option value="agent">agents</option>
+              </select>
+            </label>
+            <label class="check"><input id="journal-refused" type="checkbox" /> refusals only</label>
             <span class="actions">
-              <button id="download-file" class="mini" type="button" hidden>download</button>
+              <button id="journal-export" type="button">export</button>
+              <button id="journal-clear" type="button">clear</button>
             </span>
-          </h2>
-          <pre id="viewer"></pre>
+          </div>
+          <ol id="journal" class="journal"></ol>
+          <p id="journal-empty" class="empty">Every script and file call shows here, with the commands it ran and what the policy refused.</p>
         </div>
-        <div class="panel terminal">
-          <h2>Shell <span id="cwd" class="cwd"></span></h2>
-          <pre id="term-output" class="term-output"></pre>
-          <form id="term-form" class="term-form">
-            <span aria-hidden="true">$</span>
-            <input id="term-input" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" enterkeyhint="go" aria-label="Shell command" />
-          </form>
+
+        <div class="panel control-panel" data-pane="control">
+          <section class="webmcp">
+            <h2>Agents</h2>
+            <p id="webmcp-status" class="note"></p>
+            <fieldset id="agent-tools" class="tools">
+              <legend>Tools exposed through WebMCP</legend>
+            </fieldset>
+            <label class="check"><input id="confirm-scripts" type="checkbox" /> Ask me before each script an agent runs</label>
+            <details class="try">
+              <summary>Call a tool as an agent would</summary>
+              <form id="try-form">
+                <select id="try-tool" aria-label="Tool"></select>
+                <textarea id="try-args" rows="3" spellcheck="false" aria-label="Arguments as JSON"></textarea>
+                <button type="submit">Call</button>
+                <pre id="try-result" class="try-result"></pre>
+              </form>
+            </details>
+          </section>
+
+          <section class="policy">
+            <h2>Commands</h2>
+            <p class="note">
+              Changes apply to the next script. A refused command exits with 126 and shows in the journal.
+              <em>Ask</em> holds an agent script that names the command until you agree.
+            </p>
+            <div class="bar">
+              <input id="policy-filter" type="search" placeholder="Filter" aria-label="Filter commands" />
+              <span class="actions">
+                <button id="policy-reset" type="button">allow all</button>
+              </span>
+            </div>
+            <table class="commands">
+              <thead><tr><th scope="col">Command</th><th scope="col">Terminal</th><th scope="col">Agents</th></tr></thead>
+              <tbody id="policy-rows"></tbody>
+            </table>
+            <h3>Blocked texts</h3>
+            <p class="note">A script that contains one of these texts is refused before it starts. It filters the text and is easy to get around: deny the command instead.</p>
+            <div class="blocked">
+              <label>Terminal<textarea id="blocked-terminal" rows="3" spellcheck="false" placeholder="one text per line"></textarea></label>
+              <label>Agents<textarea id="blocked-agent" rows="3" spellcheck="false" placeholder="one text per line"></textarea></label>
+            </div>
+          </section>
         </div>
       </section>
     </main>
+
+    <dialog id="ask" class="confirm">
+      <form method="dialog">
+        <h2>An agent wants to run a script</h2>
+        <p id="ask-reason"></p>
+        <pre id="ask-script"></pre>
+        <div class="actions">
+          <button value="deny" class="danger">Refuse</button>
+          <button value="allow" autofocus>Run it</button>
+        </div>
+      </form>
+    </dialog>
 
     <script type="module" src="app.js"></script>
   </body>
