@@ -1,6 +1,6 @@
 // Types of hardness-async.js.
 
-import type { ChangeSet, Config, Entry, ExecResult, OnOutput, Request, Response, Snapshot } from "./hardness.js";
+import type { BaseArchive, ChangeSet, Config, Entry, ExecResult, OnOutput, Policy, Request, Response, Snapshot } from "./hardness.js";
 import type { Remote } from "./remote-commands.js";
 import type { Store } from "./stores.js";
 
@@ -85,6 +85,17 @@ export declare class HardnessWorker {
    * completed call left them, while the calls after it still run.
    */
   call(request: Request, options?: WorkerCallOptions): Promise<Response>;
+  /**
+   * Unpacks a tar archive, gzipped or not, below path in the base, for the
+   * calls made after it, in this worker and in those that replace it. The
+   * page keeps the unpacked archive.
+   */
+  addBase(path: string, source: BaseArchive["source"]): Promise<void>;
+  /**
+   * Replaces allow, deny and blocked for the calls made after it, in this
+   * worker and in those that replace it; a list left out is emptied.
+   */
+  setPolicy(policy?: Policy): Promise<void>;
   /** Runs a script. onOutput gets what it prints as it runs. */
   exec(script: string, options?: WorkerCallOptions): Promise<ExecResult>;
   readFile(path: string): Promise<string>;

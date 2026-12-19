@@ -258,6 +258,14 @@ func (s *Shell) Register(name string, cmd Command) {
 	delete(s.descriptions, name)
 }
 
+// SetPolicy replaces Options.Allow and Options.Blocked, for the scripts run
+// from then on. Call it between two runs: the commands of a pipeline read the
+// policy while they start, without a lock.
+func (s *Shell) SetPolicy(allow func(name string) bool, blocked []string) {
+	s.opts.Allow = allow
+	s.opts.Blocked = append([]string(nil), blocked...)
+}
+
 // Allowed reports whether the policy lets scripts run the command name.
 func (s *Shell) Allowed(name string) bool {
 	return s.opts.Allow == nil || s.opts.Allow(name)

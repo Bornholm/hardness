@@ -13,6 +13,7 @@ import (
 	"io"
 	"io/fs"
 	"os"
+	"reflect"
 	"strings"
 	"sync"
 	"time"
@@ -45,7 +46,7 @@ type Request struct {
 	// Op is one of: exec, read_file, read_bytes, write_file, list_dir, stat,
 	// mkdir, remove, snapshot, changes, read_chunk, restore_begin,
 	// restore_write, restore_commit, register_commands, register_modules,
-	// add_base.
+	// add_base, set_policy.
 	Op string `json:"op"`
 	// Script is the shell script of an exec request.
 	Script string `json:"script,omitempty"`
@@ -79,7 +80,8 @@ type Request struct {
 	// Modules lists the WebAssembly modules of the host a
 	// register_modules request adds to the shell as commands.
 	Modules []ModuleInfo `json:"modules,omitempty"`
-	// Config holds the limits and the policy of the session, for configure.
+	// Config holds the limits and the policy of the session, for configure,
+	// or only its allow, deny and blocked lists, for set_policy.
 	Config *Config `json:"config,omitempty"`
 }
 
@@ -252,19 +254,42 @@ func (c Config) Options() Options {
 		},
 		Commands: commands.Options{MaxSortBytes: c.MaxSortBytes},
 	}
-	if len(c.Allow) > 0 || len(c.Deny) > 0 {
-		allow, deny := map[string]bool{}, map[string]bool{}
-		for _, name := range c.Allow {
-			allow[name] = true
-		}
-		for _, name := range c.Deny {
-			deny[name] = true
-		}
-		opts.Shell.Allow = func(name string) bool {
-			return !deny[name] && (len(allow) == 0 || allow[name])
-		}
-	}
+	opts.Shell.Allow = c.allowFunc()
 	return opts
+}
+
+// allowFunc returns the shell.Options.Allow of c.Allow and c.Deny, or nil
+// when both are empty.
+func (c Config) allowFunc() func(name string) bool {
+	if len(c.Allow) == 0 && len(c.Deny) == 0 {
+		return nil
+	}
+	allow, deny := map[string]bool{}, map[string]bool{}
+	for _, name := range c.Allow {
+		allow[name] = true
+	}
+	for _, name := range c.Deny {
+		deny[name] = true
+	}
+	return func(name string) bool {
+		return !deny[name] && (len(allow) == 0 || allow[name])
+	}
+}
+
+// setPolicy replaces the allow, deny and blocked lists of the session with
+// those of c, for the scripts run from then on. The other fields of c must be
+// left out: the limits stay those the session was created with.
+func (s *Session) setPolicy(c *Config) error {
+	if c == nil {
+		return fmt.Errorf("set_policy: config is required")
+	}
+	rest := *c
+	rest.Allow, rest.Deny, rest.Blocked = nil, nil, nil
+	if !reflect.ValueOf(rest).IsZero() {
+		return fmt.Errorf("set_policy: only allow, deny and blocked may change once the session exists")
+	}
+	s.sh.SetPolicy(c.allowFunc(), c.Blocked)
+	return nil
 }
 
 // MaxHostStdin bounds the input the shell reads for one host command.
@@ -416,6 +441,8 @@ func (s *Session) handle(ctx context.Context, req Request) (Response, error) {
 		return Response{}, s.registerModules(req.Modules)
 	case "configure":
 		return Response{}, fmt.Errorf("configure: the session exists already, send it before any other request")
+	case "set_policy":
+		return Response{}, s.setPolicy(req.Config)
 	case "add_base":
 		return Response{}, s.addBase(req.Path, req.Payload)
 	}

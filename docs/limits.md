@@ -19,6 +19,13 @@ Go, or in the policy file of the MCP server.
 - The shell refuses background jobs (`&`) and process substitution (`<(...)`)
   before the script starts.
 
+The other limits are fixed once the session exists. `allow`, `deny` and
+`blocked` can change: `setPolicy({ allow, deny, blocked })` in JavaScript, or
+the `set_policy` request, replaces the three lists for the scripts run after
+it, and keeps the files and the variables of the shell. A list left out is
+emptied. `HardnessWorker` starts the workers that replace one after an
+interrupt or a crash with the last policy set.
+
 ### Files
 
 - `max_file_bytes` bounds the size of a file, 64 MiB by default, and

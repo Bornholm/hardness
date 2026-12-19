@@ -1260,6 +1260,27 @@ export class Hardness {
     return response;
   }
 
+  // addBase unpacks a tar archive, gzipped or not, below path in the base of
+  // the session, for the scripts run after it, as the base option of load
+  // does. source is a URL, a Response, a Blob or bytes.
+  async addBase(path, source) {
+    let payload;
+    try {
+      payload = await readArchive(source);
+    } catch (err) {
+      throw new HardnessError(`base ${path}: ${err.message}`);
+    }
+    const response = this.callRaw({ op: "add_base", path, payload });
+    if (!response.ok) throw new HardnessError(`base ${path}: ${response.error}`);
+  }
+
+  // setPolicy replaces the allow, deny and blocked lists of the session, for
+  // the scripts run after it. A list left out is emptied: setPolicy({})
+  // allows every command again. The limits stay those of load.
+  setPolicy({ allow, deny, blocked } = {}) {
+    this.call({ op: "set_policy", config: { allow, deny, blocked } });
+  }
+
   // exec runs a shell script. It returns
   // { stdout, stderr, exit_code, timed_out, truncated, cwd, commands,
   // duration_ms }.

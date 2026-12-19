@@ -71,8 +71,10 @@ func TestInstanceRunsScriptsAndKeepsItsState(t *testing.T) {
 	if err != nil || res.OK || !strings.Contains(res.Error, "does not exist") {
 		t.Fatalf("res=%+v err=%v", res, err)
 	}
-	if _, err := in.Do(context.Background(), api.Request{Op: "configure"}); err == nil {
-		t.Fatal("configured through Do")
+	for _, op := range []string{"configure", "set_policy"} {
+		if _, err := in.Do(context.Background(), api.Request{Op: op, Config: &api.Config{}}); err == nil {
+			t.Fatalf("%s went through Do", op)
+		}
 	}
 }
 
