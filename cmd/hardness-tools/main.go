@@ -38,12 +38,48 @@ func main() {
 		Stdout: os.Stdout,
 		Stderr: os.Stderr,
 		Dir:    dir,
-		FS:     osFS{},
+		FS:     newOSFS(dir, preopened()),
 	}))
 }
 
 // osFS is the filesystem the module sees, through WASI.
-type osFS struct{}
+//
+// wasi-libc, the library of TinyGo, takes "/" for its working directory and
+// looks a path up in the preopened directory with the longest matching name,
+// "." on a tie with "/": a path directly at the root that is not a preopened
+// directory of its own, "/f" or a directory made at the root since the run
+// started, would name the same path in the working directory. osFS refuses
+// those, unless the working directory is the root.
+type osFS struct {
+	// roots holds the directories at the root that have a preopen, nil
+	// when every path is reachable.
+	roots map[string]bool
+}
+
+func newOSFS(dir string, preopens []string) osFS {
+	if preopens == nil || dir == "/" {
+		return osFS{}
+	}
+	roots := map[string]bool{}
+	for _, name := range preopens {
+		if first := strings.TrimPrefix(name, "/"); strings.HasPrefix(name, "/") && first != "" && !strings.Contains(first, "/") {
+			roots[first] = true
+		}
+	}
+	return osFS{roots: roots}
+}
+
+// reach fails with fs.ErrPermission for a path this run cannot reach.
+func (o osFS) reach(op, p string) error {
+	if o.roots == nil || !path.IsAbs(p) {
+		return nil
+	}
+	first, _, _ := strings.Cut(strings.TrimPrefix(path.Clean(p), "/"), "/")
+	if o.roots[first] {
+		return nil
+	}
+	return &fs.PathError{Op: op, Path: p, Err: fs.ErrPermission}
+}
 
 // vfsError gives the errors of the system the meaning vfs gives them, which
 // the commands word.
@@ -169,18 +205,27 @@ func (f osFile) Stat() (fs.FileInfo, error) {
 	return info, f.error(err)
 }
 
-func (osFS) Stat(p string) (fs.FileInfo, error) {
+func (o osFS) Stat(p string) (fs.FileInfo, error) {
+	if err := o.reach("stat", p); err != nil {
+		return nil, err
+	}
 	info, err := os.Stat(p)
 	return info, vfsError(err)
 }
 
-func (osFS) ReadDir(p string) ([]fs.DirEntry, error) {
+func (o osFS) ReadDir(p string) ([]fs.DirEntry, error) {
+	if err := o.reach("open", p); err != nil {
+		return nil, err
+	}
 	entries, err := os.ReadDir(p)
 	sort.Slice(entries, func(i, j int) bool { return entries[i].Name() < entries[j].Name() })
 	return entries, vfsError(err)
 }
 
-func (osFS) OpenFile(p string, flag int, perm fs.FileMode) (vfs.File, error) {
+func (o osFS) OpenFile(p string, flag int, perm fs.FileMode) (vfs.File, error) {
+	if err := o.reach("open", p); err != nil {
+		return nil, err
+	}
 	f, err := os.OpenFile(p, flag, perm)
 	if err != nil {
 		return nil, vfsError(err)
@@ -188,20 +233,40 @@ func (osFS) OpenFile(p string, flag int, perm fs.FileMode) (vfs.File, error) {
 	return osFile{f, p}, nil
 }
 
-// Mkdir refuses a directory at the root: wasi-libc would find what goes in
-// it in the working directory, as this run has no preopen for it. The
-// shell may make one, which the next run of a module gets.
-func (osFS) Mkdir(p string, perm fs.FileMode) error {
-	if path.Dir(p) == "/" {
-		if _, err := os.Stat(p); err != nil {
-			return &fs.PathError{Op: "mkdir", Path: p, Err: fs.ErrPermission}
-		}
+func (o osFS) Mkdir(p string, perm fs.FileMode) error {
+	if err := o.reach("mkdir", p); err != nil {
+		return err
 	}
 	return vfsError(os.Mkdir(p, perm))
 }
-func (osFS) Remove(p string) error                  { return vfsError(os.Remove(p)) }
-func (osFS) Rename(oldPath, newPath string) error   { return vfsError(os.Rename(oldPath, newPath)) }
-func (osFS) Chmod(p string, mode fs.FileMode) error { return vfsError(os.Chmod(p, mode)) }
-func (osFS) Chtimes(p string, mtime time.Time) error {
+
+func (o osFS) Remove(p string) error {
+	if err := o.reach("remove", p); err != nil {
+		return err
+	}
+	return vfsError(os.Remove(p))
+}
+
+func (o osFS) Rename(oldPath, newPath string) error {
+	if err := o.reach("rename", oldPath); err != nil {
+		return err
+	}
+	if err := o.reach("rename", newPath); err != nil {
+		return err
+	}
+	return vfsError(os.Rename(oldPath, newPath))
+}
+
+func (o osFS) Chmod(p string, mode fs.FileMode) error {
+	if err := o.reach("chmod", p); err != nil {
+		return err
+	}
+	return vfsError(os.Chmod(p, mode))
+}
+
+func (o osFS) Chtimes(p string, mtime time.Time) error {
+	if err := o.reach("chtimes", p); err != nil {
+		return err
+	}
 	return vfsError(os.Chtimes(p, mtime, mtime))
 }

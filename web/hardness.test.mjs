@@ -582,11 +582,16 @@ test("keeps the root for directories", async () => {
   const result = hardness.exec("echo x > /f; mkdir /data && echo y > /data/g && cd /data && gzip g && mv g.gz / ; ls / /data");
   assert.match(result.stderr, /^open \/f: permission denied\nmv: .*g\.gz.*: permission denied\n$/i);
   assert.equal(result.stdout, "/:\ndata/\nhome/\ntmp/\n\n/data:\ng.gz\n");
-  // A tool may not make a directory at the root, which it could not reach
-  // in the same run; one the shell made is there for the next.
-  const unzip = hardness.exec("cd /data && zip -q a.zip g.gz && cd /home/user && unzip -q -d /out /data/a.zip; ls; mkdir /out && unzip -q -d /out /data/a.zip && ls /out");
-  assert.equal(unzip.stderr, "unzip:  cannot create extraction directory: /out\n");
-  assert.equal(unzip.stdout, "g.gz\n");
+  // A tool reaches the directories at the root that existed when it
+  // started, not /out made since, nor a file at the root: they would name
+  // the same paths in the working directory, where out and a.zip are.
+  let run = hardness.exec(
+    "cd /data && zip -q a.zip g.gz && cd /home/user && mkdir out && touch a.zip && unzip -q -d /out /data/a.zip; zip -q /a.zip /data/g.gz; ls out",
+  );
+  assert.equal(run.stderr, "unzip:  cannot create extraction directory: /out\nzip error: Could not create output file (/a.zip): Permission denied\n");
+  assert.equal(run.stdout, "");
+  run = hardness.exec("mkdir /out && unzip -q -d /out /data/a.zip && ls /out; cd / && unzip -q -d /out2 /data/a.zip && ls /out2");
+  assert.equal(run.stdout, "g.gz\ng.gz\n", run.stderr);
 });
 
 test("reports a lazy module that cannot be loaded", async () => {

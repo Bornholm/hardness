@@ -248,11 +248,12 @@ Three things follow for those programs:
   and removed by the shell, not by those programs.
 
 The tools module is built by TinyGo, whose library is wasi-libc: it reads
-`$PWD` to know its working directory, and reaches the files below the
-directories at the root like any path, but not a file directly at the root.
-A directory made at the root while a module runs has no preopen until the
-next run, so the tools refuse to make one: `unzip -d /out` fails until
-`mkdir /out` has made it.
+`$PWD` to know its working directory. It asks the host which directories
+it preopened, and refuses with "permission denied" any path directly at the
+root that is not one of them, rather than reach the same path in the working
+directory: a file at the root, such as `zip /a.zip`, or a directory made at
+the root since the run started, such as `unzip -d /out` before
+`mkdir /out`. When the working directory is the root, nothing is refused.
 Programs built by the Go compiler talk to WASI without wasi-libc and are not
 affected.
 
