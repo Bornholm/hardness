@@ -56,7 +56,8 @@ res := sh.Run(ctx, `echo hello | tr a-z A-Z`)
 ## Building and testing
 
 ```sh
-make build          # writes web/hardness.wasm, needs Go 1.25 or later
+make build          # writes web/hardness.wasm, needs Go 1.25 or later, and
+                    # web/hardness-tools.wasm, needs TinyGo 0.43 or later
 make test           # Go tests, then the module under Node
 make test-browser   # the Web Worker mode, in a headless Chromium
 make check-types    # the TypeScript declarations, needs tsc

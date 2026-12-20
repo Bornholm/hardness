@@ -1,0 +1,12 @@
+name: Set up TinyGo
+description: Installs the TinyGo that builds hardness-tools.wasm, from its release. Run it after actions/setup-go, whose Go TinyGo uses.
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      env:
+        TINYGO_VERSION: "0.43.0"
+      run: |
+        curl -fsSL -o "$RUNNER_TEMP/tinygo.deb" "https://github.com/tinygo-org/tinygo/releases/download/v${TINYGO_VERSION}/tinygo_${TINYGO_VERSION}_amd64.deb"
+        sudo dpkg -i "$RUNNER_TEMP/tinygo.deb"
+        tinygo version

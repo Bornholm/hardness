@@ -559,6 +559,25 @@ test("reads a lazy module from a file: URL while the script runs", async () => {
   assert.equal(result.exit_code, 0);
 });
 
+test("words the errors of the tools", async () => {
+  const tools = await WebAssembly.compile(await readFile(toolsURL));
+  const hardness = await Hardness.load(wasm, { modules: hardnessTools(tools), config: { max_file_bytes: 900000 } });
+  const result = hardness.exec("mkdir -p d/e && cd d && gzip nope; seq 1 120000 > big; gzip big; ls");
+  assert.equal(
+    result.stderr,
+    "gzip: nope: No such file or directory\n" + "gzip: big: write /home/user/d/big.gz: No space left on device\n",
+  );
+  assert.equal(result.stdout, "big\ne/\n");
+});
+
+test("keeps the root for directories", async () => {
+  const tools = await WebAssembly.compile(await readFile(toolsURL));
+  const hardness = await Hardness.load(wasm, { modules: hardnessTools(tools) });
+  const result = hardness.exec("echo x > /f; mkdir /data && echo y > /data/g && cd /data && gzip g && mv g.gz / ; ls / /data");
+  assert.match(result.stderr, /^open \/f: permission denied\nmv: .*g\.gz.*: permission denied\n$/i);
+  assert.equal(result.stdout, "/:\ndata/\nhome/\ntmp/\n\n/data:\ng.gz\n");
+});
+
 test("reports a lazy module that cannot be loaded", async () => {
   const hardness = await Hardness.load(wasm, {
     modules: { gone: { source: new URL("./no-such-module.wasm", import.meta.url), lazy: true } },

@@ -20,5 +20,5 @@ check() {
 }
 
 check hardness.wasm 9700000 2560000
-check hardness-tools.wasm 4900000 1360000
+check hardness-tools.wasm 1200000 440000
 exit $status

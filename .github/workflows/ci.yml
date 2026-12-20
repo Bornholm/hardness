@@ -21,6 +21,7 @@ jobs:
           # go.mod names the oldest Go the library builds with; the linter
           # needs a newer one.
           go-version: "1.27"
+      - uses: ./.github/actions/setup-tinygo
       - uses: actions/setup-node@v7
         with:
           node-version: 26

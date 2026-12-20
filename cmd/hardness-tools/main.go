@@ -8,9 +8,12 @@ package main
 import (
 	"context"
 	"errors"
+	"io"
 	"io/fs"
 	"os"
+	"runtime"
 	"sort"
+	"strings"
 	"syscall"
 	"time"
 
@@ -19,9 +22,14 @@ import (
 )
 
 func main() {
-	dir, err := os.Getwd()
-	if err != nil {
-		dir = "/"
+	// The host says the working directory in PWD. TinyGo's Getwd asks
+	// wasi-libc, which says "/" whatever it is.
+	dir := os.Getenv("PWD")
+	if !strings.HasPrefix(dir, "/") {
+		var err error
+		if dir, err = os.Getwd(); err != nil {
+			dir = "/"
+		}
 	}
 	os.Exit(tools.Run(context.Background(), &tools.Call{
 		Args:   os.Args,
@@ -53,12 +61,100 @@ func vfsError(err error) error {
 	case errors.Is(inner, syscall.ENOTEMPTY):
 		mapped = vfs.ErrNotEmpty
 	default:
-		return err
+		return worded(err)
 	}
 	if pe != nil {
 		return &fs.PathError{Op: pe.Op, Path: pe.Path, Err: mapped}
 	}
 	return mapped
+}
+
+// errnoText words the errors the host gives, as Go does on wasip1: TinyGo
+// says "errno 51" for all of them.
+var errnoText = map[syscall.Errno]string{
+	syscall.EACCES:       "Permission denied",
+	syscall.EBADF:        "Bad file number",
+	syscall.EBUSY:        "Device or resource busy",
+	syscall.ECANCELED:    "Operation canceled.",
+	syscall.EEXIST:       "File exists",
+	syscall.EFAULT:       "Bad address",
+	syscall.EFBIG:        "File too large",
+	syscall.EINVAL:       "Invalid argument",
+	syscall.EIO:          "I/O error",
+	syscall.EISDIR:       "Is a directory",
+	syscall.EMFILE:       "Too many open files",
+	syscall.ENAMETOOLONG: "File name too long",
+	syscall.ENOENT:       "No such file or directory",
+	syscall.ENOSPC:       "No space left on device",
+	syscall.ENOSYS:       "Not implemented on " + runtime.GOOS,
+	syscall.ENOTDIR:      "Not a directory",
+	syscall.ENOTEMPTY:    "Directory not empty",
+	syscall.ENOTSUP:      "Not supported",
+	syscall.ESPIPE:       "Illegal seek",
+}
+
+// errnoError is an Errno with its words. errors.Is still finds the Errno,
+// and through it fs.ErrNotExist and the others.
+type errnoError struct {
+	errno syscall.Errno
+	text  string
+}
+
+func (e errnoError) Error() string { return e.text }
+func (e errnoError) Unwrap() error { return e.errno }
+
+// worded gives the Errno inside err its words.
+func worded(err error) error {
+	var pe *fs.PathError
+	inner := err
+	if errors.As(err, &pe) {
+		inner = pe.Err
+	}
+	errno, ok := inner.(syscall.Errno)
+	text := errnoText[errno]
+	if !ok || text == "" {
+		return err
+	}
+	if pe != nil {
+		return &fs.PathError{Op: pe.Op, Path: pe.Path, Err: errnoError{errno, text}}
+	}
+	return errnoError{errno, text}
+}
+
+// osFile words the errors of the reads and writes of a file, and names it
+// by the path it was opened with: TinyGo names it from the preopened
+// directory it found it in.
+type osFile struct {
+	*os.File
+	path string
+}
+
+func (f osFile) error(err error) error {
+	var pe *fs.PathError
+	if errors.As(err, &pe) {
+		pe.Path = f.path
+	}
+	return worded(err)
+}
+
+func (f osFile) Read(b []byte) (int, error) {
+	n, err := f.File.Read(b)
+	if err == io.EOF {
+		return n, err
+	}
+	return n, f.error(err)
+}
+
+func (f osFile) Write(b []byte) (int, error) {
+	n, err := f.File.Write(b)
+	return n, f.error(err)
+}
+
+func (f osFile) Close() error { return f.error(f.File.Close()) }
+
+func (f osFile) Stat() (fs.FileInfo, error) {
+	info, err := f.File.Stat()
+	return info, f.error(err)
 }
 
 func (osFS) Stat(p string) (fs.FileInfo, error) {
@@ -77,7 +173,7 @@ func (osFS) OpenFile(p string, flag int, perm fs.FileMode) (vfs.File, error) {
 	if err != nil {
 		return nil, vfsError(err)
 	}
-	return f, nil
+	return osFile{f, p}, nil
 }
 
 func (osFS) Mkdir(p string, perm fs.FileMode) error { return vfsError(os.Mkdir(p, perm)) }
