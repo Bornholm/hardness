@@ -3,7 +3,7 @@
 // come through WebMCP may run.
 import { HardnessInterrupted, HardnessWorker, hardnessTools } from "./hardness-async.js";
 import { AGENT_TOOLS, clip, formatExec, modelContext, stringArgument } from "./agent-tools.js";
-import { EXAMPLES } from "./examples.js";
+import { addExamples } from "./examples.js";
 import { IndexedDBStore } from "./stores.js";
 import { LineEditor } from "./terminal.js";
 import { zipDirectory } from "./zip.js";
@@ -758,55 +758,24 @@ $("download-file").addEventListener("click", async () => {
 
 const store = new IndexedDBStore("hardness-shell");
 
-// The examples go into ~/examples on the first visit, and after a reset.
-const EXAMPLES_KEY = "hardness-demo:examples";
-
 $("reset").addEventListener("click", async () => {
   if (!confirm("Delete every file of the sandbox?")) return;
   hardness?.terminate();
   await store.clear();
-  try {
-    localStorage.removeItem(EXAMPLES_KEY);
-  } catch {
-    // Without the mark, the examples come back all the same: the home is empty.
-  }
   location.reload();
 });
 
-// addExamples copies the files of examples/ into ~/examples, unless they
-// were added before or the user has a directory of that name. They are
-// written beside it, then moved in place, so that a copy cut short leaves
-// no half of ~/examples behind: the next visit starts it again.
-async function addExamples() {
+// addHomeExamples copies the examples into ~/examples on the first visit,
+// and after a reset.
+async function addHomeExamples() {
   try {
-    if (localStorage.getItem(EXAMPLES_KEY)) return;
-  } catch {
-    // Storage refused: the test below keeps the examples from coming twice.
-  }
-  const dir = `${HOME}/examples`;
-  const partial = `${HOME}/.hardness-demo-examples-partial`;
-  try {
-    if ((await hardness.exec(`test -e ${dir}`)).exit_code !== 0) {
-      const files = await Promise.all(
-        EXAMPLES.map(async (name) => {
-          const response = await fetch(`examples/${name}`);
-          if (!response.ok) throw new Error(`examples/${name}: ${response.status}`);
-          return [name, await response.text()];
-        }),
-      );
-      await hardness.exec(`rm -rf ${partial} && mkdir ${partial}`);
-      for (const [name, text] of files) await hardness.writeFile(`${partial}/${name}`, text);
-      const { exit_code, stderr } = await hardness.exec(`chmod +x ${partial}/*.sh && mv ${partial} ${dir}`);
-      if (exit_code !== 0) throw new Error(stderr.trim());
-    }
+    await addExamples(hardness, `${HOME}/examples`, async (name) => {
+      const response = await fetch(`examples/${name}`);
+      if (!response.ok) throw new Error(`examples/${name}: ${response.status}`);
+      return response.text();
+    });
   } catch (err) {
     setStatus(`examples not added: ${err.message}`, "warning");
-    return;
-  }
-  try {
-    localStorage.setItem(EXAMPLES_KEY, "added");
-  } catch {
-    // The examples are there: the test above finds them next time.
   }
 }
 
@@ -875,7 +844,7 @@ async function start() {
     });
     // Before any policy, and out of the journal: this is the page setting
     // up its own files, with fixed commands, not a script of the user.
-    await addExamples();
+    await addHomeExamples();
     const { commands, builtins } = await listCommands();
     commandNames = commands;
     completionNames = [...new Set([...commands, ...builtins])].sort();

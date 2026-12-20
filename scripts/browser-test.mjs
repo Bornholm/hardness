@@ -766,6 +766,65 @@ try {
     equal(["hardness: cat: blocked by policy\n", "hardness: cat: blocked by policy\n", "a\n"]),
   );
 
+  // The examples of the demo, as web/app.js adds them to the home.
+  const examples = `const { addExamples, EXAMPLES, EXAMPLES_MARK } = await import("${origin}/examples.js");
+     const fetchText = async (name) => (await fetch("/examples/" + name)).text();
+     const add = (hardness) => addExamples(hardness, "/home/user/examples", fetchText);`;
+
+  await test(
+    "examples: added once, kept as the user changes or deletes them, back after a reset",
+    `${examples}
+     const store = new IndexedDBStore("test-" + crypto.randomUUID());
+     const visit = async (script) => {
+       const hardness = await HardnessWorker.start({ store });
+       const added = await add(hardness);
+       const out = (await hardness.exec(script)).stdout;
+       await hardness.flush();
+       hardness.terminate();
+       return [added, out];
+     };
+     const first = await visit("ls examples | wc -l; test -x examples/report.sh && echo x; echo changed > examples/README.md");
+     const second = await visit("cat examples/README.md; rm -r examples");
+     const third = await visit("test -e examples || echo none; ls -A");
+     await store.clear();
+     const afterReset = await visit("ls examples | wc -l");
+     await store.clear();
+     return [first, second, third, afterReset, EXAMPLES.length];`,
+    equal([[true, "9\nx\n"], [false, "changed\n"], [false, "none\n"], [true, "9\n"], 9]),
+  );
+
+  await test(
+    "examples: a copy cut short is started again, a directory of the user is kept",
+    `${examples}
+     const hardness = await HardnessWorker.start();
+     await hardness.exec("mkdir /home/.hardness-demo-examples-partial && echo x > /home/.hardness-demo-examples-partial/junk");
+     const added = await add(hardness);
+     const after = (await hardness.exec("ls -A examples | wc -l; ls -A /home | grep -c partial")).stdout;
+     const other = await HardnessWorker.start();
+     await other.exec("mkdir examples && echo mine > examples/f");
+     const kept = [await add(other), (await other.exec("ls examples; test -e " + EXAMPLES_MARK + " && echo marked")).stdout];
+     hardness.terminate();
+     other.terminate();
+     return [added, after, kept];`,
+    equal([true, "9\n0\n", [false, "f\nmarked\n"]]),
+  );
+
+  await test(
+    "examples: added again when the store did not save them",
+    `${examples}
+     const inner = new MemoryStore();
+     const store = { load: () => inner.load(), apply: async () => { throw new Error("quota"); }, clear: () => inner.clear() };
+     const visit = async () => {
+       const hardness = await HardnessWorker.start({ store, onStoreError: () => {} });
+       const added = await add(hardness);
+       await hardness.flush();
+       hardness.terminate();
+       return added;
+     };
+     return [await visit(), await visit()];`,
+    equal([true, true]),
+  );
+
   ws.close();
 } finally {
   browser.kill();
