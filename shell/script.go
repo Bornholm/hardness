@@ -66,7 +66,7 @@ func (s *Shell) runScript(ctx context.Context, c *Call, name string, src io.Read
 		return 2
 	}
 
-	env := exported(interp.HandlerCtx(ctx).Env)
+	env := exported(interp.HandlerCtx(ctx).Env, c.Dir)
 	params := append(append(append([]string{}, options...), "--"), args...)
 	runner, err := interp.New(
 		interp.Env(expand.ListEnviron(env...)),
