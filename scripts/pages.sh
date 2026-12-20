@@ -20,12 +20,13 @@ done
 
 rm -rf "$out"
 mkdir -p "$out/modules" "$out/vendor"
-for f in index.html style.css app.js terminal.js agent-tools.js zip.js \
+for f in index.html style.css app.js terminal.js agent-tools.js zip.js examples.js \
 	hardness.js hardness-async.js hardness-worker.js stores.js opfs.js remote-commands.js \
 	hardness.wasm hardness-tools.wasm; do
 	cp "$web/$f" "$out/$f"
 done
 cp -R "$web/vendor/xterm" "$out/vendor/xterm"
+cp -R "$web/examples" "$out/examples"
 
 if [ -n "${MODULES:-}" ]; then
 	for f in $modules; do cp "$MODULES/$f" "$out/modules/$f"; done

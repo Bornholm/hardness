@@ -13,6 +13,14 @@ trust, so it can live on GitHub Pages.
   terminal in ways it misreads.
 - **Files.** The tree of `/home/user`, a viewer, downloads, a zip of any
   directory. The files are kept in IndexedDB between visits.
+- **Examples.** On the first visit, and after a reset, the page copies
+  `web/examples` into `~/examples`: a CSV of sales, a JSON of orders, and a
+  script for each tool, shell and awk, jq, SQLite, pandas, tar. Its
+  `README.md` says how to run them. `web/examples.js` lists the files and
+  copies them; a file of the sandbox, `/home/.hardness-demo-examples`, says
+  they were added, so that deleted examples do not come back.
+  `scripts/wasi-modules-test.mjs` runs each of them with the modules of a
+  release.
 - **Journal.** Every script and file call, from the terminal or from an agent:
   the commands it ran, their exit codes and durations, what the policy
   refused, and the policy in force. A refused command has a button that allows

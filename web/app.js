@@ -3,6 +3,7 @@
 // come through WebMCP may run.
 import { HardnessInterrupted, HardnessWorker, hardnessTools } from "./hardness-async.js";
 import { AGENT_TOOLS, clip, formatExec, modelContext, stringArgument } from "./agent-tools.js";
+import { addExamples } from "./examples.js";
 import { IndexedDBStore } from "./stores.js";
 import { LineEditor } from "./terminal.js";
 import { zipDirectory } from "./zip.js";
@@ -764,6 +765,20 @@ $("reset").addEventListener("click", async () => {
   location.reload();
 });
 
+// addHomeExamples copies the examples into ~/examples on the first visit,
+// and after a reset.
+async function addHomeExamples() {
+  try {
+    await addExamples(hardness, `${HOME}/examples`, async (name) => {
+      const response = await fetch(`examples/${name}`);
+      if (!response.ok) throw new Error(`examples/${name}: ${response.status}`);
+      return response.text();
+    });
+  } catch (err) {
+    setStatus(`examples not added: ${err.message}`, "warning");
+  }
+}
+
 // availableModules keeps the modules the server has.
 async function availableModules() {
   const files = [...new Set([...Object.values(MODULES).map((m) => m.file), ...PYTHON_BASE])];
@@ -804,7 +819,8 @@ function welcome() {
     "\x1b[1mhardness\x1b[0m: a POSIX shell written in Go, compiled to WebAssembly, running in this tab.",
     "Its files live in this browser. The Control panel decides what the terminal and the agents may run.",
     "",
-    "Try:  help",
+    "Try:  cd examples; cat README.md   scripts on CSV and JSON files, ready to run",
+    "      help",
     "      seq 1 10 | awk '{ s += $1 } END { print s }'",
     "      echo '{\"a\": [1, 2]}' > d.json && jq '.a | add' d.json",
   ];
@@ -826,6 +842,9 @@ async function start() {
       onChanges: refreshFilesSoon,
       onStoreError: (err) => setStatus(`files not saved: ${err.message || err.name}`, "warning"),
     });
+    // Before any policy, and out of the journal: this is the page setting
+    // up its own files, with fixed commands, not a script of the user.
+    await addHomeExamples();
     const { commands, builtins } = await listCommands();
     commandNames = commands;
     completionNames = [...new Set([...commands, ...builtins])].sort();
