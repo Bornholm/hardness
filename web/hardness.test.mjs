@@ -559,6 +559,45 @@ test("reads a lazy module from a file: URL while the script runs", async () => {
   assert.equal(result.exit_code, 0);
 });
 
+test("words the errors of the tools", async () => {
+  const tools = await WebAssembly.compile(await readFile(toolsURL));
+  const hardness = await Hardness.load(wasm, { modules: hardnessTools(tools), config: { max_file_bytes: 900000 } });
+  let result = hardness.exec("mkdir -p d/e && cd d && gzip nope; seq 1 120000 > big; gzip big; ls");
+  assert.equal(
+    result.stderr,
+    "gzip: nope: No such file or directory\n" + "gzip: big: write /home/user/d/big.gz: No space left on device\n",
+  );
+  assert.equal(result.stdout, "big\ne/\n");
+  // Extracting copies into the file, by io.Copy.
+  // 590 kB of numbers, about 200 kB once in the archive: the archive fits
+  // in the quota, extracting it next to the filler does not.
+  result = hardness.exec("rm big && seq 1 100000 > s && tar -czf b.tgz s && rm s && seq 1 60000 > filler && tar -xzf b.tgz");
+  assert.match(result.stderr, /^tar: .*No space left on device/m);
+  assert.doesNotMatch(result.stderr, /errno/);
+});
+
+test("keeps the root for directories", async () => {
+  const tools = await WebAssembly.compile(await readFile(toolsURL));
+  const hardness = await Hardness.load(wasm, { modules: hardnessTools(tools) });
+  const result = hardness.exec("echo x > /f; mkdir /data && echo y > /data/g && cd /data && gzip g && mv g.gz / ; ls / /data");
+  assert.match(result.stderr, /^open \/f: permission denied\nmv: .*g\.gz.*: permission denied\n$/i);
+  assert.equal(result.stdout, "/:\ndata/\nhome/\ntmp/\n\n/data:\ng.gz\n");
+  // A tool reaches the directories at the root that existed when it
+  // started, not /out made since, nor a file at the root: they would name
+  // the same paths in the working directory, where out and a.zip are.
+  let run = hardness.exec(
+    "cd /data && zip -q a.zip g.gz && cd /home/user && mkdir out && touch a.zip && unzip -q -d /out /data/a.zip; zip -q /a.zip /data/g.gz; ls out",
+  );
+  assert.equal(run.stderr, "unzip:  cannot create extraction directory: /out\nzip error: Could not create output file (/a.zip): Permission denied\n");
+  assert.equal(run.stdout, "");
+  run = hardness.exec("mkdir /out && unzip -q -d /out /data/a.zip && ls /out; cd / && unzip -q -d /out2 /data/a.zip && ls /out2");
+  assert.equal(run.stdout, "g.gz\ng.gz\n", run.stderr);
+  // The root itself is reachable from the root only.
+  run = hardness.exec("cd /home/user && tar -cf /tmp/all.tar /; cd / && tar -cf /tmp/all.tar / && tar -tf /tmp/all.tar | grep -c out/g.gz");
+  assert.match(run.stderr, /^tar: \/: .*[Pp]ermission denied/);
+  assert.equal(run.stdout, "1\n");
+});
+
 test("reports a lazy module that cannot be loaded", async () => {
   const hardness = await Hardness.load(wasm, {
     modules: { gone: { source: new URL("./no-such-module.wasm", import.meta.url), lazy: true } },

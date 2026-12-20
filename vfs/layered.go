@@ -38,6 +38,12 @@ import (
 //
 // A file of the upper filesystem hides the directory of the base at the same
 // path, with all it contains.
+//
+// The root holds directories only: creating a file there, or renaming one
+// into it, fails with fs.ErrPermission. A WASI module built with wasi-libc
+// finds a file at the root in its working directory instead, the way it
+// finds a relative path: see wasi.NewProcess. A file already at the root,
+// restored from an older snapshot, may still be read, written and removed.
 type Layered struct {
 	base, upper FileSystem
 	// mu orders the writes, which may copy from the base, against the
@@ -150,6 +156,9 @@ func (l *Layered) OpenFile(p string, flag int, perm fs.FileMode) (File, error) {
 	switch {
 	case err != nil:
 		if flag&os.O_CREATE != 0 {
+			if path.Dir(p) == "/" && notExist(err) {
+				return nil, pathErr("open", p, fs.ErrPermission)
+			}
 			if err := l.upperDir(path.Dir(p), "open"); err != nil {
 				return nil, err
 			}
@@ -271,6 +280,9 @@ func (l *Layered) Rename(oldPath, newPath string) error {
 		return pathErr("rename", oldPath, fs.ErrPermission)
 	}
 	if info, err := l.upper.Stat(oldPath); err == nil {
+		if path.Dir(newPath) == "/" && !info.IsDir() {
+			return pathErr("rename", newPath, fs.ErrPermission)
+		}
 		if target, err := l.base.Stat(newPath); err == nil && (target.IsDir() || info.IsDir()) {
 			// A file of the upper filesystem may hide one of the base, the
 			// way a write does, but nothing replaces a directory of the base.

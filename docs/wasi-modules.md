@@ -60,8 +60,9 @@ Names given the same source share one fetch and one compilation.
 `hardness-tools.wasm` ships next to `hardness.wasm`, in each release and in
 the npm package. It runs `unzip`, `zip`, `tar`, `gzip`, `gunzip`, `zcat`,
 `file`, `od`, `xxd` and `base64`, and picks the command from the name it is
-run by. It weighs 4.7 MB, 1.3 MB gzipped, so `hardnessTools()` lists its
-commands as lazy modules:
+run by. TinyGo builds it, which makes it 1.1 MB, 0.4 MB gzipped, against
+4.7 MB with the Go compiler. `hardnessTools()` lists its commands as lazy
+modules:
 
 ```js
 import { Hardness, hardnessTools } from "./hardness.js";
@@ -234,13 +235,28 @@ wasi-libc takes `/` for its working directory and looks a path up in the
 preopened directory with the longest matching name. Without a preopen per root
 directory, `/` and `.` would tie for every absolute path, and `.` would win.
 
-Two things follow for those programs:
+Three things follow for those programs:
 
 - `getcwd()` returns `/`. So does `os.getcwd()` in Python.
 - A relative path goes to the working directory, unless its first name is a
   directory at the root. With `/tmp` present, `tmp/x` means `/tmp/x`.
+- A path to a file directly at the root goes to the working directory too:
+  from `/home/user`, `/f` means `/home/user/f`. To keep this from mattering,
+  the root holds directories only: the shell refuses to create a file there,
+  or to move one into it, with "permission denied". A file already at the
+  root, restored from a snapshot taken before, can still be read, changed
+  and removed by the shell, not by those programs.
 
-Go programs read `$PWD` and are not affected.
+The tools module is built by TinyGo, whose library is wasi-libc: it reads
+`$PWD` to know its working directory. It asks the host which directories
+it preopened, and refuses with "permission denied" any path directly at the
+root that is not one of them, rather than reach the same path in the working
+directory: a file at the root, such as `zip /a.zip`, or a directory made at
+the root since the run started, such as `unzip -d /out` before
+`mkdir /out`. The root itself is refused too, as in `tar -cf /tmp/all.tar /`.
+When the working directory is the root, nothing is refused.
+Programs built by the Go compiler talk to WASI without wasi-libc and are not
+affected.
 
 ## Deadline
 
@@ -258,7 +274,7 @@ Each release carries modules built for hardness, next to `hardness.wasm`:
 
 | File | What | Size |
 |---|---|---|
-| `hardness-tools.wasm` | `unzip`, `zip`, `tar`, `gzip`, `file`, `od`, `xxd`... see above | 4.7 MB |
+| `hardness-tools.wasm` | `unzip`, `zip`, `tar`, `gzip`, `file`, `od`, `xxd`... see above | 1.1 MB |
 | `python.wasm` | CPython 3.15, with its `sqlite3` and `zlib` modules, loading libraries | 10.3 MB |
 | `python-lib.tar.gz` | its standard library, a base for `/usr/local/lib` | 2.9 MB |
 | `python-lib-compiled.tar.gz` | the same, each module compiled | 7.6 MB |

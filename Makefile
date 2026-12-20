@@ -3,6 +3,9 @@ WASM := web/hardness.wasm
 TOOLS_WASM := web/hardness-tools.wasm
 # The MCP server embeds the module: go:embed only reaches its own directory.
 MCP_WASM := mcp/cmd/hardness-mcp/hardness.wasm
+# TinyGo builds hardness-tools.wasm: a quarter of the size the Go compiler
+# gives. The CI installs the version in .github/actions/setup-tinygo.
+TINYGO ?= tinygo
 # Where make demo serves the demo.
 ADDR ?= 127.0.0.1:8787
 
@@ -16,7 +19,7 @@ build:
 	GOOS=wasip1 GOARCH=wasm go build -buildmode=c-shared -trimpath -ldflags="-s -w" -o $(WASM) ./cmd/hardness-wasm
 	go run ./scripts/wasm-max-memory -max 512MiB $(WASM)
 	cp -f $(WASM) $(MCP_WASM)
-	GOOS=wasip1 GOARCH=wasm go build -trimpath -ldflags="-s -w" -o $(TOOLS_WASM) ./cmd/hardness-tools
+	$(TINYGO) build -target=wasip1 -opt=z -no-debug -o $(TOOLS_WASM) ./cmd/hardness-tools
 
 # Build the MCP server → ./hardness-mcp, with the module inside.
 build-mcp: build

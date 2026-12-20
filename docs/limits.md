@@ -31,6 +31,10 @@ interrupt or a crash with the last policy set.
 - `max_file_bytes` bounds the size of a file, 64 MiB by default, and
   `max_files` their number, 100 000 by default.
 - As on Linux, a path has at most 4095 bytes and a name 255.
+- The root holds directories only: creating a file directly in `/`, or
+  moving one there, fails with "permission denied". WebAssembly modules built
+  with wasi-libc would not find it: see
+  [wasi-modules.md](wasi-modules.md#paths).
 - The full paths of all files and directories take at most 16 MiB together,
   set by `vfs.MemoryOptions.MaxPathBytes`. A snapshot lists every path, and a
   deep tree would otherwise make it grow with the square of its depth.
