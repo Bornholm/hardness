@@ -66,13 +66,7 @@ func (s *Shell) runScript(ctx context.Context, c *Call, name string, src io.Read
 		return 2
 	}
 
-	var env []string
-	interp.HandlerCtx(ctx).Env.Each(func(name string, vr expand.Variable) bool {
-		if vr.Exported && vr.IsSet() && vr.Kind == expand.String {
-			env = append(env, name+"="+vr.Str)
-		}
-		return true
-	})
+	env := exported(interp.HandlerCtx(ctx).Env, c.Dir)
 	params := append(append(append([]string{}, options...), "--"), args...)
 	runner, err := interp.New(
 		interp.Env(expand.ListEnviron(env...)),

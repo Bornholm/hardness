@@ -506,7 +506,7 @@ func (s *Shell) execMiddleware(next interp.ExecHandlerFunc) interp.ExecHandlerFu
 		if stdin == nil {
 			stdin = strings.NewReader("")
 		}
-		env := callEnv{getenv: func(name string) string { return hc.Env.Get(name).String() }, environ: func() []string { return exported(hc.Env) }}
+		env := callEnv{getenv: func(name string) string { return hc.Env.Get(name).String() }, environ: func() []string { return exported(hc.Env, hc.Dir) }}
 		start := time.Now()
 		record.ExitCode, record.Blocked = s.dispatch(ctx, args, stdin, hc.Stdout, hc.Stderr, hc.Dir, env)
 		record.DurationMs = time.Since(start).Milliseconds()
@@ -576,16 +576,33 @@ type callEnv struct {
 	environ func() []string
 }
 
-// exported returns the exported variables of env, as NAME=value.
-func exported(env expand.Environ) []string {
+// exported returns the exported variables of env, as NAME=value, each once,
+// and PWD, the directory dir. The environment of a subshell or a function
+// gives its variables after those of its parent, which they hide or unset:
+// the last of a name holds. The interpreter sets PWD unexported on a cd.
+func exported(env expand.Environ, dir string) []string {
 	var out []string
+	at := map[string]int{}
 	env.Each(func(name string, vr expand.Variable) bool {
+		kv := ""
 		if vr.Exported && vr.IsSet() && vr.Kind == expand.String {
-			out = append(out, name+"="+vr.Str)
+			kv = name + "=" + vr.Str
+		}
+		if i, ok := at[name]; ok {
+			out[i] = kv
+		} else if kv != "" {
+			at[name] = len(out)
+			out = append(out, kv)
 		}
 		return true
 	})
-	return out
+	kept := out[:0]
+	for _, kv := range out {
+		if kv != "" && !strings.HasPrefix(kv, "PWD=") {
+			kept = append(kept, kv)
+		}
+	}
+	return append(kept, "PWD="+dir)
 }
 
 // programBuiltins are the builtins of the interpreter that are also programs

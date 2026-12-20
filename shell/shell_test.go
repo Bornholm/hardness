@@ -3,6 +3,7 @@ package shell_test
 import (
 	"context"
 	"fmt"
+	"sort"
 	"strings"
 	"testing"
 	"time"
@@ -38,6 +39,7 @@ func TestScripts(t *testing.T) {
 		{"stdin redirect", `printf 'b\na\n' > f; sort < f`, "a\nb\n", 0},
 		{"heredoc", "cat <<EOF\none\ntwo\nEOF", "one\ntwo\n", 0},
 		{"herestring", `tr a-z A-Z <<< abc`, "ABC\n", 0},
+		{"child script sees the variables of the script", `export A=old B=kept; mkdir -p d; ( cd d; A=new; unset B; sh -c 'echo "$A [$B] $PWD"' )`, "new [] /home/user/d\n", 0},
 		{"cd and pwd", `mkdir -p a/b && cd a/b && pwd`, "/home/user/a/b\n", 0},
 		{"glob", `touch x.go y.go z.txt; echo *.go`, "x.go y.go\n", 0},
 		{"test file", `touch f; [ -f f ] && echo yes; [ -d f ] || echo no`, "yes\nno\n", 0},
@@ -550,5 +552,29 @@ func TestRunWithOutput(t *testing.T) {
 	}
 	if res.Stdout != "one\nthre" || res.Stderr != "two\n" || !res.Truncated {
 		t.Errorf("result %+v", res)
+	}
+}
+
+// A command sees each exported variable once, with the value the script
+// gave it last, and none it unset: a subshell or a function sees its
+// variables over those of the script. PWD is the directory it runs in.
+func TestCommandsSeeTheLastValueOfAVariable(t *testing.T) {
+	s := newShell(t, shell.Options{})
+	var seen []string
+	s.Register("env", func(ctx context.Context, c *shell.Call) int {
+		var keep []string
+		for _, kv := range c.Environ() {
+			if strings.HasPrefix(kv, "A=") || strings.HasPrefix(kv, "B=") || strings.HasPrefix(kv, "PWD=") {
+				keep = append(keep, kv)
+			}
+		}
+		sort.Strings(keep) // in no order of their own
+		seen = append(seen, strings.Join(keep, " "))
+		return 0
+	})
+	s.Run(context.Background(), `export A=old B=kept; ( A=new; env ); ( unset B; env ); f() { local A=local; env; }; f; mkdir d && cd d && env`)
+	want := []string{"A=new B=kept PWD=/home/user", "A=old PWD=/home/user", "A=local B=kept PWD=/home/user", "A=old B=kept PWD=/home/user/d"}
+	if strings.Join(seen, "|") != strings.Join(want, "|") {
+		t.Errorf("seen %q, want %q", seen, want)
 	}
 }

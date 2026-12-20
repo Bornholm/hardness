@@ -181,7 +181,9 @@ func TestToolsRunUnderEachOfTheirNames(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = in.Close(context.Background()) })
-	res := exec(t, in, `mkdir -p site && echo hi > site/a && zip -qr s.zip site && rm -r site && unzip -q s.zip && cat site/a && file -b s.zip && printf hi | xxd -p`)
+	// In a directory of its own, as a module run after cd once found the
+	// files of the directory the session started in.
+	res := exec(t, in, `mkdir -p w/site && cd w && echo hi > site/a && zip -qr s.zip site && rm -r site && unzip -q s.zip && cat site/a && file -b s.zip && printf hi | xxd -p`)
 	if res.Result.Stdout != "hi\nZip archive data\n6869\n" || res.Result.ExitCode != 0 {
 		t.Fatalf("%+v", res.Result)
 	}
