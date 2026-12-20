@@ -3,6 +3,7 @@
 // come through WebMCP may run.
 import { HardnessInterrupted, HardnessWorker, hardnessTools } from "./hardness-async.js";
 import { AGENT_TOOLS, clip, formatExec, modelContext, stringArgument } from "./agent-tools.js";
+import { EXAMPLES } from "./examples.js";
 import { IndexedDBStore } from "./stores.js";
 import { LineEditor } from "./terminal.js";
 import { zipDirectory } from "./zip.js";
@@ -757,12 +758,57 @@ $("download-file").addEventListener("click", async () => {
 
 const store = new IndexedDBStore("hardness-shell");
 
+// The examples go into ~/examples on the first visit, and after a reset.
+const EXAMPLES_KEY = "hardness-demo:examples";
+
 $("reset").addEventListener("click", async () => {
   if (!confirm("Delete every file of the sandbox?")) return;
   hardness?.terminate();
   await store.clear();
+  try {
+    localStorage.removeItem(EXAMPLES_KEY);
+  } catch {
+    // Without the mark, the examples come back all the same: the home is empty.
+  }
   location.reload();
 });
+
+// addExamples copies the files of examples/ into ~/examples, unless they
+// were added before or the user has a directory of that name. They are
+// written beside it, then moved in place, so that a copy cut short leaves
+// no half of ~/examples behind: the next visit starts it again.
+async function addExamples() {
+  try {
+    if (localStorage.getItem(EXAMPLES_KEY)) return;
+  } catch {
+    // Storage refused: the test below keeps the examples from coming twice.
+  }
+  const dir = `${HOME}/examples`;
+  const partial = `${HOME}/.hardness-demo-examples-partial`;
+  try {
+    if ((await hardness.exec(`test -e ${dir}`)).exit_code !== 0) {
+      const files = await Promise.all(
+        EXAMPLES.map(async (name) => {
+          const response = await fetch(`examples/${name}`);
+          if (!response.ok) throw new Error(`examples/${name}: ${response.status}`);
+          return [name, await response.text()];
+        }),
+      );
+      await hardness.exec(`rm -rf ${partial} && mkdir ${partial}`);
+      for (const [name, text] of files) await hardness.writeFile(`${partial}/${name}`, text);
+      const { exit_code, stderr } = await hardness.exec(`chmod +x ${partial}/*.sh && mv ${partial} ${dir}`);
+      if (exit_code !== 0) throw new Error(stderr.trim());
+    }
+  } catch (err) {
+    setStatus(`examples not added: ${err.message}`, "warning");
+    return;
+  }
+  try {
+    localStorage.setItem(EXAMPLES_KEY, "added");
+  } catch {
+    // The examples are there: the test above finds them next time.
+  }
+}
 
 // availableModules keeps the modules the server has.
 async function availableModules() {
@@ -804,7 +850,8 @@ function welcome() {
     "\x1b[1mhardness\x1b[0m: a POSIX shell written in Go, compiled to WebAssembly, running in this tab.",
     "Its files live in this browser. The Control panel decides what the terminal and the agents may run.",
     "",
-    "Try:  help",
+    "Try:  cd examples; cat README.md   scripts on CSV and JSON files, ready to run",
+    "      help",
     "      seq 1 10 | awk '{ s += $1 } END { print s }'",
     "      echo '{\"a\": [1, 2]}' > d.json && jq '.a | add' d.json",
   ];
@@ -826,6 +873,9 @@ async function start() {
       onChanges: refreshFilesSoon,
       onStoreError: (err) => setStatus(`files not saved: ${err.message || err.name}`, "warning"),
     });
+    // Before any policy, and out of the journal: this is the page setting
+    // up its own files, with fixed commands, not a script of the user.
+    await addExamples();
     const { commands, builtins } = await listCommands();
     commandNames = commands;
     completionNames = [...new Set([...commands, ...builtins])].sort();

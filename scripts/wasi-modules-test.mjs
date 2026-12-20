@@ -1,9 +1,10 @@
 // Runs the modules built by scripts/wasi-modules.sh in hardness, under Node,
 // and fails unless each does its job. Needs web/hardness.wasm (make build).
 //   node scripts/wasi-modules-test.mjs [dir of the modules, default dist/modules]
-import { readFile } from "node:fs/promises";
+import { readFile, readdir } from "node:fs/promises";
 import { join } from "node:path";
-import { Hardness } from "../web/hardness.js";
+import { EXAMPLES } from "../web/examples.js";
+import { Hardness, hardnessTools } from "../web/hardness.js";
 
 const dir = process.argv[2] ?? "dist/modules";
 const read = (name) => readFile(join(dir, name));
@@ -101,6 +102,54 @@ print(df.pivot_table(index="city", columns=df["month"].dt.month, values="sales")
 PY`,
     "{'Lyon': 80, 'Paris': 270}\n[nan, 100.0, 115.0]\n{1: [80.0, 120.0], 2: [0.0, 150.0]}\n",
   );
+}
+
+// The examples of the demo, in web/examples: each runs and prints what it
+// should, its last line matching a pattern, as their numbers vary.
+console.log("# the examples of the demo");
+{
+  const tools = await WebAssembly.compile(await readFile(new URL("../web/hardness-tools.wasm", import.meta.url)));
+  const h = await Hardness.load(wasm, {
+    modules: { ...modules, ...hardnessTools(tools) },
+    base: [
+      { path: "/usr/local/lib", source: await read("python-lib-compiled.tar.gz") },
+      { path: "/usr/local/lib", source: await read("python-data.tar.gz") },
+    ],
+    config: { timeout_ms: 120000 },
+  });
+  const examples = new URL("../web/examples/", import.meta.url);
+  // The page copies the files EXAMPLES names, and only those.
+  const files = (await readdir(examples)).sort();
+  const listed = JSON.stringify([...EXAMPLES].sort()) === JSON.stringify(files);
+  console.log(`${listed ? "ok  " : "FAIL"} web/examples.js lists the files of web/examples`);
+  if (!listed) {
+    failed++;
+    console.log(`  listed ${EXAMPLES.join(" ")}\n  files  ${files.join(" ")}`);
+  }
+  h.exec("mkdir -p examples");
+  for (const name of files) h.writeFile(`/home/user/examples/${name}`, await readFile(new URL(name, examples), "utf8"));
+  h.exec("chmod +x examples/*.sh");
+  // As the README says: from the home directory, cd examples first.
+  h.exec("cd examples");
+  for (const [script, last] of [
+    ["./report.sh", /^total +7313\.00$/],
+    ["./report.sh coffee", /^total +2245\.50$/],
+    ["./orders.sh", /^grace\t1 orders\t20\.7 €$/],
+    ["sqlite3 < query.sql", /^Lille +coffee +544\.5$/],
+    ["PYTHONDONTWRITEBYTECODE=1 python3 sales.py", /^Best month: 2 \| best city: Nantes$/],
+    ["PYTHONDONTWRITEBYTECODE=1 python3 simulate.py", /^1,000,000 sales in [\d.]+ s$/],
+    ["./backup.sh", /^\/tmp\/examples\.tar\.gz: gzip compressed data$/],
+  ]) {
+    const t = Date.now();
+    const r = h.exec(script);
+    const lines = r.stdout.trimEnd().split("\n");
+    const ok = r.exit_code === 0 && r.stderr === "" && last.test(lines.at(-1));
+    console.log(`${ok ? "ok  " : "FAIL"} ${script} (${Date.now() - t} ms)`);
+    if (!ok) {
+      failed++;
+      console.log(`  exit ${r.exit_code}\n  stdout ${JSON.stringify(r.stdout.slice(-400))}\n  want   ${last}\n  stderr ${r.stderr.slice(-600)}`);
+    }
+  }
 }
 
 process.exit(failed ? 1 : 0);
