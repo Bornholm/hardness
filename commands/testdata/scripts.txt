@@ -90,6 +90,11 @@ sort -nu nums
 sort nums
 sort fruits nums
 sort missing
+printf '94.5 a\n760.5 b\n9 c\n-3 d\n  12 e\nx f\n' | sort -n
+printf '94.5 a\n760.5 b\n9 c\n-3 d\n  12 e\nx f\n' | sort -rn
+printf '10000000000000000\n9999999999999999\n10000000000000001\n-0\n0.50\n.5\n-0.25\n007\n-12\n-9.5\n' | sort -n
+printf '7\n007\nb 0\n-0\n7.0\na\n3\n' | sort -nu
+printf '7\n007\nb 0\n-0\n7.0\na\n3\n' | sort -rnu
 sort < fruits
 sort nonl fruits
 sort empty

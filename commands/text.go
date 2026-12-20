@@ -2,6 +2,7 @@ package commands
 
 import (
 	"bufio"
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -584,27 +585,100 @@ func (o Options) sort(ctx context.Context, c *shell.Call) int {
 		// A sorted part of the input would pass for the whole.
 		return 2
 	}
-	number := func(s string) float64 {
-		v, _ := strconv.ParseFloat(strings.TrimSpace(s), 64)
-		return v
+	// The number of each line is read once, not at each comparison.
+	keys := make([]number, len(lines))
+	if f.has('n') {
+		for i, line := range lines {
+			keys[i] = leadingNumber(line)
+		}
 	}
-	sort.SliceStable(lines, func(i, j int) bool {
-		a, b := lines[i], lines[j]
+	order := make([]int, len(lines))
+	for i := range order {
+		order[i] = i
+	}
+	sort.SliceStable(order, func(i, j int) bool {
+		a, b := order[i], order[j]
 		if f.has('r') {
 			a, b = b, a
 		}
-		if f.has('n') && number(a) != number(b) {
-			return number(a) < number(b)
+		if f.has('n') {
+			if c := compareNumbers(keys[a], keys[b]); c != 0 || f.has('u') {
+				// With -u, lines of the same number keep their order,
+				// so that the first of them is the one printed.
+				return c < 0
+			}
 		}
-		return a < b
+		return lines[a] < lines[b]
 	})
-	for i, line := range lines {
-		if f.has('u') && i > 0 && line == lines[i-1] {
+	// With -n, -u keeps one line of each number, as GNU sort does.
+	same := func(a, b int) bool {
+		if f.has('n') {
+			return compareNumbers(keys[a], keys[b]) == 0
+		}
+		return lines[a] == lines[b]
+	}
+	for i, k := range order {
+		if f.has('u') && i > 0 && same(k, order[i-1]) {
 			continue
 		}
-		fmt.Fprintln(c.Stdout, line)
+		fmt.Fprintln(c.Stdout, lines[k])
 	}
 	return code
+}
+
+// number is the number a line starts with, as GNU sort -n reads it, kept
+// as digits so that no rounding can make two numbers equal.
+type number struct {
+	negative bool
+	whole    string // without its leading zeros
+	fraction string // without its trailing zeros
+}
+
+// leadingNumber reads blanks, a minus sign, digits and a decimal point,
+// whatever follows. A line that starts with none counts as 0.
+func leadingNumber(s string) number {
+	s = strings.TrimLeft(s, " \t")
+	var n number
+	if strings.HasPrefix(s, "-") {
+		n.negative = true
+		s = s[1:]
+	}
+	digits := func(from int) int {
+		for from < len(s) && s[from] >= '0' && s[from] <= '9' {
+			from++
+		}
+		return from
+	}
+	end := digits(0)
+	n.whole = strings.TrimLeft(s[:end], "0")
+	if end < len(s) && s[end] == '.' {
+		n.fraction = strings.TrimRight(s[end+1:digits(end+1)], "0")
+	}
+	if n.whole == "" && n.fraction == "" {
+		n.negative = false // -0 is 0
+	}
+	return n
+}
+
+// compareNumbers compares two numbers digit by digit.
+func compareNumbers(a, b number) int {
+	if a.negative != b.negative {
+		if a.negative {
+			return -1
+		}
+		return 1
+	}
+	c := cmp.Compare(len(a.whole), len(b.whole))
+	if c == 0 {
+		c = strings.Compare(a.whole, b.whole)
+	}
+	if c == 0 {
+		c = strings.Compare(a.fraction, b.fraction)
+	}
+	if a.negative {
+		return -c
+	}
+	return c
 }
 
 // uniq supports -c, -d, -u and -i.

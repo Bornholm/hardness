@@ -425,6 +425,31 @@
   "code": 2
  },
  {
+  "script": "printf '94.5 a\\n760.5 b\\n9 c\\n-3 d\\n  12 e\\nx f\\n' | sort -n",
+  "stdout": "-3 d\nx f\n9 c\n  12 e\n94.5 a\n760.5 b\n",
+  "code": 0
+ },
+ {
+  "script": "printf '94.5 a\\n760.5 b\\n9 c\\n-3 d\\n  12 e\\nx f\\n' | sort -rn",
+  "stdout": "760.5 b\n94.5 a\n  12 e\n9 c\nx f\n-3 d\n",
+  "code": 0
+ },
+ {
+  "script": "printf '10000000000000000\\n9999999999999999\\n10000000000000001\\n-0\\n0.50\\n.5\\n-0.25\\n007\\n-12\\n-9.5\\n' | sort -n",
+  "stdout": "-12\n-9.5\n-0.25\n-0\n.5\n0.50\n007\n9999999999999999\n10000000000000000\n10000000000000001\n",
+  "code": 0
+ },
+ {
+  "script": "printf '7\\n007\\nb 0\\n-0\\n7.0\\na\\n3\\n' | sort -nu",
+  "stdout": "b 0\n3\n7\n",
+  "code": 0
+ },
+ {
+  "script": "printf '7\\n007\\nb 0\\n-0\\n7.0\\na\\n3\\n' | sort -rnu",
+  "stdout": "7\n3\nb 0\n",
+  "code": 0
+ },
+ {
   "script": "sort \u003c fruits",
   "stdout": "apple\napple\nbanana\ncherry\n",
   "code": 0
