@@ -69,9 +69,10 @@ func vfsError(err error) error {
 	return mapped
 }
 
-// errnoText words the errors the host gives, as Go does on wasip1: TinyGo
-// says "errno 51" for all of them.
+// errnoText words the errors the host gives, those of wasi/funcs.go, as Go
+// does on wasip1: TinyGo says "errno 51" for all of them.
 var errnoText = map[syscall.Errno]string{
+	syscall.E2BIG:        "Argument list too long",
 	syscall.EACCES:       "Permission denied",
 	syscall.EBADF:        "Bad file number",
 	syscall.EBUSY:        "Device or resource busy",
@@ -90,6 +91,7 @@ var errnoText = map[syscall.Errno]string{
 	syscall.ENOTDIR:      "Not a directory",
 	syscall.ENOTEMPTY:    "Directory not empty",
 	syscall.ENOTSUP:      "Not supported",
+	syscall.EPIPE:        "Broken pipe",
 	syscall.ESPIPE:       "Illegal seek",
 }
 
