@@ -270,16 +270,36 @@ func TestRestoreReplacesTheFiles(t *testing.T) {
 // A snapshot taken from a session comes back whatever the session did to its
 // own base directories and modes.
 func TestRestoreTakesWhatSnapshotGives(t *testing.T) {
-	for name, script := range map[string]string{
-		"/tmp is a file":      `rm -r /tmp && echo x > /tmp && echo f > f`,
-		"the home is a file":  `echo f > /f && cd / && rm -r /home/user && echo x > /home/user`,
-		"/home is a file":     `echo f > /f && cd / && rm -r /home && echo x > /home`,
-		"a mode of zero":      `echo f > f && mkdir d && chmod 000 f d`,
-		"/tmp was removed":    `rm -r /tmp && echo f > f`,
-		"nothing was changed": `echo f > f`,
+	// A script cannot put a file at the root: a snapshot taken before it
+	// could, which these restore first. Each holds a directory or a file.
+	type file struct {
+		path, content string
+		dir           bool
+	}
+	for name, setup := range map[string]struct {
+		files  []file
+		script string
+	}{
+		"/tmp is a file":      {files: []file{{path: "/home", dir: true}, {path: "/home/user", dir: true}, {path: "/home/user/f", content: "f\n"}, {path: "/tmp", content: "x\n"}}},
+		"the home is a file":  {files: []file{{path: "/f", content: "f\n"}, {path: "/home", dir: true}, {path: "/home/user", content: "x\n"}, {path: "/tmp", dir: true}}},
+		"/home is a file":     {files: []file{{path: "/f", content: "f\n"}, {path: "/home", content: "x\n"}, {path: "/tmp", dir: true}}},
+		"a mode of zero":      {script: `echo f > f && mkdir d && chmod 000 f d`},
+		"/tmp was removed":    {script: `rm -r /tmp && echo f > f`},
+		"nothing was changed": {script: `echo f > f`},
 	} {
 		s := newSession(t)
-		if res := call(t, s, api.Request{Op: "exec", Script: script}); res.Result.ExitCode != 0 {
+		if setup.files != nil {
+			snap, contents := &api.Snapshot{}, api.Contents{}
+			for _, f := range setup.files {
+				snap.Entries = append(snap.Entries, api.SnapshotEntry{Path: f.path, IsDir: f.dir, Size: int64(len(f.content))})
+				if !f.dir {
+					contents[f.path] = []byte(f.content)
+				}
+			}
+			if res := restore(s, snap, contents); !res.OK {
+				t.Fatalf("%s: setup failed: %s", name, res.Error)
+			}
+		} else if res := call(t, s, api.Request{Op: "exec", Script: setup.script}); res.Result.ExitCode != 0 {
 			t.Fatalf("%s: setup failed: %s", name, res.Result.Stderr)
 		}
 		const look = `cd /; ls -l / /home /home/user 2>&1 | cut -d' ' -f1,5-`

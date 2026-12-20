@@ -196,7 +196,10 @@ func TestLayeredQuotaCountsTheUpperOnly(t *testing.T) {
 	}
 	upper := vfs.NewMemory(vfs.MemoryOptions{MaxBytes: 1024})
 	l := vfs.NewLayered(base, upper)
-	if err := vfs.WriteFile(l, "/small", make([]byte, 512), 0o644); err != nil {
+	if err := l.Mkdir("/d", 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := vfs.WriteFile(l, "/d/small", make([]byte, 512), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	// Copying the big file in would go over the quota of the upper one.
@@ -439,5 +442,39 @@ func TestLayeredPruneKeepsTheTimeOfTheParent(t *testing.T) {
 	}
 	if info, err := l.Stat("/usr/lib"); err != nil || !info.ModTime().Equal(old) {
 		t.Errorf("/usr/lib: %v %v", info.ModTime(), err)
+	}
+}
+
+// The root holds directories only, which modules built with wasi-libc reach
+// each through a preopen of its own; a file already there stays usable.
+func TestLayeredRootHoldsDirectoriesOnly(t *testing.T) {
+	l, _, upper := layered(t)
+	if err := vfs.WriteFile(l, "/f", []byte("x"), 0o644); !errors.Is(err, fs.ErrPermission) {
+		t.Errorf("file created at the root: %v", err)
+	}
+	if err := vfs.WriteFile(l, "/home/user/f", []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := l.Rename("/home/user/f", "/f"); !errors.Is(err, fs.ErrPermission) {
+		t.Errorf("file renamed into the root: %v", err)
+	}
+	if err := l.Mkdir("/data", 0o755); err != nil {
+		t.Errorf("directory at the root: %v", err)
+	}
+	if err := l.Rename("/data", "/data2"); err != nil {
+		t.Errorf("directory renamed at the root: %v", err)
+	}
+	if names(t, l, "/") != "data2 home usr" {
+		t.Errorf("root: %s", names(t, l, "/"))
+	}
+	// As restored from a snapshot taken before.
+	if err := vfs.WriteFile(upper, "/old", []byte("a"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := vfs.WriteFile(l, "/old", []byte("b"), 0o644); err != nil || read(t, l, "/old") != "b" {
+		t.Errorf("write over a file at the root: %v", err)
+	}
+	if err := l.Remove("/old"); err != nil {
+		t.Errorf("remove a file at the root: %v", err)
 	}
 }
