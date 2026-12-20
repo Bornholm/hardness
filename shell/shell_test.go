@@ -38,6 +38,7 @@ func TestScripts(t *testing.T) {
 		{"stdin redirect", `printf 'b\na\n' > f; sort < f`, "a\nb\n", 0},
 		{"heredoc", "cat <<EOF\none\ntwo\nEOF", "one\ntwo\n", 0},
 		{"herestring", `tr a-z A-Z <<< abc`, "ABC\n", 0},
+		{"child script sees the variables of the script", `export A=old B=kept; ( A=new; unset B; sh -c 'echo "$A [$B]"' )`, "new []\n", 0},
 		{"cd and pwd", `mkdir -p a/b && cd a/b && pwd`, "/home/user/a/b\n", 0},
 		{"glob", `touch x.go y.go z.txt; echo *.go`, "x.go y.go\n", 0},
 		{"test file", `touch f; [ -f f ] && echo yes; [ -d f ] || echo no`, "yes\nno\n", 0},
