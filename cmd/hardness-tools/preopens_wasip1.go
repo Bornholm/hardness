@@ -2,7 +2,20 @@
 
 package main
 
-import "unsafe"
+import (
+	"os"
+	"strings"
+	"unsafe"
+)
+
+// workingDir returns the working directory, which the host says in PWD:
+// TinyGo's Getwd asks wasi-libc, which says "/" whatever it is.
+func workingDir() string {
+	if dir := os.Getenv("PWD"); strings.HasPrefix(dir, "/") {
+		return dir
+	}
+	return "/"
+}
 
 //go:wasmimport wasi_snapshot_preview1 fd_prestat_get
 func fdPrestatGet(fd int32, buf unsafe.Pointer) int32

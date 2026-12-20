@@ -23,15 +23,7 @@ import (
 )
 
 func main() {
-	// The host says the working directory in PWD. TinyGo's Getwd asks
-	// wasi-libc, which says "/" whatever it is.
-	dir := os.Getenv("PWD")
-	if !strings.HasPrefix(dir, "/") {
-		var err error
-		if dir, err = os.Getwd(); err != nil {
-			dir = "/"
-		}
-	}
+	dir := workingDir()
 	os.Exit(tools.Run(context.Background(), &tools.Call{
 		Args:   os.Args,
 		Stdin:  os.Stdin,

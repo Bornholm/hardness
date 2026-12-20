@@ -592,6 +592,10 @@ test("keeps the root for directories", async () => {
   assert.equal(run.stdout, "");
   run = hardness.exec("mkdir /out && unzip -q -d /out /data/a.zip && ls /out; cd / && unzip -q -d /out2 /data/a.zip && ls /out2");
   assert.equal(run.stdout, "g.gz\ng.gz\n", run.stderr);
+  // The root itself is reachable from the root only.
+  run = hardness.exec("cd /home/user && tar -cf /tmp/all.tar /; cd / && tar -cf /tmp/all.tar / && tar -tf /tmp/all.tar | grep -c out/g.gz");
+  assert.match(run.stderr, /^tar: \/: .*[Pp]ermission denied/);
+  assert.equal(run.stdout, "1\n");
 });
 
 test("reports a lazy module that cannot be loaded", async () => {

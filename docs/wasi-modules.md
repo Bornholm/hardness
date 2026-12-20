@@ -253,7 +253,8 @@ it preopened, and refuses with "permission denied" any path directly at the
 root that is not one of them, rather than reach the same path in the working
 directory: a file at the root, such as `zip /a.zip`, or a directory made at
 the root since the run started, such as `unzip -d /out` before
-`mkdir /out`. When the working directory is the root, nothing is refused.
+`mkdir /out`. The root itself is refused too, as in `tar -cf /tmp/all.tar /`.
+When the working directory is the root, nothing is refused.
 Programs built by the Go compiler talk to WASI without wasi-libc and are not
 affected.
 
