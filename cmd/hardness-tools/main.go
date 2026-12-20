@@ -103,29 +103,38 @@ type errnoError struct {
 func (e errnoError) Error() string { return e.text }
 func (e errnoError) Unwrap() error { return e.errno }
 
-// worded gives the Errno inside err its words.
+// worded gives the Errno of err its words, in the *fs.PathError of an open
+// or the *os.LinkError of a rename that holds it.
 func worded(err error) error {
+	errno, ok := err.(syscall.Errno)
 	var pe *fs.PathError
-	inner := err
-	if errors.As(err, &pe) {
-		inner = pe.Err
+	var le *os.LinkError
+	switch {
+	case ok:
+	case errors.As(err, &pe):
+		errno, ok = pe.Err.(syscall.Errno)
+	case errors.As(err, &le):
+		errno, ok = le.Err.(syscall.Errno)
 	}
-	errno, ok := inner.(syscall.Errno)
 	text := errnoText[errno]
 	if !ok || text == "" {
 		return err
 	}
-	if pe != nil {
+	switch {
+	case pe != nil:
 		return &fs.PathError{Op: pe.Op, Path: pe.Path, Err: errnoError{errno, text}}
+	case le != nil:
+		return &os.LinkError{Op: le.Op, Old: le.Old, New: le.New, Err: errnoError{errno, text}}
 	}
 	return errnoError{errno, text}
 }
 
 // osFile words the errors of the reads and writes of a file, and names it
 // by the path it was opened with: TinyGo names it from the preopened
-// directory it found it in.
+// directory it found it in. The file is a named field, not embedded, so
+// that no method of *os.File, such as WriteString, goes around these.
 type osFile struct {
-	*os.File
+	file *os.File
 	path string
 }
 
@@ -134,11 +143,11 @@ func (f osFile) error(err error) error {
 	if errors.As(err, &pe) {
 		pe.Path = f.path
 	}
-	return worded(err)
+	return vfsError(err)
 }
 
 func (f osFile) Read(b []byte) (int, error) {
-	n, err := f.File.Read(b)
+	n, err := f.file.Read(b)
 	if err == io.EOF {
 		return n, err
 	}
@@ -146,14 +155,14 @@ func (f osFile) Read(b []byte) (int, error) {
 }
 
 func (f osFile) Write(b []byte) (int, error) {
-	n, err := f.File.Write(b)
+	n, err := f.file.Write(b)
 	return n, f.error(err)
 }
 
-func (f osFile) Close() error { return f.error(f.File.Close()) }
+func (f osFile) Close() error { return f.error(f.file.Close()) }
 
 func (f osFile) Stat() (fs.FileInfo, error) {
-	info, err := f.File.Stat()
+	info, err := f.file.Stat()
 	return info, f.error(err)
 }
 

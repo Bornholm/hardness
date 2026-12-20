@@ -6,7 +6,10 @@ runs:
     - shell: bash
       env:
         TINYGO_VERSION: "0.43.0"
+        # The SHA-256 of tinygo_0.43.0_amd64.deb, as its release gives it.
+        TINYGO_SHA256: "1c78087d6eed75d7fd33655daf760604a060fd7c54343b6041011a7d489f4992"
       run: |
         curl -fsSL -o "$RUNNER_TEMP/tinygo.deb" "https://github.com/tinygo-org/tinygo/releases/download/v${TINYGO_VERSION}/tinygo_${TINYGO_VERSION}_amd64.deb"
+        echo "${TINYGO_SHA256}  $RUNNER_TEMP/tinygo.deb" | sha256sum -c -
         sudo dpkg -i "$RUNNER_TEMP/tinygo.deb"
         tinygo version

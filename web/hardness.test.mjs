@@ -562,12 +562,18 @@ test("reads a lazy module from a file: URL while the script runs", async () => {
 test("words the errors of the tools", async () => {
   const tools = await WebAssembly.compile(await readFile(toolsURL));
   const hardness = await Hardness.load(wasm, { modules: hardnessTools(tools), config: { max_file_bytes: 900000 } });
-  const result = hardness.exec("mkdir -p d/e && cd d && gzip nope; seq 1 120000 > big; gzip big; ls");
+  let result = hardness.exec("mkdir -p d/e && cd d && gzip nope; seq 1 120000 > big; gzip big; ls");
   assert.equal(
     result.stderr,
     "gzip: nope: No such file or directory\n" + "gzip: big: write /home/user/d/big.gz: No space left on device\n",
   );
   assert.equal(result.stdout, "big\ne/\n");
+  // Extracting copies into the file, by io.Copy.
+  // 590 kB of numbers, about 200 kB once in the archive: the archive fits
+  // in the quota, extracting it next to the filler does not.
+  result = hardness.exec("rm big && seq 1 100000 > s && tar -czf b.tgz s && rm s && seq 1 60000 > filler && tar -xzf b.tgz");
+  assert.match(result.stderr, /^tar: .*No space left on device/m);
+  assert.doesNotMatch(result.stderr, /errno/);
 });
 
 test("keeps the root for directories", async () => {
