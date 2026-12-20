@@ -450,6 +450,11 @@
   "code": 0
  },
  {
+  "script": "printf '2\\n1e3\\n+5\\n0.5\\n-1e3\\n' | sort -n",
+  "stdout": "-1e3\n+5\n0.5\n1e3\n2\n",
+  "code": 0
+ },
+ {
   "script": "sort \u003c fruits",
   "stdout": "apple\napple\nbanana\ncherry\n",
   "code": 0
