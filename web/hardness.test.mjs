@@ -582,6 +582,11 @@ test("keeps the root for directories", async () => {
   const result = hardness.exec("echo x > /f; mkdir /data && echo y > /data/g && cd /data && gzip g && mv g.gz / ; ls / /data");
   assert.match(result.stderr, /^open \/f: permission denied\nmv: .*g\.gz.*: permission denied\n$/i);
   assert.equal(result.stdout, "/:\ndata/\nhome/\ntmp/\n\n/data:\ng.gz\n");
+  // A tool may not make a directory at the root, which it could not reach
+  // in the same run; one the shell made is there for the next.
+  const unzip = hardness.exec("cd /data && zip -q a.zip g.gz && cd /home/user && unzip -q -d /out /data/a.zip; ls; mkdir /out && unzip -q -d /out /data/a.zip && ls /out");
+  assert.equal(unzip.stderr, "unzip:  cannot create extraction directory: /out\n");
+  assert.equal(unzip.stdout, "g.gz\n");
 });
 
 test("reports a lazy module that cannot be loaded", async () => {

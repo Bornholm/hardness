@@ -11,6 +11,7 @@ import (
 	"io"
 	"io/fs"
 	"os"
+	"path"
 	"runtime"
 	"sort"
 	"strings"
@@ -187,7 +188,17 @@ func (osFS) OpenFile(p string, flag int, perm fs.FileMode) (vfs.File, error) {
 	return osFile{f, p}, nil
 }
 
-func (osFS) Mkdir(p string, perm fs.FileMode) error { return vfsError(os.Mkdir(p, perm)) }
+// Mkdir refuses a directory at the root: wasi-libc would find what goes in
+// it in the working directory, as this run has no preopen for it. The
+// shell may make one, which the next run of a module gets.
+func (osFS) Mkdir(p string, perm fs.FileMode) error {
+	if path.Dir(p) == "/" {
+		if _, err := os.Stat(p); err != nil {
+			return &fs.PathError{Op: "mkdir", Path: p, Err: fs.ErrPermission}
+		}
+	}
+	return vfsError(os.Mkdir(p, perm))
+}
 func (osFS) Remove(p string) error                  { return vfsError(os.Remove(p)) }
 func (osFS) Rename(oldPath, newPath string) error   { return vfsError(os.Rename(oldPath, newPath)) }
 func (osFS) Chmod(p string, mode fs.FileMode) error { return vfsError(os.Chmod(p, mode)) }

@@ -250,6 +250,9 @@ Three things follow for those programs:
 The tools module is built by TinyGo, whose library is wasi-libc: it reads
 `$PWD` to know its working directory, and reaches the files below the
 directories at the root like any path, but not a file directly at the root.
+A directory made at the root while a module runs has no preopen until the
+next run, so the tools refuse to make one: `unzip -d /out` fails until
+`mkdir /out` has made it.
 Programs built by the Go compiler talk to WASI without wasi-libc and are not
 affected.
 
