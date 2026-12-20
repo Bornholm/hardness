@@ -3,6 +3,7 @@ package shell_test
 import (
 	"context"
 	"fmt"
+	"sort"
 	"strings"
 	"testing"
 	"time"
@@ -567,6 +568,7 @@ func TestCommandsSeeTheLastValueOfAVariable(t *testing.T) {
 				keep = append(keep, kv)
 			}
 		}
+		sort.Strings(keep) // in no order of their own
 		seen = append(seen, strings.Join(keep, " "))
 		return 0
 	})
