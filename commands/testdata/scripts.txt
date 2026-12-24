@@ -903,3 +903,12 @@ comm --output-delimiter; echo $?
 du --max-depth 0 d | cut -f2; du -a --max-depth 1 d | cut -f2 | sort
 du --max-depth; echo $?
 du --bogus d; echo $?
+x=a\ 1; echo "$x"
+x=\'q\'\"; echo "$x"
+x="e"\ 1; y=a\\b; echo "$x|$y"
+y='a\b'; x=$y; echo "$x"
+echo in > f\ 1; cat < f\ 1; echo more >> f\ 1; cat "f 1"
+case 'a*' in a\*) echo literal;; *) echo glob;; esac; case ab in a\*) echo literal;; *) echo other;; esac
+case a\ b in "a b") echo same;; *) echo different;; esac
+[ 'a\b' = ab ] && echo same || echo different; x='a\b'; [ "$x" = 'a\b' ] && echo kept
+echo "${u:-a\ b}"

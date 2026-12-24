@@ -56,7 +56,7 @@ func (r *Runner) fillExpandConfig(ctx context.Context) {
 				if word == nil {
 					break
 				}
-				path := r.literal(word)
+				path := r.literalUnescaped(word)
 				f, err := r.open(ctx, path, os.O_RDONLY, 0, true)
 				if err != nil {
 					return err
@@ -229,6 +229,14 @@ func (r *Runner) fields(words ...*syntax.Word) []string {
 
 func (r *Runner) literal(word *syntax.Word) string {
 	str, err := expand.Literal(r.ecfg, word)
+	r.expandErr(err)
+	return str
+}
+
+// literalUnescaped is literal without the backslashes outside quotes, see
+// [expand.LiteralUnescaped]. Added by hardness.
+func (r *Runner) literalUnescaped(word *syntax.Word) string {
+	str, err := expand.LiteralUnescaped(r.ecfg, word)
 	r.expandErr(err)
 	return str
 }
@@ -665,7 +673,7 @@ func (r *Runner) cmd(ctx context.Context, cm syntax.Command) {
 		trace.expr(cm.Word)
 		trace.string(" in")
 		trace.newLineFlush()
-		str := r.literal(cm.Word)
+		str := r.literalUnescaped(cm.Word)
 		for _, ci := range cm.Items {
 			for _, word := range ci.Patterns {
 				pattern := r.pattern(word)
@@ -980,7 +988,7 @@ func (r *Runner) redir(ctx context.Context, rd *syntax.Redirect) (io.Closer, err
 			return nil, r.redirErr("unsupported redirect fd: %v", rd.N.Value)
 		}
 	}
-	arg := r.literal(rd.Word)
+	arg := r.literalUnescaped(rd.Word)
 	switch rd.Op {
 	case syntax.WordHdoc:
 		pr, pw, err := newPipe()

@@ -201,6 +201,22 @@ func Literal(cfg *Config, word *syntax.Word) (string, error) {
 	return cfg.fieldJoin(field), nil
 }
 
+// LiteralUnescaped is [Literal], except that a backslash outside quotes is
+// removed, keeping the character after it, as Bash does in the value of an
+// assignment, the target of a redirection, a here-string and the operands
+// of [[ ]]. Added by hardness: upstream keeps the backslash there.
+func LiteralUnescaped(cfg *Config, word *syntax.Word) (string, error) {
+	if word == nil {
+		return "", nil
+	}
+	cfg = prepareConfig(cfg)
+	field, err := cfg.wordField(word.Parts, quoteUnescaped)
+	if err != nil {
+		return "", err
+	}
+	return cfg.fieldJoin(field), nil
+}
+
 // Document expands a single shell word as if it were a here-document body.
 // It is similar to [Literal], but without brace expansion, tilde expansion, and
 // globbing.
@@ -530,6 +546,10 @@ const (
 	quoteDouble
 	quoteHeredoc
 	quoteSingle
+	// quoteUnescaped is a word with no quotes, as quoteNone, whose
+	// backslashes outside quotes are removed, for [LiteralUnescaped].
+	// Only wordField takes it: its parts are quoteNone.
+	quoteUnescaped
 )
 
 func (cfg *Config) wordField(wps []syntax.WordPart, ql quoteLevel) ([]fieldPart, error) {
@@ -538,11 +558,12 @@ func (cfg *Config) wordField(wps []syntax.WordPart, ql quoteLevel) ([]fieldPart,
 		switch wp := wp.(type) {
 		case *syntax.Lit:
 			s := wp.Value
-			if i == 0 && ql == quoteNone {
-				if prefix, rest := cfg.expandUser(s, len(wps) > 1); prefix != "" {
+			prefix := ""
+			if i == 0 && (ql == quoteNone || ql == quoteUnescaped) {
+				if p, rest := cfg.expandUser(s, len(wps) > 1); p != "" {
 					// TODO: return two separate fieldParts,
 					// like in wordFields?
-					s = prefix + rest
+					prefix, s = p, rest
 				}
 			}
 			if (ql == quoteDouble || ql == quoteHeredoc) && strings.Contains(s, "\\") {
@@ -565,6 +586,10 @@ func (cfg *Config) wordField(wps []syntax.WordPart, ql quoteLevel) ([]fieldPart,
 				}
 				s = sb.String()
 			}
+			if ql == quoteUnescaped {
+				s = unescape(s) // not the home directory a tilde gave
+			}
+			s = prefix + s
 			s, _, _ = strings.Cut(s, "\x00") // TODO: why is this needed?
 			field = append(field, fieldPart{val: s})
 		case *syntax.SglQuoted:
@@ -617,6 +642,25 @@ func (cfg *Config) wordField(wps []syntax.WordPart, ql quoteLevel) ([]fieldPart,
 		}
 	}
 	return field, nil
+}
+
+// unescape removes the backslashes of a literal outside quotes, keeping the
+// character after each. A backslash that ends the literal, at the end of
+// the script, stays, as in Bash.
+func unescape(s string) string {
+	if !strings.Contains(s, "\\") {
+		return s
+	}
+	var sb strings.Builder
+	for i := 0; i < len(s); i++ {
+		b := s[i]
+		if b == '\\' && i+1 < len(s) {
+			i++
+			b = s[i]
+		}
+		sb.WriteByte(b)
+	}
+	return sb.String()
 }
 
 func (cfg *Config) cmdSubst(cs *syntax.CmdSubst) (string, error) {
@@ -674,21 +718,7 @@ func (cfg *Config) wordFields(wps []syntax.WordPart) ([][]fieldPart, error) {
 				})
 				s = rest
 			}
-			if strings.Contains(s, "\\") {
-				sb := cfg.strBuilder()
-				for i := 0; i < len(s); i++ {
-					b := s[i]
-					if b == '\\' {
-						if i++; i >= len(s) {
-							break
-						}
-						b = s[i]
-					}
-					sb.WriteByte(b)
-				}
-				s = sb.String()
-			}
-			curField = append(curField, fieldPart{val: s})
+			curField = append(curField, fieldPart{val: unescape(s)})
 		case *syntax.SglQuoted:
 			allowEmpty = true
 			fp := fieldPart{quote: quoteSingle, val: wp.Value}

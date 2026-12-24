@@ -20,18 +20,26 @@ func (r *Runner) bashTest(ctx context.Context, expr syntax.TestExpr, classic boo
 		if classic {
 			// In the classic "test" mode, we already expanded and
 			// split the list of words, so don't redo that work.
-			return r.document(x)
+			// hardness: not even the backslashes a here-document
+			// would take, nor a tilde: the word is the argument.
+			return x.Lit()
 		}
-		return r.literal(x)
+		return r.literalUnescaped(x)
 	case *syntax.ParenTest:
 		return r.bashTest(ctx, x.X, classic)
 	case *syntax.BinaryTest:
 		switch x.Op {
 		case syntax.TsMatchShort, syntax.TsMatch, syntax.TsNoMatch:
-			str := r.literal(x.X.(*syntax.Word))
+			// hardness: in [[, the word is read without its backslashes.
+			var str string
+			if classic {
+				str = x.X.(*syntax.Word).Lit()
+			} else {
+				str = r.literalUnescaped(x.X.(*syntax.Word))
+			}
 			yw := x.Y.(*syntax.Word)
 			if classic { // test, [
-				lit := r.literal(yw)
+				lit := yw.Lit()
 				if (str == lit) == (x.Op != syntax.TsNoMatch) {
 					return "1"
 				}
@@ -46,7 +54,16 @@ func (r *Runner) bashTest(ctx context.Context, expr syntax.TestExpr, classic boo
 		if isIntTest(x.Op) { // added by hardness, see arith_hardness.go
 			return r.intTest(x.Op, r.bashTest(ctx, x.X, classic), r.bashTest(ctx, x.Y, classic), classic)
 		}
-		if r.binTest(ctx, x.Op, r.bashTest(ctx, x.X, classic), r.bashTest(ctx, x.Y, classic)) {
+		left := r.bashTest(ctx, x.X, classic)
+		var right string
+		if yw, ok := x.Y.(*syntax.Word); ok && x.Op == syntax.TsReMatch && !classic {
+			// hardness: the regexp keeps its backslashes, as Bash
+			// hands them to the regexp engine.
+			right = r.literal(yw)
+		} else {
+			right = r.bashTest(ctx, x.Y, classic)
+		}
+		if r.binTest(ctx, x.Op, left, right) {
 			return "1"
 		}
 		return ""

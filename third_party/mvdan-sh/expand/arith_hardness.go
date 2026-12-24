@@ -271,7 +271,7 @@ func ArithmKey(cfg *Config, index syntax.ArithmExpr) (string, error) {
 
 func (cfg *Config) arithmKey(index syntax.ArithmExpr) (string, error) {
 	if w, ok := index.(*syntax.Word); ok {
-		return Literal(cfg, w)
+		return LiteralUnescaped(cfg, w)
 	}
 	var b strings.Builder
 	if err := cfg.keyRender(&b, index); err != nil {

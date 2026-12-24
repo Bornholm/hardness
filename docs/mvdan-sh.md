@@ -65,3 +65,21 @@ inside this repository.
   goes on.
 - An index past the limit on the length of an array is an error before the
   array grows.
+
+## Words as in Bash
+
+- A backslash outside quotes goes, keeping the character after it, as it
+  does in the arguments of a command, in the value of an assignment, the
+  key and the value of an element of an array, the target of a
+  redirection, a here-string, `$(< file)`, the word of `case` and the
+  operands of `[[ ]]`: `x=a\ 1` sets `a 1` and `echo a > a\ 1` writes the
+  file `a 1`, where upstream keeps the backslash. `expand.LiteralUnescaped`
+  reads these words. A backslash that ends the script stays, as in Bash,
+  and so do those of the home directory a tilde gives.
+- It stays in a `case` pattern and a `[[ == ]]` pattern, so that `a\*`
+  matches only `a*`, and in the regexp of `[[ =~ ]]`.
+- `test` and `[` read their arguments as the shell expanded them, where
+  upstream expanded them a second time: `[ -f "$x" ]` with `x='a\\b'` tests
+  the file `a\\b`.
+- `${x:-word}` and `${x/pattern/word}` keep it, as upstream: Bash removes it
+  only outside double quotes, which these words don't know.
