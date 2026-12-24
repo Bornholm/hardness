@@ -422,7 +422,7 @@ diff -ruN a/mvdan-sh/expand/arith_hardness.go b/mvdan-sh/expand/arith_hardness.g
 +
 +func (cfg *Config) arithmKey(index syntax.ArithmExpr) (string, error) {
 +	if w, ok := index.(*syntax.Word); ok {
-+		return Literal(cfg, w)
++		return LiteralUnescaped(cfg, w)
 +	}
 +	var b strings.Builder
 +	if err := cfg.keyRender(&b, index); err != nil {
@@ -827,7 +827,30 @@ diff -ruN a/mvdan-sh/expand/expand.go b/mvdan-sh/expand/expand.go
  }
  
  // UnexpectedCommandError is returned if a command substitution is encountered
-@@ -464,6 +475,10 @@
+@@ -190,6 +201,22 @@
+ 	return cfg.fieldJoin(field), nil
+ }
+ 
++// LiteralUnescaped is [Literal], except that a backslash outside quotes is
++// removed, keeping the character after it, as Bash does in the value of an
++// assignment, the target of a redirection, a here-string and the operands
++// of [[ ]]. Added by hardness: upstream keeps the backslash there.
++func LiteralUnescaped(cfg *Config, word *syntax.Word) (string, error) {
++	if word == nil {
++		return "", nil
++	}
++	cfg = prepareConfig(cfg)
++	field, err := cfg.wordField(word.Parts, quoteUnescaped)
++	if err != nil {
++		return "", err
++	}
++	return cfg.fieldJoin(field), nil
++}
++
+ // Document expands a single shell word as if it were a here-document body.
+ // It is similar to [Literal], but without brace expansion, tilde expansion, and
+ // globbing.
+@@ -464,6 +491,10 @@
  			word := *word // make a copy, since SplitBraces replaces the Parts slice
  			afterBraces := []*syntax.Word{&word}
  			if syntax.SplitBraces(&word) {
@@ -838,6 +861,93 @@ diff -ruN a/mvdan-sh/expand/expand.go b/mvdan-sh/expand/expand.go
  				afterBraces = Braces(&word)
  			}
  			for _, word2 := range afterBraces {
+@@ -515,6 +546,10 @@
+ 	quoteDouble
+ 	quoteHeredoc
+ 	quoteSingle
++	// quoteUnescaped is a word with no quotes, as quoteNone, whose
++	// backslashes outside quotes are removed, for [LiteralUnescaped].
++	// Only wordField takes it: its parts are quoteNone.
++	quoteUnescaped
+ )
+ 
+ func (cfg *Config) wordField(wps []syntax.WordPart, ql quoteLevel) ([]fieldPart, error) {
+@@ -523,11 +558,12 @@
+ 		switch wp := wp.(type) {
+ 		case *syntax.Lit:
+ 			s := wp.Value
+-			if i == 0 && ql == quoteNone {
+-				if prefix, rest := cfg.expandUser(s, len(wps) > 1); prefix != "" {
++			prefix := ""
++			if i == 0 && (ql == quoteNone || ql == quoteUnescaped) {
++				if p, rest := cfg.expandUser(s, len(wps) > 1); p != "" {
+ 					// TODO: return two separate fieldParts,
+ 					// like in wordFields?
+-					s = prefix + rest
++					prefix, s = p, rest
+ 				}
+ 			}
+ 			if (ql == quoteDouble || ql == quoteHeredoc) && strings.Contains(s, "\\") {
+@@ -550,6 +586,10 @@
+ 				}
+ 				s = sb.String()
+ 			}
++			if ql == quoteUnescaped {
++				s = unescape(s) // not the home directory a tilde gave
++			}
++			s = prefix + s
+ 			s, _, _ = strings.Cut(s, "\x00") // TODO: why is this needed?
+ 			field = append(field, fieldPart{val: s})
+ 		case *syntax.SglQuoted:
+@@ -604,6 +644,25 @@
+ 	return field, nil
+ }
+ 
++// unescape removes the backslashes of a literal outside quotes, keeping the
++// character after each. A backslash that ends the literal, at the end of
++// the script, stays, as in Bash.
++func unescape(s string) string {
++	if !strings.Contains(s, "\\") {
++		return s
++	}
++	var sb strings.Builder
++	for i := 0; i < len(s); i++ {
++		b := s[i]
++		if b == '\\' && i+1 < len(s) {
++			i++
++			b = s[i]
++		}
++		sb.WriteByte(b)
++	}
++	return sb.String()
++}
++
+ func (cfg *Config) cmdSubst(cs *syntax.CmdSubst) (string, error) {
+ 	if cfg.CmdSubst == nil {
+ 		return "", UnexpectedCommandError{Node: cs}
+@@ -659,21 +718,7 @@
+ 				})
+ 				s = rest
+ 			}
+-			if strings.Contains(s, "\\") {
+-				sb := cfg.strBuilder()
+-				for i := 0; i < len(s); i++ {
+-					b := s[i]
+-					if b == '\\' {
+-						if i++; i >= len(s) {
+-							break
+-						}
+-						b = s[i]
+-					}
+-					sb.WriteByte(b)
+-				}
+-				s = sb.String()
+-			}
+-			curField = append(curField, fieldPart{val: s})
++			curField = append(curField, fieldPart{val: unescape(s)})
+ 		case *syntax.SglQuoted:
+ 			allowEmpty = true
+ 			fp := fieldPart{quote: quoteSingle, val: wp.Value}
 diff -ruN a/mvdan-sh/expand/limits_hardness.go b/mvdan-sh/expand/limits_hardness.go
 --- a/mvdan-sh/expand/limits_hardness.go
 +++ b/mvdan-sh/expand/limits_hardness.go
@@ -1757,6 +1867,15 @@ diff -ruN a/mvdan-sh/interp/runner.go b/mvdan-sh/interp/runner.go
  			switch len(cs.Stmts) {
  			case 0: // nothing to do
  				return nil
+@@ -54,7 +56,7 @@
+ 				if word == nil {
+ 					break
+ 				}
+-				path := r.literal(word)
++				path := r.literalUnescaped(word)
+ 				f, err := r.open(ctx, path, os.O_RDONLY, 0, true)
+ 				if err != nil {
+ 					return err
 @@ -71,6 +73,9 @@
  			if r2.exit.fatalExit {
  				return r2.exit.err // surface fatal errors immediately
@@ -1795,7 +1914,22 @@ diff -ruN a/mvdan-sh/interp/runner.go b/mvdan-sh/interp/runner.go
  	return n
  }
  
-@@ -303,6 +314,7 @@
+@@ -222,6 +233,14 @@
+ 	return str
+ }
+ 
++// literalUnescaped is literal without the backslashes outside quotes, see
++// [expand.LiteralUnescaped]. Added by hardness.
++func (r *Runner) literalUnescaped(word *syntax.Word) string {
++	str, err := expand.LiteralUnescaped(r.ecfg, word)
++	r.expandErr(err)
++	return str
++}
++
+ func (r *Runner) document(word *syntax.Word) string {
+ 	str, err := expand.Document(r.ecfg, word)
+ 	r.expandErr(err)
+@@ -303,6 +322,7 @@
  	if r.stop(ctx) {
  		return
  	}
@@ -1803,7 +1937,7 @@ diff -ruN a/mvdan-sh/interp/runner.go b/mvdan-sh/interp/runner.go
  	r.exit = exitStatus{}
  	if st.Background || st.Disown {
  		r2 := r.subshell(true)
-@@ -475,7 +487,7 @@
+@@ -475,7 +495,7 @@
  				r.stmt(ctx, cm.Y)
  			}
  		case syntax.Pipe, syntax.PipeAll:
@@ -1812,7 +1946,7 @@ diff -ruN a/mvdan-sh/interp/runner.go b/mvdan-sh/interp/runner.go
  			if err != nil {
  				r.exit.fatal(err) // not being able to create a pipe is rare but critical
  				return
-@@ -490,9 +502,16 @@
+@@ -490,9 +510,16 @@
  			r.stdin = pr
  			var wg sync.WaitGroup
  			wg.Go(func() {
@@ -1830,7 +1964,16 @@ diff -ruN a/mvdan-sh/interp/runner.go b/mvdan-sh/interp/runner.go
  			})
  			r.stmt(ctx, cm.Y)
  			pr.Close()
-@@ -885,8 +904,8 @@
+@@ -646,7 +673,7 @@
+ 		trace.expr(cm.Word)
+ 		trace.string(" in")
+ 		trace.newLineFlush()
+-		str := r.literal(cm.Word)
++		str := r.literalUnescaped(cm.Word)
+ 		for _, ci := range cm.Items {
+ 			for _, word := range ci.Patterns {
+ 				pattern := r.pattern(word)
+@@ -885,8 +912,8 @@
  	}
  }
  
@@ -1841,7 +1984,7 @@ diff -ruN a/mvdan-sh/interp/runner.go b/mvdan-sh/interp/runner.go
  	if err != nil {
  		return nil, err
  	}
-@@ -897,7 +916,7 @@
+@@ -897,7 +924,7 @@
  	if rd.Op != syntax.DashHdoc {
  		hdoc := r.document(rd.Hdoc)
  		go func() {
@@ -1850,7 +1993,7 @@ diff -ruN a/mvdan-sh/interp/runner.go b/mvdan-sh/interp/runner.go
  			pw.Close()
  		}()
  		return pr, nil
-@@ -957,13 +976,14 @@
+@@ -957,13 +984,14 @@
  		case "2":
  			orig = &r.stderr
  		default:
@@ -1859,7 +2002,8 @@ diff -ruN a/mvdan-sh/interp/runner.go b/mvdan-sh/interp/runner.go
 +			return nil, r.redirErr("unsupported redirect fd: %v", rd.N.Value)
  		}
  	}
- 	arg := r.literal(rd.Word)
+-	arg := r.literal(rd.Word)
++	arg := r.literalUnescaped(rd.Word)
  	switch rd.Op {
  	case syntax.WordHdoc:
 -		pr, pw, err := os.Pipe()
@@ -1867,7 +2011,7 @@ diff -ruN a/mvdan-sh/interp/runner.go b/mvdan-sh/interp/runner.go
  		if err != nil {
  			return nil, err
  		}
-@@ -971,8 +991,8 @@
+@@ -971,8 +999,8 @@
  		// We write to the pipe in a new goroutine,
  		// as pipe writes may block once the buffer gets full.
  		go func() {
@@ -1878,7 +2022,7 @@ diff -ruN a/mvdan-sh/interp/runner.go b/mvdan-sh/interp/runner.go
  			pw.Close()
  		}()
  		return pr, nil
-@@ -985,7 +1005,8 @@
+@@ -985,7 +1013,8 @@
  		case "-":
  			*orig = io.Discard // closing the output writer
  		default:
@@ -1888,7 +2032,7 @@ diff -ruN a/mvdan-sh/interp/runner.go b/mvdan-sh/interp/runner.go
  		}
  		return nil, nil
  	case syntax.RdrIn, syntax.RdrOut, syntax.AppOut,
-@@ -996,7 +1017,8 @@
+@@ -996,7 +1025,8 @@
  		case "-":
  			r.stdin = nil // closing the input file
  		default:
@@ -1898,7 +2042,7 @@ diff -ruN a/mvdan-sh/interp/runner.go b/mvdan-sh/interp/runner.go
  		}
  		return nil, nil
  	default:
-@@ -1064,6 +1086,11 @@
+@@ -1064,6 +1094,11 @@
  	}
  	name := args[0]
  	if body := r.Funcs[name]; body != nil {
@@ -1910,7 +2054,7 @@ diff -ruN a/mvdan-sh/interp/runner.go b/mvdan-sh/interp/runner.go
  		// stack them to support nested func calls
  		oldParams := r.Params
  		r.Params = args[1:]
-@@ -1075,12 +1102,16 @@
+@@ -1075,12 +1110,16 @@
  		origEnv := r.writeEnv
  		r.writeEnv = &overlayEnviron{parent: r.writeEnv, funcScope: true}
  
@@ -2063,17 +2207,59 @@ diff -ruN a/mvdan-sh/interp/test.go b/mvdan-sh/interp/test.go
  	"github.com/bornholm/hardness/third_party/mvdan-sh/expand"
  	"github.com/bornholm/hardness/third_party/mvdan-sh/syntax"
  )
-@@ -45,6 +43,9 @@
+@@ -22,18 +20,26 @@
+ 		if classic {
+ 			// In the classic "test" mode, we already expanded and
+ 			// split the list of words, so don't redo that work.
+-			return r.document(x)
++			// hardness: not even the backslashes a here-document
++			// would take, nor a tilde: the word is the argument.
++			return x.Lit()
+ 		}
+-		return r.literal(x)
++		return r.literalUnescaped(x)
+ 	case *syntax.ParenTest:
+ 		return r.bashTest(ctx, x.X, classic)
+ 	case *syntax.BinaryTest:
+ 		switch x.Op {
+ 		case syntax.TsMatchShort, syntax.TsMatch, syntax.TsNoMatch:
+-			str := r.literal(x.X.(*syntax.Word))
++			// hardness: in [[, the word is read without its backslashes.
++			var str string
++			if classic {
++				str = x.X.(*syntax.Word).Lit()
++			} else {
++				str = r.literalUnescaped(x.X.(*syntax.Word))
++			}
+ 			yw := x.Y.(*syntax.Word)
+ 			if classic { // test, [
+-				lit := r.literal(yw)
++				lit := yw.Lit()
+ 				if (str == lit) == (x.Op != syntax.TsNoMatch) {
+ 					return "1"
+ 				}
+@@ -45,7 +51,19 @@
  			}
  			return ""
  		}
+-		if r.binTest(ctx, x.Op, r.bashTest(ctx, x.X, classic), r.bashTest(ctx, x.Y, classic)) {
 +		if isIntTest(x.Op) { // added by hardness, see arith_hardness.go
 +			return r.intTest(x.Op, r.bashTest(ctx, x.X, classic), r.bashTest(ctx, x.Y, classic), classic)
 +		}
- 		if r.binTest(ctx, x.Op, r.bashTest(ctx, x.X, classic), r.bashTest(ctx, x.Y, classic)) {
++		left := r.bashTest(ctx, x.X, classic)
++		var right string
++		if yw, ok := x.Y.(*syntax.Word); ok && x.Op == syntax.TsReMatch && !classic {
++			// hardness: the regexp keeps its backslashes, as Bash
++			// hands them to the regexp engine.
++			right = r.literal(yw)
++		} else {
++			right = r.bashTest(ctx, x.Y, classic)
++		}
++		if r.binTest(ctx, x.Op, left, right) {
  			return "1"
  		}
-@@ -97,7 +98,7 @@
+ 		return ""
+@@ -97,7 +115,7 @@
  		if err1 != nil || err2 != nil {
  			return false
  		}
@@ -2082,7 +2268,7 @@ diff -ruN a/mvdan-sh/interp/test.go b/mvdan-sh/interp/test.go
  	case syntax.TsEql:
  		return atoi(x) == atoi(y)
  	case syntax.TsNeq:
-@@ -187,12 +188,7 @@
+@@ -187,12 +205,7 @@
  		case 2:
  			f = r.stderr
  		}
@@ -2136,19 +2322,30 @@ diff -ruN a/mvdan-sh/interp/vars.go b/mvdan-sh/interp/vars.go
  	for len(list) < k+1 {
  		list = append(list, "")
  	}
-@@ -366,7 +372,11 @@
+@@ -323,7 +329,7 @@
+ func (r *Runner) assignVal(prev expand.Variable, as *syntax.Assign, valType string) expand.Variable {
+ 	prev.Set = true
+ 	if as.Value != nil {
+-		s := r.literal(as.Value)
++		s := r.literalUnescaped(as.Value)
+ 		if !as.Append {
+ 			prev.Kind = expand.String
+ 			if valType == "-n" {
+@@ -366,8 +372,12 @@
  	if valType == "-A" {
  		amap := make(map[string]string, len(elems))
  		for _, elem := range elems {
 -			k := r.literal(elem.Index.(*syntax.Word))
+-			amap[k] = r.literal(elem.Value)
 +			k, err := expand.ArithmKey(r.ecfg, elem.Index) // added by hardness: ([1+1]=x)
 +			if err != nil {
 +				r.expandErr(err)
 +				return prev
 +			}
- 			amap[k] = r.literal(elem.Value)
++			amap[k] = r.literalUnescaped(elem.Value)
  		}
  		if !as.Append {
+ 			prev.Kind = expand.Associative
 @@ -377,50 +387,49 @@
  		// TODO
  		return prev
@@ -2188,7 +2385,7 @@ diff -ruN a/mvdan-sh/interp/vars.go b/mvdan-sh/interp/vars.go
 +				return prev // the array stays as it was
 +			}
 +			index = k
-+			values = []string{r.literal(elem.Value)}
++			values = []string{r.literalUnescaped(elem.Value)}
  		} else {
  			// Implicit index, advancing for every word.
 -			elemValues[i].values = r.fields(elem.Value)

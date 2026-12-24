@@ -4458,5 +4458,50 @@
   "script": "du --bogus d; echo $?",
   "stdout": "1\n",
   "code": 0
+ },
+ {
+  "script": "x=a\\ 1; echo \"$x\"",
+  "stdout": "a 1\n",
+  "code": 0
+ },
+ {
+  "script": "x=\\'q\\'\\\"; echo \"$x\"",
+  "stdout": "'q'\"\n",
+  "code": 0
+ },
+ {
+  "script": "x=\"e\"\\ 1; y=a\\\\b; echo \"$x|$y\"",
+  "stdout": "e 1|a\\b\n",
+  "code": 0
+ },
+ {
+  "script": "y='a\\b'; x=$y; echo \"$x\"",
+  "stdout": "a\\b\n",
+  "code": 0
+ },
+ {
+  "script": "echo in \u003e f\\ 1; cat \u003c f\\ 1; echo more \u003e\u003e f\\ 1; cat \"f 1\"",
+  "stdout": "in\nin\nmore\n",
+  "code": 0
+ },
+ {
+  "script": "case 'a*' in a\\*) echo literal;; *) echo glob;; esac; case ab in a\\*) echo literal;; *) echo other;; esac",
+  "stdout": "literal\nother\n",
+  "code": 0
+ },
+ {
+  "script": "case a\\ b in \"a b\") echo same;; *) echo different;; esac",
+  "stdout": "same\n",
+  "code": 0
+ },
+ {
+  "script": "[ 'a\\b' = ab ] \u0026\u0026 echo same || echo different; x='a\\b'; [ \"$x\" = 'a\\b' ] \u0026\u0026 echo kept",
+  "stdout": "different\nkept\n",
+  "code": 0
+ },
+ {
+  "script": "echo \"${u:-a\\ b}\"",
+  "stdout": "a\\ b\n",
+  "code": 0
  }
 ]

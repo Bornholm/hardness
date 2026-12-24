@@ -39,6 +39,20 @@ func TestScripts(t *testing.T) {
 		{"stdin redirect", `printf 'b\na\n' > f; sort < f`, "a\nb\n", 0},
 		{"heredoc", "cat <<EOF\none\ntwo\nEOF", "one\ntwo\n", 0},
 		{"herestring", `tr a-z A-Z <<< abc`, "ABC\n", 0},
+		// As bash: a backslash outside quotes goes, in a here-string and the
+		// arguments of declare as elsewhere; scripts.txt of commands has the
+		// POSIX cases.
+		{"herestring keeps no backslash", `cat <<< a\ 1; cat <<< \'q\'"e"\ 2`, "a 1\n'q'e 2\n", 0},
+		{"declare keeps no backslash", `declare y=b\ 2; local_z=c\\d; echo "$y $local_z"`, "b 2 c\\d\n", 0},
+		{"arrays keep no backslash", `a=(x\ y); a[1]=z\ w; declare -A m=([k]=v\ w); echo "${a[0]}|${a[1]}|${m[k]}"`, "x y|z w|v w\n", 0},
+		{"file substitution keeps no backslash", `echo in > f\ 1; echo "$(< f\ 1)"`, "in\n", 0},
+		{"[[ ]] keeps no backslash", `[[ a\ b == "a b" ]] && echo eq; [[ -n a\ b ]] && echo n`, "eq\nn\n", 0},
+		{"a backslash that ends the script stays", `echo a\`, "a\\\n", 0},
+		{"keys of an associative array keep no backslash", `declare -A m=([a\ b]=x); m[c\ d]=y; echo "${m["a b"]}|${m[c\ d]}"`, "x|y\n", 0},
+		{"a heredoc delimiter keeps no backslash", "cat <<E\\OF\nhi\nEOF", "hi\n", 0},
+		{"a tilde keeps the backslashes of the home", `HOME='/h\x'; x=~; y=~/a\ b; echo "$x|$y"`, "/h\\x|/h\\x/a b\n", 0},
+		{"test reads its arguments as they are", `x='a\\b'; touch "$x"; [ -f "$x" ] && echo f; HOME=/h; [ '~' = "$HOME" ] && echo expanded || echo kept`, "f\nkept\n", 0},
+		{"[[ =~ ]] keeps the backslashes of the regexp", `[[ abc =~ a\.c ]] || echo no; [[ "[" =~ \[ ]] && echo bracket`, "no\nbracket\n", 0},
 		{"child script sees the variables of the script", `export A=old B=kept; mkdir -p d; ( cd d; A=new; unset B; sh -c 'echo "$A [$B] $PWD"' )`, "new [] /home/user/d\n", 0},
 		{"cd and pwd", `mkdir -p a/b && cd a/b && pwd`, "/home/user/a/b\n", 0},
 		{"glob", `touch x.go y.go z.txt; echo *.go`, "x.go y.go\n", 0},

@@ -329,7 +329,7 @@ func stringIndex(index syntax.ArithmExpr) bool {
 func (r *Runner) assignVal(prev expand.Variable, as *syntax.Assign, valType string) expand.Variable {
 	prev.Set = true
 	if as.Value != nil {
-		s := r.literal(as.Value)
+		s := r.literalUnescaped(as.Value)
 		if !as.Append {
 			prev.Kind = expand.String
 			if valType == "-n" {
@@ -377,7 +377,7 @@ func (r *Runner) assignVal(prev expand.Variable, as *syntax.Assign, valType stri
 				r.expandErr(err)
 				return prev
 			}
-			amap[k] = r.literal(elem.Value)
+			amap[k] = r.literalUnescaped(elem.Value)
 		}
 		if !as.Append {
 			prev.Kind = expand.Associative
@@ -412,7 +412,7 @@ func (r *Runner) assignVal(prev expand.Variable, as *syntax.Assign, valType stri
 				return prev // the array stays as it was
 			}
 			index = k
-			values = []string{r.literal(elem.Value)}
+			values = []string{r.literalUnescaped(elem.Value)}
 		} else {
 			// Implicit index, advancing for every word.
 			values = r.fields(elem.Value)
