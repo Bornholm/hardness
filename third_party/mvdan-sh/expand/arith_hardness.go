@@ -283,7 +283,8 @@ func (cfg *Config) arithmKey(index syntax.ArithmExpr) (string, error) {
 // keyRender writes index back as text, as arithmRender does, but with no
 // space around the operators: 1+1 names the key "1+1". The spaces of the
 // script are not kept, so m[1 + 1] names the same key, where Bash names
-// "1 + 1".
+// "1 + 1". Its words lose their unquoted backslashes, as a key made of one
+// word does in arithmKey, where arithmRender keeps them.
 func (cfg *Config) keyRender(b *strings.Builder, expr syntax.ArithmExpr) error {
 	switch x := expr.(type) {
 	case *syntax.Word:

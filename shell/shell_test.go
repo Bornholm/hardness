@@ -50,7 +50,7 @@ func TestScripts(t *testing.T) {
 		{"[[ ]] keeps no backslash", `[[ a\ b == "a b" ]] && echo eq; [[ -n a\ b ]] && echo n`, "eq\nn\n", 0},
 		{"a backslash that ends the script stays", `echo a\`, "a\\\n", 0},
 		{"keys of an associative array keep no backslash", `declare -A m=([a\ b]=x); m[c\ d]=y; echo "${m["a b"]}|${m[c\ d]}"`, "x|y\n", 0},
-		{"composed keys of an associative array keep no backslash", `declare -A m=([a\ b+1]=x); m[c\ d+1]=y; echo "${m["a b+1"]}|${m["c d+1"]}"`, "x|y\n", 0},
+		{"composed keys of an associative array keep no backslash", `declare -A m=([a\ b+1]=x); m[c\ d+1]=y; echo "${m["a b+1"]}|${m["c d+1"]}|${m[a\ b+1]}"`, "x|y|x\n", 0},
 		{"a heredoc delimiter keeps no backslash", "cat <<E\\OF\nhi\nEOF", "hi\n", 0},
 		{"a tilde keeps the backslashes of the home", `HOME='/h\x'; x=~; y=~/a\ b; echo "$x|$y"`, "/h\\x|/h\\x/a b\n", 0},
 		{"test reads its arguments as they are", `x='a\\b'; touch "$x"; [ -f "$x" ] && echo f; HOME=/h; [ '~' = "$HOME" ] && echo expanded || echo kept`, "f\nkept\n", 0},
