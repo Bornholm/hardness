@@ -44,11 +44,13 @@ func TestScripts(t *testing.T) {
 		// POSIX cases.
 		{"herestring keeps no backslash", `cat <<< a\ 1; cat <<< \'q\'"e"\ 2`, "a 1\n'q'e 2\n", 0},
 		{"declare keeps no backslash", `declare y=b\ 2; local_z=c\\d; echo "$y $local_z"`, "b 2 c\\d\n", 0},
+		{"local keeps no backslash", `f() { local z=a\ b; echo "$z"; }; f`, "a b\n", 0},
 		{"arrays keep no backslash", `a=(x\ y); a[1]=z\ w; declare -A m=([k]=v\ w); echo "${a[0]}|${a[1]}|${m[k]}"`, "x y|z w|v w\n", 0},
 		{"file substitution keeps no backslash", `echo in > f\ 1; echo "$(< f\ 1)"`, "in\n", 0},
 		{"[[ ]] keeps no backslash", `[[ a\ b == "a b" ]] && echo eq; [[ -n a\ b ]] && echo n`, "eq\nn\n", 0},
 		{"a backslash that ends the script stays", `echo a\`, "a\\\n", 0},
 		{"keys of an associative array keep no backslash", `declare -A m=([a\ b]=x); m[c\ d]=y; echo "${m["a b"]}|${m[c\ d]}"`, "x|y\n", 0},
+		{"composed keys of an associative array keep no backslash", `declare -A m=([a\ b+1]=x); m[c\ d+1]=y; echo "${m["a b+1"]}|${m["c d+1"]}|${m[a\ b+1]}"`, "x|y|x\n", 0},
 		{"a heredoc delimiter keeps no backslash", "cat <<E\\OF\nhi\nEOF", "hi\n", 0},
 		{"a tilde keeps the backslashes of the home", `HOME='/h\x'; x=~; y=~/a\ b; echo "$x|$y"`, "/h\\x|/h\\x/a b\n", 0},
 		{"test reads its arguments as they are", `x='a\\b'; touch "$x"; [ -f "$x" ] && echo f; HOME=/h; [ '~' = "$HOME" ] && echo expanded || echo kept`, "f\nkept\n", 0},
