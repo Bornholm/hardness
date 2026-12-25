@@ -448,7 +448,7 @@ diff -ruN a/mvdan-sh/expand/arith_hardness.go b/mvdan-sh/expand/arith_hardness.g
 +				return nil
 +			}
 +		}
-+		s, err := Literal(cfg, x)
++		s, err := LiteralUnescaped(cfg, x)
 +		if err != nil {
 +			return err
 +		}

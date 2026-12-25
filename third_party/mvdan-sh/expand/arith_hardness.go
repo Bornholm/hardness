@@ -297,7 +297,7 @@ func (cfg *Config) keyRender(b *strings.Builder, expr syntax.ArithmExpr) error {
 				return nil
 			}
 		}
-		s, err := Literal(cfg, x)
+		s, err := LiteralUnescaped(cfg, x)
 		if err != nil {
 			return err
 		}

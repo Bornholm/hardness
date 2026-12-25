@@ -81,5 +81,8 @@ inside this repository.
 - `test` and `[` read their arguments as the shell expanded them, where
   upstream expanded them a second time: `[ -f "$x" ]` with `x='a\\b'` tests
   the file `a\\b`.
-- `${x:-word}` and `${x/pattern/word}` keep it, as upstream: Bash removes it
-  only outside double quotes, which these words don't know.
+- `${x:-word}` and `${x/pattern/word}` keep it, as upstream. Bash removes
+  it there by its own rules: outside double quotes, `echo ${u:-a\ b}`
+  prints `a b`, and inside them it still removes the one before `\`, `$`,
+  `` ` `` or `"`, so `echo "${u:-a\\b}"` prints `a\b`. Here both keep
+  every backslash.
