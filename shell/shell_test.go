@@ -51,6 +51,10 @@ func TestScripts(t *testing.T) {
 		{"a backslash that ends the script stays", `echo a\`, "a\\\n", 0},
 		{"keys of an associative array keep no backslash", `declare -A m=([a\ b]=x); m[c\ d]=y; echo "${m["a b"]}|${m[c\ d]}"`, "x|y\n", 0},
 		{"composed keys of an associative array keep no backslash", `declare -A m=([a\ b+1]=x); m[c\ d+1]=y; echo "${m["a b+1"]}|${m["c d+1"]}|${m[a\ b+1]}"`, "x|y|x\n", 0},
+		{"composed keys keep no backslash in arithmetic", `declare -A m=([a\ b+1]=3); (( m[a\ b+1] *= 2 )); echo "${m["a b+1"]}|$(( m[a\ b+1] ))"`, "6|6\n", 0},
+		// Not as Bash, which prints a\b|a\ b: these words keep every
+		// backslash, as upstream. See docs/mvdan-sh.md.
+		{"a default word keeps its backslashes", `u=; echo "${u:-a\\b}|${u:-a\ b}"`, "a\\\\b|a\\ b\n", 0},
 		{"a heredoc delimiter keeps no backslash", "cat <<E\\OF\nhi\nEOF", "hi\n", 0},
 		{"a tilde keeps the backslashes of the home", `HOME='/h\x'; x=~; y=~/a\ b; echo "$x|$y"`, "/h\\x|/h\\x/a b\n", 0},
 		{"test reads its arguments as they are", `x='a\\b'; touch "$x"; [ -f "$x" ] && echo f; HOME=/h; [ '~' = "$HOME" ] && echo expanded || echo kept`, "f\nkept\n", 0},
