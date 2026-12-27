@@ -5,7 +5,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { test } from "node:test";
+import { after, test } from "node:test";
 
 import { PROTOCOL_VERSION, Hardness, HardnessError, hardnessTools, TOOLS } from "./hardness.js";
 
@@ -354,10 +354,11 @@ const guest = (() => {
   if (built.status !== 0) throw new Error(`building the guest: ${built.stderr}`);
   return out;
 })();
+// Every run removes it, whichever tests it ran.
+after(() => rmSync(dirname(guest), { recursive: true, force: true }));
 
 test("runs WebAssembly modules over the files of the shell", async (t) => {
   const code = await readFile(guest);
-  t.after(() => rmSync(dirname(guest), { recursive: true, force: true }));
   const hardness = await Hardness.load(wasm, {
     modules: { guest: { description: "test module", source: code } },
     config: { timeout_ms: 1000 },
